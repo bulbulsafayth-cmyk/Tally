@@ -2860,7 +2860,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.69";
+const APP_VERSION="2.8.70";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7867,6 +7867,11 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
  /* extra (scope) entity shudhu explicit Upload-e jabe; auto sync-e stale
     selected years diye office-er tick expansion ultabe na */
  if(!olMeta._forceExtra)d.changed=d.changed.filter(e=>e.kind!=="extra");
+ /* duplicate extra copy online-e upload hobe na — database barbe na,
+    cleanup tool diye age extra copy delete korte hobe */
+ try{if(d.changed.some(e=>e.kind==="voucher")){
+  const dupExtra=olFindDuplicates(olDupScopeVouchers()).extraIds;
+  if(dupExtra.size)d.changed=d.changed.filter(e=>!(e.kind==="voucher"&&dupExtra.has(e.entity_key)))}}catch(e){}
  if(olMeta.partialYears&&olMeta.partialYears.length){
   /* partial download: existing master opening-e na-nama year-er carry ache,
      master push korle online double count hobe — shudhu notun master jabe */
@@ -8174,6 +8179,8 @@ async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return o
  olBusy=true;_olCancel=false;olSetStatus("Uploading…");
  try{olPrepare(S);await saveNow();olMeta._forceExtra=true;await olScan();olMeta._forceExtra=false;
   const d=olDiff(olMeta._entities,olMeta.hashes);
+  try{const dupExtra=olFindDuplicates(olDupScopeVouchers()).extraIds;
+   if(dupExtra.size)d.changed=d.changed.filter(e=>!(e.kind==="voucher"&&dupExtra.has(e.entity_key)))}catch(e){}
   const g=await olGuardScopeDeletes(d.deleted);
   olProgress="Uploading 0 / "+(d.changed.length+g.deletedIds.length).toLocaleString();olRenderProgress();
   await olPush(d.changed,g.deletedIds,false);
