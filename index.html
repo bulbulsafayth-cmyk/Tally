@@ -2793,7 +2793,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.57";
+const APP_VERSION="2.8.58";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8044,10 +8044,6 @@ function olYearPreset(mode){
  const def=new Set(olDefaultYears());
  for(const b of boxes)b.checked=mode==="all"?true:mode==="two"?def.has(parseInt(b.value)):false;
  olYearTickChanged()}
-function olDlTickChanged(){
- const ticked=olReadTicks("ol-dl-year-check")||[];
- const btn=document.getElementById("olDownloadBtn");
- if(btn)btn.textContent="Download "+(ticked.length?ticked.join(" + "):"Selected Years")+" from Online"}
 async function olModal(){if(!olMeta)await olLoadMeta();
  if(olToken()&&!olBusy){try{await olRefreshStorage();await olRefreshOnlineYears()}catch(e){}}
  const t=olTrial(S);const sel=olSelectedYears(),selSet=new Set(sel),yrs=sel.join(" + ");
@@ -8058,17 +8054,12 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  const yearRows=stats.years.map(r=>`<label style="display:flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid #d7e5ef;border-radius:8px;background:${selSet.has(r.year)?"#e8f6f7":"#fff"};cursor:pointer">
   <input type="checkbox" class="ol-year-check" value="${r.year}" ${selSet.has(r.year)?"checked":""} onchange="olYearTickChanged()" style="width:17px;height:17px;accent-color:#0e7c86">
   <b>${r.year}</b><span class="muted">${r.count.toLocaleString()} vouchers • ~${olFmtBytes(r.bytes)}</span></label>`).join("");
- const dlYears=olOnlineInfo&&olOnlineInfo.years.length?olOnlineInfo.years:null;
- const dlRows=dlYears?dlYears.map(y=>`<label style="display:flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid #d7e5ef;border-radius:8px;background:#e8f6f7;cursor:pointer">
-  <input type="checkbox" class="ol-dl-year-check" value="${y}" checked onchange="olDlTickChanged()" style="width:17px;height:17px;accent-color:#0e7c86">
-  <b>${y}</b><span class="muted">${((olOnlineInfo.yearCounts||{})[y]||0).toLocaleString()} vouchers online</span></label>`).join(""):"";
  openModal(`<h2>Online Apex (Supabase)</h2><div id="olBody">
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
  ${olMeta.lastSync?" • Last synced: "+esc(olMeta.lastSync.replace("T"," ").slice(0,16)):""}
  • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
  <p class="muted">Tick the years for Supabase. Default: current + previous year. Tick previous years if you want them online too. Unticked years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues and syncs later.</p>
  <p class="row"><b>Upload years:</b>
- <button class="btn2" onclick="olYearPreset('two')">Select 2 Years</button>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;max-height:230px;overflow:auto;padding:2px">${yearRows}</div>
  <p id="olYearSummary" class="muted" style="margin-top:8px"></p>
@@ -8086,9 +8077,6 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <div id="olProg"></div>
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()">Upload ${yrs} to Online</button>
  <button class="btn2" onclick="olSyncNow(false)">Sync Now</button></p>
- <p><b>Download years:</b> ${dlYears?"auto-downloads on login/open — tick only if you want to re-download manually":"login to see online years; after login online hisab auto-downloads, no manual Download needed"}</p>
- ${dlYears?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;padding:2px">${dlRows}</div>`:""}
- <p class="row mt"><button class="btn2" id="olDownloadBtn" onclick="olDownloadFull()">Download ${dlYears?dlYears.join(" + "):yrs} from Online</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
@@ -8119,7 +8107,7 @@ window.addEventListener("offline",()=>olSetStatus("Offline — queue saved"));
 setInterval(()=>{if(olToken()&&navigator.onLine!==false&&!olBusy)olAutoSync("interval")},60000);
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olSyncNow=olSyncNow;window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
-window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olDlTickChanged=olDlTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
+window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.OL_SQL=OL_SQL;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
