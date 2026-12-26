@@ -2707,7 +2707,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.41";
+const APP_VERSION="2.8.42";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -6147,5 +6147,214 @@ window.vfUpdateProjBal=function(){
   +(delta!==0?' <span class="after-entry">(after entry)</span>':"")};
 window.vfBrandLedgerFor=function(brand,kind){
  return brandLedgerName(brand,kind||"Sales")};
+})();
+</script>
+<script>
+/* ===== v2.8.42 Day Book navigation (Afia 26 Dec) =====
+   D-D Day Book theke Sales entry dekhle Esc dile 1st page (Gateway)-e
+   chole jeto. Ekhon Day Book row theke voucher khulle Esc/Quit/X,
+   edit save, cancel — sob Day Book-ei firbe, same date/period,
+   same selected row + scroll. Day Book-er date-e click koreo
+   date/period bodlano jabe (F2 ager motoi). */
+(function(){
+let dbReturn=null; /* {filter, vid, scrollY} */
+function dbSnapshot(vid){
+ dbReturn={filter:{...dbFilter},vid:vid||null,scrollY:window.scrollY||0}}
+window.dbOpenVoucher=function(type,id,tr){
+ dbSnapshot(id);voucherForm(type,id)};
+window.dbNewVoucher=function(){dbSnapshot(null);voucherForm("Sales")};
+function dbBack(){
+ const r=dbReturn;dbReturn=null;
+ if(r)dbFilter={...r.filter};
+ vf=null;vfPickState=null;closeModal();go("daybook");
+ /* same row select + scroll restore */
+ setTimeout(()=>{
+  const rows=[...document.querySelectorAll(".dbrow")];
+  const tr=(r&&r.vid&&rows.find(x=>x.dataset.vid===r.vid))||rows[0];
+  if(tr){tr.focus({preventScroll:true});
+   tr.scrollIntoView({block:"center"})}
+  else if(r)window.scrollTo(0,r.scrollY||0);
+ },60)}
+window.dbBackToDayBook=dbBack;
+/* Day Book table: row click/Enter dbOpenVoucher diye (return mone thake) */
+const _dbTable=dayBookTable;
+dayBookTable=function(list){
+ let h=_dbTable(list);
+ h=h.replace(/onclick="voucherForm\('([^']*)','([^']*)'\)"/g,
+  `onclick="dbOpenVoucher('$1','$2',this)"`);
+ return h};
+dbRowKey=function(e,tr){
+ if(e.key==="Enter"){e.preventDefault();
+  dbOpenVoucher(tr.dataset.vtype,tr.dataset.vid,tr)}
+ else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
+  const rows=[...document.querySelectorAll(".dbrow")];
+  const i=rows.indexOf(tr);
+  const n=rows[i+(e.key==="ArrowDown"?1:-1)];if(n)n.focus()}};
+/* Header date click -> date/period picker (compact, Apex colours).
+   Single date choose korle oi diner Day Book; From-To dile period. */
+window.dbDatePicker=function(){
+ const single=dbFilter.from===dbFilter.to;
+ openModal(`<div class="prime datebox"><h2>Day Book Date</h2>
+ <div class="ynrow"><span>Date</span><span>: <input type="date" id="dbDateInp" class="dfield" value="${single?dbFilter.from:dbFilter.to}"></span></div>
+ <div class="ynsec">Or Period</div>
+ <div class="ynrow"><span>From</span><span>: <input type="date" id="dbFromInp" value="${dbFilter.from}"></span></div>
+ <div class="ynrow"><span>To</span><span>: <input type="date" id="dbToInp" value="${dbFilter.to}"></span></div>
+ <p class="row" style="justify-content:center;margin-top:10px">
+ <button class="btn" onclick="dbApplyDate()">Show Day Book</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>
+ ${popBar([["Q","Quit","closeModal()"],["A","Accept","dbApplyDate()"]])}</div>`);
+ setTimeout(()=>{const el=$("dbDateInp");
+  if(el){el.focus();try{el.showPicker&&el.showPicker()}catch(e){}}},60)};
+window.dbApplyDate=function(){
+ const d=$("dbDateInp").value,f=$("dbFromInp").value,t=$("dbToInp").value;
+ if(f&&t&&(f!==dbFilter.from||t!==dbFilter.to)
+    &&!(d&&f===t&&d!==f)){dbFilter.from=f;dbFilter.to=t}
+ else if(d){dbFilter.from=d;dbFilter.to=d}
+ else if(f&&t){dbFilter.from=f;dbFilter.to=t}
+ if(dbFilter.from>dbFilter.to){
+  const x=dbFilter.from;dbFilter.from=dbFilter.to;dbFilter.to=x}
+ closeModal();go("daybook")};
+/* viewDayBook: header date clickable + New Voucher return-aware */
+const _viewDB=viewDayBook;
+viewDayBook=function(){
+ _viewDB();
+ const main=$("main");if(!main)return;
+ /* header "For 24-Dec-2026" / period text -> click kore date picker */
+ const heads=main.querySelectorAll("div");
+ for(const el of heads){
+  if(el.children.length===0&&/^(For )?\d{1,2}-[A-Z][a-z]{2}-\d{4}/.test(el.textContent.trim())){
+   el.style.cursor="pointer";el.title="Click to change date";
+   el.style.textDecoration="underline dotted";
+   el.onclick=()=>dbDatePicker();break}}
+ /* From/To label click-eo picker; input nijei date picker khole */
+ const nv=main.querySelector("button.btn");
+ if(nv&&nv.textContent.includes("New Voucher"))
+  nv.setAttribute("onclick","dbNewVoucher()")};
+/* Esc/Quit/X from voucher opened via Day Book -> back to Day Book.
+   New draft: no native confirm (v2.8.23 rule). Existing dirty: confirm. */
+const _quit42=vfQuit;
+vfQuit=function(){
+ if(dbReturn&&view==="voucher"){
+  if(vf&&vf.id&&vf.dirty
+     &&!confirm("Quit? Unsaved changes will be lost."))return;
+  dbBack();return}
+ _quit42()};
+const _cancel42=window.vfCancelDraft;
+window.vfCancelDraft=function(){
+ if(dbReturn&&vf&&!vf.id){dbBack();return}
+ _cancel42()};
+/* Edit save (existing voucher from Day Book) -> Day Book same row.
+   New voucher save keeps entry flow (next voucher), Esc then returns. */
+/* Edit save: base saveVoucher viewVoucher(data.id) dake, kintu edit-e
+   data.id thake na (undefined) — screen bodlato na. vf.id diye thik. */
+const _viewVch42=viewVoucher;
+viewVoucher=function(id){_viewVch42(id||(vf&&vf.id))};
+const _save42=saveVoucher;
+saveVoucher=function(){
+ const wasId=(vf&&vf.id)||null;
+ _save42();
+ if(dbReturn&&wasId&&$("main").innerHTML.includes("Back to Day Book")){
+  dbReturn.vid=wasId;dbBack()}};
+/* Delete from Day Book voucher -> Day Book same date */
+const _del42=deleteVoucher;
+deleteVoucher=function(id){
+ const had=!!dbReturn;_del42(id);
+ if(had&&!findVoucher(id)){dbReturn.vid=null;dbBack()}};
+/* Leaving Day Book to Gateway (Esc on Day Book) clears return state */
+const _go42=go;
+go=function(v,arg){
+ if(v==="gateway")dbReturn=null;
+ _go42(v,arg)};
+window.__dbReturnState=function(){return dbReturn};
+})();
+</script>
+<script>
+/* ===== v2.8.42 date keyboard typing (Afia 26 Dec) =====
+   Date click-e bodlay, kintu keyboard-e chaple kaj kore na.
+   Native date input-er segment typing confusing/focus hariye jay.
+   Ekhon Day Book From/To, header date picker, F2 Current Date/Period
+   — sob date ghore keyboard-e dd-mm-yyyy type kora jabe
+   (24-12-2026 / 24/12/2026 / 24122026), digit chaple dash nije
+   boshe, cursor dekha jay, Enter dile apply. Click picker-o thake
+   header date-e. */
+(function(){
+function isoToDmy(iso){const p=String(iso||"").split("-");
+ return p.length===3?p[2]+"-"+p[1]+"-"+p[0]:iso}
+function parseDmy(s){
+ s=String(s||"").trim();
+ let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+ if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
+ m=s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/);
+ if(!m){const d=s.replace(/\D/g,"");
+  if(d.length===8)m=[null,d.slice(0,2),d.slice(2,4),d.slice(4)]}
+ if(!m)return "";
+ const dd=+m[1],mm=+m[2],yy=+m[3];
+ if(dd<1||dd>31||mm<1||mm>12)return "";
+ const dt=new Date(yy,mm-1,dd);
+ if(dt.getFullYear()!==yy||dt.getMonth()!==mm-1||dt.getDate()!==dd)return "";
+ return yy+"-"+String(mm).padStart(2,"0")+"-"+String(dd).padStart(2,"0")}
+window.apexParseDateInput=parseDmy;
+window.apexIsoToDmy=isoToDmy;
+/* text date ghore auto-dash: 24122026 type korle 24-12-2026 hoy */
+function autoDash(el){
+ const d=el.value.replace(/\D/g,"").slice(0,8);
+ el.value=d.length>4?d.slice(0,2)+"-"+d.slice(2,4)+"-"+d.slice(4)
+  :d.length>2?d.slice(0,2)+"-"+d.slice(2):d}
+function makeTypeable(el,onEnter){
+ if(!el||el.dataset.typeable)return el;
+ const iso=el.value;
+ el.type="text";el.inputMode="numeric";el.autocomplete="off";
+ el.placeholder="dd-mm-yyyy";el.dataset.typeable="1";
+ el.value=isoToDmy(iso);
+ el.style.caretColor="auto";
+ el.addEventListener("input",()=>autoDash(el));
+ el.addEventListener("keydown",e=>{
+  e.stopPropagation();
+  if(e.key==="Enter"){e.preventDefault();onEnter&&onEnter()}});
+ el.addEventListener("focus",()=>{try{el.select()}catch(e){}});
+ return el}
+window.apexMakeDateTypeable=makeTypeable;
+/* Day Book From/To */
+const _viewDB42=viewDayBook;
+viewDayBook=function(){
+ _viewDB42();
+ document.querySelectorAll('#main input[type="date"]').forEach((el,i)=>{
+  const isFrom=i===0;
+  el.removeAttribute("onchange");
+  makeTypeable(el,()=>{
+   const iso=parseDmy(el.value);
+   if(!iso){el.focus();el.select();return}
+   if(isFrom)dbFilter.from=iso;else dbFilter.to=iso;
+   go("daybook")});
+  el.addEventListener("change",()=>{
+   const iso=parseDmy(el.value);if(!iso)return;
+   if(isFrom)dbFilter.from=iso;else dbFilter.to=iso;go("daybook")})})};
+/* Header date picker inputs */
+const _dbPicker42=dbDatePicker;
+dbDatePicker=function(){
+ _dbPicker42();
+ ["dbDateInp","dbFromInp","dbToInp"].forEach(id=>{
+  makeTypeable($(id),()=>dbApplyDate())});
+ setTimeout(()=>{const el=$("dbDateInp");
+  if(el){el.focus();el.select()}},80)};
+const _dbApply42=dbApplyDate;
+dbApplyDate=function(){
+ /* typed dd-mm-yyyy -> ISO kore ager apply logic */
+ ["dbDateInp","dbFromInp","dbToInp"].forEach(id=>{
+  const el=$(id);if(el)el.value=parseDmy(el.value)||el.value});
+ _dbApply42()};
+/* F2 Current Date / Period */
+const _period42=periodModal;
+periodModal=function(){
+ _period42();
+ ["curDateInp","pFrom","pTo"].forEach(id=>{
+  makeTypeable($(id),()=>acceptDate())});
+ setTimeout(()=>{const el=$("curDateInp");
+  if(el){el.focus();el.select()}},80)};
+const _accept42=acceptDate;
+acceptDate=function(){
+ ["curDateInp","pFrom","pTo"].forEach(id=>{
+  const el=$(id);if(el)el.value=parseDmy(el.value)||el.value});
+ _accept42()};
 })();
 </script>
