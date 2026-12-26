@@ -351,7 +351,7 @@ button,input,select,textarea{font-family:inherit}
  .gwitem{padding-top:2.5px;padding-bottom:2.5px}
 }
 @media(max-width:900px){.gwpanel{margin:14px auto}.gwleft{padding:16px 22px}}
-/* ===== v2.8.57 Gateway panel lower, small bottom gap (Afia 26 Dec) ===== */
+/* ===== v2.8.58 Gateway panel lower, small bottom gap (Afia 26 Dec) ===== */
 .gwlayout{min-height:calc(100dvh - 104px);align-items:stretch}
 .gwleft{align-self:start}
 .gwcenter{align-items:flex-end}
@@ -7588,9 +7588,13 @@ async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;await
 function olToken(){try{return syncToken||sessionStorage.getItem("sap-online-token")||""}catch(e){return""}}
 function olSetToken(t,email){try{syncToken=t;sessionStorage.setItem("sap-online-token",t||"")}catch(e){}
  if(email){localStorage.setItem("sap-online-email",email);if(olMeta)olMeta.email=email}}
-async function olApi(path,opts){opts=opts||{};const r=await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",
+async function olApi(path,opts){opts=opts||{};let r;const ctl=(typeof AbortController!=="undefined")?new AbortController():null;
+ const timer=ctl?setTimeout(()=>ctl.abort(),60000):null;
+ try{r=await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",signal:ctl?ctl.signal:undefined,
   headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),"Content-Type":"application/json",...(opts.headers||{})},
-  body:opts.body?JSON.stringify(opts.body):undefined});
+  body:opts.body?JSON.stringify(opts.body):undefined})}catch(e){
+  throw new Error(e&&e.name==="AbortError"?"Server did not reply in 60 seconds (timeout). Check internet, then press Upload again — it continues, no duplicates.":"Network error: "+(e&&e.message||e)+". Check internet, then press Upload again — it continues, no duplicates.")}
+ finally{if(timer)clearTimeout(timer)}
  const text=await r.text();let j=null;try{j=text?JSON.parse(text):null}catch(e){}
  if(!r.ok){const msg=(j&&(j.message||j.hint))||text||("HTTP "+r.status);
   if(/apex_online|schema cache|Could not find the table/i.test(msg))throw new Error("Online tables are not created yet. Run the Setup SQL once in the Tally Supabase project (SQL is in the Online Apex screen).");
@@ -7631,7 +7635,13 @@ async function olRemoteHeads(ids){const heads={};
 async function olPush(entities,deletedIds,force){
  const total=entities.length+deletedIds.length;let done=0;const pushed=[];
  const ids=[...entities.map(e=>e.entity_id),...deletedIds];
- let heads={};if(!force&&ids.length)heads=await olRemoteHeads(ids);
+ let heads={};
+ if(!force&&ids.length){
+  /* First big upload: checking every new record one-by-one (967 requests)
+     made progress sit at 0. Only records synced before can conflict. */
+  const checkIds=ids.length>2000?ids.filter(id=>olMeta.hashes[id]):ids;
+  if(checkIds.length){olProgress="Checking online records 0 / "+checkIds.length.toLocaleString()+" …";olRenderProgress();
+   heads=await olRemoteHeads(checkIds)}}
  const okEntities=[],okDeleted=[];
  for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
   if(h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
@@ -7643,8 +7653,15 @@ async function olPush(entities,deletedIds,force){
    version:(olMeta.versions[e.entity_id]||0)+1,deleted:false,updated_by:olMeta.email||"",updated_at:olNow()})),
   ...okDeleted.map(id=>({company,entity_id:id,kind:id.split(":")[0],entity_key:id.slice(id.indexOf(":")+1),year:null,data:null,hash:"deleted",
    version:(olMeta.versions[id]||0)+1,deleted:true,updated_by:olMeta.email||"",updated_at:olNow()}))];
- for(let i=0;i<rows.length;i+=200){const batch=rows.slice(i,i+200);
-  await olApi("apex_online_entities?on_conflict=company,entity_id",{method:"POST",body:batch,headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+ for(let i=0;i<rows.length;i+=100){const batch=rows.slice(i,i+100);
+  olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString()+" …";olRenderProgress();
+  let lastErr=null;
+  for(let attempt=1;attempt<=3;attempt++){try{
+   await olApi("apex_online_entities?on_conflict=company,entity_id",{method:"POST",body:batch,headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+   lastErr=null;break}catch(e){lastErr=e;
+    if(attempt<3){olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString()+" — retry "+attempt+" …";olRenderProgress();
+     await new Promise(r=>setTimeout(r,attempt*2000))}}}
+  if(lastErr)throw lastErr;
   for(const r of batch){if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash}
    olMeta.versions[r.entity_id]=r.version;pushed.push(r.entity_id)}
   done+=batch.length;olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString();olRenderProgress();
