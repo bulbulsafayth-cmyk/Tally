@@ -341,7 +341,7 @@ button,input,select,textarea{font-family:inherit}
 </nav></div></header>
 <div class="gwstrip"><span id="gwStripTitle">Gateway of Sheba Apex</span><span class="upd" id="updateBtn" onclick="checkForUpdate()" style="display:none">&#8635; Refresh / Update</span><span class="x" title="Quit" onclick="view==='voucher'?vfQuit():go('gateway')">&#10005;</span></div>
 <input type="file" id="restoreFile" accept=".json" hidden onchange="restoreJSON(this)">
-<input type="file" id="driveRestoreFile" accept=".apexbackup" hidden onchange="driveRestorePick(this)">
+<input type="file" id="driveRestoreFile" accept=".apexbackup,.apexarchive" hidden onchange="driveRestorePick(this)">
 <input type="file" id="jsonImpFile" accept=".json" hidden onchange="importJSONExchange(this)">
 <input type="file" id="csvImpFile" accept=".csv" hidden onchange="importLedgersCSV(this)">
 <div id="seqHint" class="noprint"></div>
@@ -2755,7 +2755,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.54";
+const APP_VERSION="2.8.55";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7848,31 +7848,64 @@ async function olAutoSync(reason){
 /* ---- Drive full archive + old-year cleanup (400 MB rule safety) ---- */
 /* Pura hisab (sob year) encrypted Drive archive-e verified rekhe tobei
    Supabase theke purono year sorbe. Local hisab kokhonoi muchbe na. */
-async function olEnsureDriveFullArchive(){
+function olArchiveSlug(){return company.replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")}
+function olYearArchiveName(year){return "Apex-Archive-"+olArchiveSlug()+"-"+year+".apexarchive"}
+function olFullArchiveName(stamp){return "Apex-Full-Archive-"+olArchiveSlug()+"-"+(stamp||today())+".apexbackup"}
+function olArchiveYearsPresent(state){return[...new Set((state.vouchers||[]).map(v=>olYearOf(v)).filter(y=>y>1900&&y<2200))].sort((a,b)=>a-b)}
+/* ek bochorer archive state: masters sob + shudhu oi bochorer voucher,
+   opening-e ager bochor-gulor balance carry (olScopedState). */
+function olYearArchiveState(state,year){
+ const sc=olScopedState(state,[year]);
+ return{...sc.state,archiveYear:year,archiveCompany:company,
+  audit:[],syncPosted:state.syncPosted||[]}}
+async function olVerifyArchiveContent(content,expectedVouchers,expectedYear){
+ try{const head=JSON.parse(content);const cfg=driveCfg();
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(head.iv)},await driveKeyObj(unb64(cfg.keyB64)),unb64(head.data));
+  const plain=new TextDecoder().decode(pt);const data=JSON.parse(plain);
+  return(!head.checksum||await sha256Hex(plain)===head.checksum)&&
+   data.state.vouchers.length===expectedVouchers&&
+   (!expectedYear||data.state.vouchers.every(v=>olYearOf(v)===expectedYear));
+ }catch(e){return false}}
+/* Full archive + proti bochorer alada encrypted file Drive-e.
+   Sob file decrypt-verify + folder list-e thaka confirm kore tobei
+   return — na hole throw, Supabase theke kichu sorbe na. */
+async function olEnsureDriveYearArchives(){
  const cfg=driveCfg();
  if(!(window.shebaDrive&&cfg.folder&&cfg.keyB64))return null;
- const stamp=today();
- if(olMeta&&olMeta.lastFullArchive&&olMeta.lastFullArchive.date===stamp&&olMeta.lastFullArchive.vouchers===S.vouchers.length)
-  return olMeta.lastFullArchive.file;
- const content=await driveEncryptBackup(company+" Full Archive",S,unb64(cfg.keyB64),cfg.salt);
- let verified=false;
- try{const head=JSON.parse(content);
-  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(head.iv)},await driveKeyObj(unb64(cfg.keyB64)),unb64(head.data));
-  const plain=new TextDecoder().decode(pt);
-  verified=(!head.checksum||await sha256Hex(plain)===head.checksum)&&JSON.parse(plain).state.vouchers.length===S.vouchers.length;
- }catch(e){verified=false}
- if(!verified)throw new Error("Drive full archive verify failed — nothing was deleted from Supabase.");
- const fname="Apex-Full-Archive-"+company.replace(/[^A-Za-z0-9]+/g,"-")+"-"+stamp+".apexbackup";
- const w=await window.shebaDrive.writeFile(cfg.folder,fname,content);
- if(!w||!w.ok)throw new Error((w&&w.error)||"Full archive could not be written to the Drive folder — nothing was deleted from Supabase.");
+ const stamp=today(),years=olArchiveYearsPresent(S);
+ const yearFiles=years.map(y=>olYearArchiveName(y));
+ const fullFile=olFullArchiveName(stamp);
+ const cached=olMeta&&olMeta.lastYearArchives;
+ if(cached&&cached.date===stamp&&cached.vouchers===S.vouchers.length&&
+    JSON.stringify(cached.yearFiles)===JSON.stringify(yearFiles)){
+  const list=await window.shebaDrive.list(cfg.folder);
+  if(list&&list.ok&&list.files.includes(cached.fullFile)&&yearFiles.every(f=>list.files.includes(f)))
+   return{fullFile:cached.fullFile,yearFiles,years}}
+ const raw=unb64(cfg.keyB64);
+ const jobs=[{name:fullFile,label:company+" Full Archive",state:S,count:S.vouchers.length,year:0}];
+ for(const y of years){const st=olYearArchiveState(S,y);
+  jobs.push({name:olYearArchiveName(y),label:company+" "+y+" Archive",state:st,count:st.vouchers.length,year:y})}
+ for(const job of jobs){
+  olProgress="Drive archive: "+job.name;olRenderProgress();
+  const content=await driveEncryptBackup(job.label,job.state,raw,cfg.salt);
+  if(!await olVerifyArchiveContent(content,job.count,job.year))
+   throw new Error("Drive archive verify failed ("+job.name+") — nothing was deleted from Supabase.");
+  const w=await window.shebaDrive.writeFile(cfg.folder,job.name,content);
+  if(!w||!w.ok)throw new Error((w&&w.error)||"Archive could not be written to the Drive folder ("+job.name+") — nothing was deleted from Supabase.")}
+ olProgress="";
  const list=await window.shebaDrive.list(cfg.folder);
- if(!list||!list.ok||!list.files.includes(fname))throw new Error("Full archive not found in the Drive folder — nothing was deleted from Supabase.");
- if(olMeta){olMeta.lastFullArchive={date:stamp,file:fname,vouchers:S.vouchers.length};await olSaveMeta()}
- return fname}
+ const missing=jobs.map(j=>j.name).filter(n=>!(list&&list.ok&&list.files.includes(n)));
+ if(missing.length)throw new Error("Archive file not found in the Drive folder ("+missing.join(", ")+") — nothing was deleted from Supabase.");
+ if(olMeta){olMeta.lastYearArchives={date:stamp,fullFile,yearFiles,years,vouchers:S.vouchers.length};
+  olMeta.lastFullArchive={date:stamp,file:fullFile,vouchers:S.vouchers.length};await olSaveMeta()}
+ return{fullFile,yearFiles,years}}
+async function olEnsureDriveFullArchive(){
+ const r=await olEnsureDriveYearArchives();
+ return r?r.fullFile:null}
 /* Supabase-e purono year voucher thakle (age full upload hoye thakle) soriye dao,
    kintu age Drive full archive verified hote hobe. */
 async function olCleanupOnlineOldYears(){
- const sel=olSelectedYears();if(!sel.length)return{cleaned:false,archive:null};
+ const sel=olSelectedYears();if(!sel.length||!olToken())return{cleaned:false,archive:null};
  const notIn="year=not.in.("+sel.join(",")+")";
  const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+
   "&kind=eq.voucher&deleted=eq.false&"+notIn+"&select=entity_id&limit=1");
@@ -7884,7 +7917,7 @@ async function olCleanupOnlineOldYears(){
  const selSet=new Set(sel);
  for(const v of S.vouchers)if(!selSet.has(olYearOf(v)))delete olMeta.hashes["voucher:"+v.id];
  olMeta.archivedYears=olPreSums(S,sel).oldYears;await olSaveMeta();
- return{cleaned:true,archive}}
+ return{cleaned:true,archive,yearFiles:(olMeta.lastYearArchives||{}).yearFiles||[]}}
 async function olMaybeArchive(){try{if(!olMeta||!olMeta.enabled||!olStorage)return false;
  if(!olShouldArchive(olStorage.totalBytes))return false; /* 400MB cross na korle kichu sorbe na */
  return await olArchiveOldYears(false)}catch(e){return false}}
@@ -7896,20 +7929,23 @@ async function olArchiveOldYears(manual){
  if(!archive){alert("Drive Backup setup is needed first (folder + password). Full hisab archive will stay in Google Drive; Supabase keeps ticked years "+keep.join(" + ")+". Nothing was deleted.");return false}
  let cleaned=false;
  try{cleaned=(await olCleanupOnlineOldYears()).cleaned}catch(e){alert(e.message);return false}
- await olUpdateCompanyMeta();await olRefreshStorage();await olSaveMeta();
+ if(olToken()){try{await olUpdateCompanyMeta();await olRefreshStorage()}catch(e){}}await olSaveMeta();
  audit("Online Archive","full archive "+archive+", online keeps "+keep.join("+"));save();
- olNotify("Drive Full Archive Complete","Full hisab archive saved to Google Drive ("+archive+"). Supabase keeps ticked years "+keep.join(" + ")+". This PC data is unchanged.");
- toast("Full archive in Drive — Supabase keeps ticked "+keep.join(" + ")+(years.length?", unticked years "+years.join(", ")+" are Drive/local only":"")+".");
+ const yf=(olMeta.lastYearArchives||{}).yearFiles||[];
+ olNotify("Drive Archive Complete","Full archive + "+yf.length+" year file(s) saved to Google Drive: "+[archive,...yf].join(", ")+". Supabase keeps ticked years "+keep.join(" + ")+". This PC data is unchanged.");
+ toast("Drive archive done — full archive + "+yf.length+" year file(s) ("+yf.join(", ")+"). Supabase keeps ticked "+keep.join(" + ")+".",9000);
  return true}
 async function olRestoreArchivePick(input){const f=input.files[0];input.value="";if(!f)return;
  const text=await f.text();let head;try{head=JSON.parse(text)}catch(e){return alert("This is not an Apex archive file.")}
  if(head.format!=="apex-encrypted-backup")return alert("This is not an Apex archive file.");
- openModal(`<h2>Restore Archive Year</h2><p>${esc(head.company||"")} • ${(head.voucherCount||0).toLocaleString()} vouchers</p>
+ const ym=/-(\d{4})\.apexarchive$/.exec(f.name||"");
+ openModal(`<h2>Restore Archive Year</h2><p>${esc(head.company||"")} • ${(head.voucherCount||0).toLocaleString()} vouchers${ym?" • Year <b>"+ym[1]+"</b>":""}</p>
+ <p class="muted">${esc(f.name||"")}</p>
  <label>Backup password<input id="olResPw" type="password" class="inp"></label>
  <p class="muted">Restored years stay in Drive archive + this PC. Tick a year in Online Apex if you want it in Supabase.</p>
  <p class="row mt"><button class="btn" onclick="olRestoreArchiveApply()">Restore (merge)</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
- window._olArchiveRestore={text,head}}
+ window._olArchiveRestore={text,head,fileName:f.name||""}}
 async function olRestoreArchiveApply(){const r=window._olArchiveRestore;if(!r)return;
  try{const{data}=await driveDecryptBackup(r.text,document.getElementById("olResPw").value);
   const st=data.state;let added=0;const have=new Set(S.vouchers.map(v=>v.id));
@@ -7924,12 +7960,13 @@ async function olRestoreArchiveApply(){const r=window._olArchiveRestore;if(!r)re
    const val=-(+it.openingValue||0)-(pre.stockVal[k]||0);
    it.openingQty=Math.round(q*1000)/1000;it.openingValue=-Math.round(val*100)/100;
    it.openingRate=q?Math.round((val/q)*100)/100:(+it.openingRate||0)}
-  for(const k in (st.ledgers||{}))if(!S.ledgers[k])S.ledgers[k]=st.ledgers[k];
-  for(const k in (st.stock||{}))if(!S.stock[k])S.stock[k]=st.stock[k];
+  const isYearFile=!!st.archiveYear;
+  for(const k in (st.ledgers||{}))if(!S.ledgers[k])S.ledgers[k]=isYearFile?{...st.ledgers[k],opening:0}:st.ledgers[k];
+  for(const k in (st.stock||{}))if(!S.stock[k])S.stock[k]=isYearFile?{...st.stock[k],openingQty:0,openingRate:0,openingValue:0}:st.stock[k];
   for(const k in (st.groups||{}))if(!(k in S.groups))S.groups[k]=st.groups[k];
   olMeta.archivedYears=olPreSums(S,olSelectedYears()).oldYears;await olSaveMeta();
   audit("Restore Archive",added+" vouchers merged");await saveNow();closeModal();go("gateway");
-  alert("Archive restore complete — "+added.toLocaleString()+" vouchers merged. Other data unchanged.");
+  alert("Archive restore complete — "+added.toLocaleString()+" vouchers merged"+(st.archiveYear?" (year "+st.archiveYear+")":"")+". No double count. Other data unchanged.");
  }catch(e){alert(e.message)}}
 /* ---- conflict resolution ---- */
 async function olResolveConflict(entityId,keepMine){
@@ -8000,7 +8037,8 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p><b>Storage:</b> ${olStorage?olFmtMB(total)+" / "+OL_LIMIT_MB+" MB":"Login and Sync to see size"}
  ${olMB(total)>OL_WARN_MB?' <span style="color:#b45309"><b>Warning: crossed 350 MB.</b></span>':""}</p>
  <div style="background:#e5eef5;border-radius:8px;height:14px;overflow:hidden"><div style="width:${pct}%;height:14px;background:${meterColor}"></div></div>
- <p class="muted">Safety rule: after crossing 400 MB, unticked years are removed from Supabase only after the encrypted Google Drive full archive is verified. This PC data is never deleted.
+ <p class="muted">Drive archive: one encrypted file per year (Apex-Archive-${esc(company.replace(/[^A-Za-z0-9]+/g,"-"))}-YYYY.apexarchive) + full archive. Safety rule: after crossing 400 MB, unticked years are removed from Supabase only after the Drive year files + full archive are verified. This PC data is never deleted.
+ ${olMeta.lastYearArchives&&olMeta.lastYearArchives.yearFiles?'<br>Last Drive archive: <b>'+esc([olMeta.lastYearArchives.fullFile,...olMeta.lastYearArchives.yearFiles].join(", "))+'</b>':""}
  <span id="olDriveOnly"></span></p>
  <p class="muted">This PC: ${S.vouchers.length.toLocaleString()} vouchers • Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)}</p>
  ${olToken()?"":`<p class="row"><input id="olEmail" class="inp" placeholder="Admin email" value="${esc(olMeta.email||"")}" style="flex:1">
@@ -8013,7 +8051,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p><b>Download years:</b> ${dlYears?"auto-downloads on login/open — tick only if you want to re-download manually":"login to see online years; after login online hisab auto-downloads, no manual Download needed"}</p>
  ${dlYears?`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;padding:2px">${dlRows}</div>`:""}
  <p class="row mt"><button class="btn2" id="olDownloadBtn" onclick="olDownloadFull()">Download ${dlYears?dlYears.join(" + "):yrs} from Online</button></p>
- <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full Archive to Drive</button>
+ <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
  <button class="btn2" onclick="closeModal()">Close</button></p>
@@ -8049,6 +8087,7 @@ window.olNotify=olNotify;window.OL_SQL=OL_SQL;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
  olDefaultYears,olSelectedYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
+ olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,
  getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>olRenderChip())}catch(e){}
