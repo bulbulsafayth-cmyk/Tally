@@ -2860,7 +2860,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.70";
+const APP_VERSION="2.8.71";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7530,9 +7530,10 @@ window.vfCancelDraft=function(){_cancelDraft50();cleanup50()};
 </script>
 <script>
 /*ONLINE-BLOCK-START*/
-/* ===== v2.8.54 Online Apex year tick selection =====
-   Afia 2026-12-26: year tick mark akare — default current + previous year
-   (2025 + 2026) tick, previous years chaile tick diye upload kora jabe.
+/* ===== v2.8.71 Online Apex year tick selection =====
+   Afia 2026-12-27: kono year default tick thakbe na. Tick shudhu notun
+   year online-e jog korar jonno; already uploaded years tick charai
+   auto-download/sync hobe, re-upload blocked (duplicate rodh).
    Unticked years Supabase-e uthbe NA — pura hisab Google Drive encrypted
    full archive-e thakbe, local PC hisab untouched.
    Opening balance carry: earliest ticked year-er ager (unticked) balance
@@ -7578,7 +7579,15 @@ async function olPrepareAsync(state){const vs=state.vouchers||[];
 function olCurrentYear(){try{return parseInt(dhakaNow().date.slice(0,4))}catch(e){return new Date().getFullYear()}}
 function olDefaultYears(){const y=olCurrentYear();return[y-1,y]}
 function olNormYears(years){return[...new Set((years||[]).map(y=>parseInt(y)).filter(y=>y>1900&&y<2200))].sort((a,b)=>a-b)}
-function olSelectedYears(){const y=olMeta&&olNormYears(olMeta.selectedYears);return y&&y.length?y:olDefaultYears()}
+function olUploadedYears(){const a=olMeta?olNormYears(olMeta.uploadedYears):[];
+ const b=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
+ const legacy=olMeta&&olMeta.enabled?olNormYears(olMeta.selectedYears):[];
+ return olNormYears([...a,...b,...legacy])}
+function olSyncYears(){const y=olMeta?olNormYears(olMeta.uploadedYears):[];
+ if(y.length)return y;
+ const legacy=olMeta&&olMeta.enabled?olNormYears(olMeta.selectedYears):[];
+ return legacy.length?legacy:olDefaultYears()}
+function olSelectedYears(){return olSyncYears()} /* sync scope, UI tick na */
 function olCutoffYear(){return Math.min(...olSelectedYears())} /* earliest ticked year */
 function olOnlineYears(){return olSelectedYears()}
 function olFmtBytes(bytes){const b=bytes||0;if(b<1024)return b+" B";if(b<1048576)return (b/1024).toFixed(1)+" KB";return olFmtMB(b)}
@@ -7753,7 +7762,10 @@ function olShouldArchive(totalBytes,thresholdMB){return olMB(totalBytes)>(thresh
 async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:false,hashes:{},versions:{},queue:[],lastSync:"",lastPull:"",archivedYears:[],storageBytes:0,email:localStorage.getItem("sap-online-email")||""};
  if(!olMeta.hashes)olMeta.hashes={};if(!olMeta.versions)olMeta.versions={};if(!olMeta.queue)olMeta.queue=[];
  if(!olMeta.archivedYears)olMeta.archivedYears=[];
- if(!olNormYears(olMeta.selectedYears).length)olMeta.selectedYears=olDefaultYears();
+ if(!Array.isArray(olMeta.uploadedYears))
+  olMeta.uploadedYears=olMeta.enabled?olNormYears(olMeta.selectedYears):[];
+ olMeta.uploadedYears=olNormYears(olMeta.uploadedYears);
+ olMeta.selectedYears=olMeta.uploadedYears.length?olMeta.uploadedYears:olNormYears(olMeta.selectedYears);
  if(!olMeta.partialYears)olMeta.partialYears=[];
  if(!olMeta.carryAdjust)olMeta.carryAdjust={ledger:{},stockQty:{},stockVal:{}};
  olConflicts=olMeta.conflicts||[];return olMeta}
@@ -8161,17 +8173,23 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  }catch(e){olSetStatus(_olCancel?"Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return olModal();
- const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||olSelectedYears()));
- if(!ticked.length){alert("Tick at least one year to upload.");return}
- const partialBlock=(olMeta.partialYears||[]).filter(y=>ticked.includes(y));
+ const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
+ if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years sync automatically — no tick or re-upload is needed.");return}
+ await olRefreshOnlineYears();
+ const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
+ const newYears=ticked.filter(y=>!uploadedSet.has(y));
+ if(!newYears.length){alert("Year "+ticked.join(", ")+" is already uploaded. Re-upload is blocked to prevent duplicate vouchers.\nUse Sync Now for changes; auto-sync also runs without any tick.");return}
+ const partialBlock=(olMeta.partialYears||[]).filter(y=>newYears.includes(y));
  if(partialBlock.length){alert("Year "+partialBlock.join(", ")+" was not downloaded to this PC (opening carry only).\nDownload those years first, then upload — otherwise online vouchers could be lost.");return}
- olMeta.selectedYears=ticked;await olSaveMeta();
- const sc=olScopedState(S,ticked),yrs=ticked.join(" + ");
- const est=olSelectedEstimate(S,ticked);
+ const finalYears=olNormYears([...olSyncYears().filter(y=>uploadedSet.has(y)||olMeta.enabled),...newYears]);
+ olMeta.uploadedYears=finalYears;olMeta.selectedYears=finalYears;await olSaveMeta();
+ const sc=olScopedState(S,finalYears),yrs=finalYears.join(" + ");
+ const est=olSelectedEstimate(S,finalYears);
  const warn400=olMB(est.bytes)>OL_ARCHIVE_MB?
   "\n\nWARNING: selected years are about "+olFmtMB(est.bytes)+" — over the 400 MB safety line (free limit 500 MB). Unticked years stay in Drive/local only.":"";
- if(!confirm("Upload "+company+" "+yrs+" to Supabase (Tally project)?\n\n"+
-  "Ticked years online: "+yrs+" — "+sc.pre.onlineCount.toLocaleString()+" vouchers + all masters, opening balance carry from before "+sc.cutoff+".\n"+
+ if(!confirm("Add year "+newYears.join(" + ")+" to Online for "+company+"?\n\n"+
+  (uploaded.length?"Already uploaded year(s) "+uploaded.join(" + ")+" will NOT be re-uploaded; only changes sync.\n":"")+
+  "Online years after this: "+yrs+" — "+sc.pre.onlineCount.toLocaleString()+" vouchers + all masters, opening balance carry from before "+sc.cutoff+".\n"+
   "Estimated size: "+olFmtBytes(est.bytes)+".\n"+
   "Unticked years"+(sc.pre.oldYears.length?" ("+sc.pre.oldYears.join(", ")+", "+sc.pre.oldCount.toLocaleString()+" vouchers)":"")+
   " will NOT go to Supabase — full hisab stays in Google Drive archive and on this PC."+warn400+"\n\n"+
@@ -8264,7 +8282,7 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
   for(const r of rows){if(r.kind==="voucher"&&!dlIds.has(r.entity_id))continue;
    olMeta.hashes[r.entity_id]=localHash[r.entity_id]||r.hash;olMeta.versions[r.entity_id]=r.version}
   olMeta.enabled=true;olMeta.queue=[];
-  olMeta.selectedYears=dlYears;
+  olMeta.uploadedYears=dlYears;olMeta.selectedYears=dlYears;
   olMeta.partialYears=allOnlineYears.filter(y=>!dlSet.has(y));
   olMeta.carryAdjust={ledger:carry.ledger,stockQty:carry.stockQty,stockVal:carry.stockVal};
   olMeta.archivedYears=olPreSums(S,dlYears).oldYears;
@@ -8450,18 +8468,23 @@ function olNotify(title,body){
 function olRenderProgress(){const el=document.getElementById("olProg");if(el)el.innerHTML=olProgress?'<p><b>'+esc(olProgress)+'</b></p><progress style="width:100%"></progress>'+(olBusy?'<p class="row"><button class="btn2" onclick="olCancelSync()">Cancel Sync</button></p>':""):""}
 function olYearTickChanged(){
  const ticked=olReadTicks("ol-year-check")||[];
- if(olMeta){olMeta.selectedYears=ticked.length?ticked:olDefaultYears();olSaveMeta()}
- const est=olSelectedEstimate(S,ticked);
+ const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
+ const newYears=ticked.filter(y=>!uploadedSet.has(y));
+ const finalYears=olNormYears([...uploaded,...newYears]);
+ const est=olSelectedEstimate(S,finalYears.length?finalYears:ticked);
  const sum=document.getElementById("olYearSummary");
- if(sum)sum.innerHTML=ticked.length?
-  "<b>Ticked: "+esc(ticked.join(" + "))+"</b> — "+est.count.toLocaleString()+" vouchers, estimated "+olFmtBytes(est.bytes)+" (with masters). Opening balance carry from before "+Math.min(...ticked)+"."+
-  (olMB(est.bytes)>OL_ARCHIVE_MB?' <span style="color:#b91c1c"><b>Warning: over 400 MB safety line (free limit 500 MB).</b></span>':"")
-  :'<span style="color:#b91c1c"><b>Tick at least one year.</b></span>';
+ if(sum)sum.innerHTML=!ticked.length?
+  "<b>No year ticked.</b> Upload is off. "+(uploaded.length?"Already uploaded: <b>"+esc(uploaded.join(" + "))+"</b> — auto-download/sync works without a tick. Tick only a new year to add it online.":"Tick a year only when you want to upload it for the first time.")
+  :!newYears.length?
+  '<span style="color:#b91c1c"><b>Already uploaded: '+esc(ticked.join(" + "))+'.</b> Re-upload is blocked to prevent duplicates. Use Sync Now for changes.</span>'
+  :"<b>New year to add: "+esc(newYears.join(" + "))+"</b> — online years will be "+esc(finalYears.join(" + "))+", "+est.count.toLocaleString()+" vouchers, estimated "+olFmtBytes(est.bytes)+" (with masters). Opening balance carry from before "+Math.min(...finalYears)+"."+
+  (olMB(est.bytes)>OL_ARCHIVE_MB?' <span style="color:#b91c1c"><b>Warning: over 400 MB safety line (free limit 500 MB).</b></span>':"");
  const driveOnly=document.getElementById("olDriveOnly");
- if(driveOnly){const unticked=olYearStats(S).years.filter(r=>r.count&&!ticked.includes(r.year)).map(r=>r.year);
-  driveOnly.innerHTML=unticked.length?"<br>Drive/local only years: <b>"+esc(unticked.join(", "))+"</b>":""}
+ if(driveOnly){const localOnly=olYearStats(S).years.filter(r=>r.count&&!finalYears.includes(r.year)).map(r=>r.year);
+  driveOnly.innerHTML=localOnly.length?"<br>Drive/local only years: <b>"+esc(localOnly.join(", "))+"</b>":""}
  const btn=document.getElementById("olUploadBtn");
- if(btn)btn.textContent="Upload "+(ticked.length?ticked.join(" + "):"Selected Years")+" to Online"}
+ if(btn){btn.disabled=!newYears.length;
+  btn.textContent=!ticked.length?"Upload Selected Years to Online":!newYears.length?"Already Uploaded — Re-upload Blocked":"Add "+newYears.join(" + ")+" to Online"}}
 function olYearPreset(mode){
  const boxes=[...document.querySelectorAll(".ol-year-check")];
  const def=new Set(olDefaultYears());
@@ -8470,19 +8493,18 @@ function olYearPreset(mode){
 async function olModal(){if(!olMeta)await olLoadMeta();
  if(await olEnsureToken()&&!olBusy){try{await olRefreshStorage();await olRefreshOnlineYears();
   if(olMeta.enabled&&olMeta.queue.length)olAutoSync("modal")}catch(e){}}
- const t=olTrial(S);const sel=olSelectedYears(),selSet=new Set(sel),yrs=sel.join(" + ");
- const sc=olScopedState(S,sel);
- const stats=olYearStats(S),est=olSelectedEstimate(S,sel);
+ const t=olTrial(S);const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
+ const stats=olYearStats(S);
  const total=olStorage?olStorage.totalBytes:0;const pct=Math.min(100,olMB(total)/OL_LIMIT_MB*100);
  const meterColor=olMB(total)>OL_ARCHIVE_MB?"#b91c1c":olMB(total)>OL_WARN_MB?"#b45309":"#0e7c86";
- const yearRows=stats.years.map(r=>`<label style="display:flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid #d7e5ef;border-radius:8px;background:${selSet.has(r.year)?"#e8f6f7":"#fff"};cursor:pointer">
-  <input type="checkbox" class="ol-year-check" value="${r.year}" ${selSet.has(r.year)?"checked":""} onchange="olYearTickChanged()" style="width:17px;height:17px;accent-color:#0e7c86">
-  <b>${r.year}</b><span class="muted">${r.count.toLocaleString()} vouchers • ~${olFmtBytes(r.bytes)}</span></label>`).join("");
+ const yearRows=stats.years.map(r=>`<label style="display:flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid #d7e5ef;border-radius:8px;background:${uploadedSet.has(r.year)?"#e8f6f7":"#fff"};cursor:pointer">
+  <input type="checkbox" class="ol-year-check" value="${r.year}" onchange="olYearTickChanged()" style="width:17px;height:17px;accent-color:#0e7c86">
+  <b>${r.year}</b><span class="muted">${r.count.toLocaleString()} vouchers • ~${olFmtBytes(r.bytes)}</span>${uploadedSet.has(r.year)?'<span style="margin-left:auto;background:#0e7c86;color:#fff;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700">Uploaded</span>':""}</label>`).join("");
  openModal(`<h2>Online Apex (Supabase)</h2><div id="olBody">
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
- <p class="muted">Tick the years for Supabase. Default: current + previous year. Tick previous years if you want them online too. Unticked years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues and syncs later.</p>
+ <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> auto-download and sync without a tick; re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues and syncs later.</p>
  <p class="row"><b>Upload years:</b>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;max-height:230px;overflow:auto;padding:2px">${yearRows}</div>
@@ -8501,7 +8523,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <div id="olProg"></div>
  ${(()=>{try{const dup=olFindDuplicates(olDupScopeVouchers());
    return dup.extras.length?`<div class="warn"><b>${dup.extras.length.toLocaleString()} duplicate voucher copy/copies found</b> (${dup.groups.length.toLocaleString()} vouchers double). Preview and delete only the extra copies.</div>`:""}catch(e){return""}})()}
- <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()">Upload ${yrs} to Online</button>
+ <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
  <button class="btn2" onclick="olSyncNow(false)">Sync Now</button>
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
@@ -8518,7 +8540,7 @@ async function olLoginUi(){try{await olLogin(document.getElementById("olEmail").
  toast("Login successful — online records are auto-downloading");
  await olAutoSync("login");await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
 function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
- <p class="muted">Supabase Dashboard → <b>Tally</b> project → SQL Editor → New query → paste the SQL below and press <b>Run</b>. One time only. Then tick years and Upload from the office PC.</p>
+ <p class="muted">Supabase Dashboard → <b>Tally</b> project → SQL Editor → New query → paste the SQL below and press <b>Run</b>. One time only. Then tick only the year(s) to add and Upload from the office PC.</p>
  <textarea id="olSqlText" class="inp" style="width:100%;height:300px;font-family:monospace;font-size:11px">${esc(OL_SQL)}</textarea>
  <p class="row mt"><button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('olSqlText').value);toast('SQL copied')">Copy SQL</button>
  <button class="btn2" onclick="download('apex-online-setup.sql',OL_SQL,'text/plain')">Download .sql</button>
@@ -8542,7 +8564,7 @@ window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olRe
 window.olNotify=olNotify;window.OL_SQL=OL_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
- olDefaultYears,olSelectedYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
+ olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
  olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
