@@ -323,6 +323,34 @@ button,input,select,textarea{font-family:inherit}
 .muted{color:#526d82}
 @media(max-width:1100px){.topmenu{font-size:14px}.gwpanel{margin-left:12%}}
 @media(max-width:900px){.gwleft{padding:24px}.gwpanel{margin:24px auto}.gwpanel .gwbody{padding-left:24%}}
+/* ===== v2.8.56 compact Gateway: one screen, no scroll (Afia 26 Dec) ===== */
+.wrap{min-height:0}
+.gwlayout{min-height:0}
+.gwleft{padding:18px 30px}
+.gwleft .big{font-size:15.5px;margin:3px 0 16px}
+.gwleft table th{padding:6px 7px}
+.gwleft td{font-size:15px;padding:9px 7px}
+.gwcenter{align-items:flex-start}
+.gwpanel{width:min(372px,94%);margin:16px auto 14px}
+.gwpanel .gwh{font-size:15px;padding:8px 12px}
+.gwpanel .gwbody{padding:13px 0 15px 30%}
+.gwpanel .sec{font-size:11px;margin:11px 0 3px}
+.gwpanel .sec:first-child{margin-top:0}
+.gwitem{font-size:14.5px;line-height:1.3;padding:3px 12px}
+@media(max-height:820px){
+ .top{padding-top:6px;padding-bottom:6px}
+ .logo svg{width:38px;height:38px}
+ .logo .l1{font-size:19px}.logo .l2{font-size:15px}
+ .gwstrip{padding:5px 14px;font-size:13.5px}
+ .gwleft{padding:14px 28px}
+ .gwleft .big{margin-bottom:12px}
+ .gwleft td{padding:7px}
+ .gwpanel{margin-top:12px}
+ .gwpanel .gwbody{padding-top:10px;padding-bottom:12px}
+ .gwpanel .sec{margin-top:9px}
+ .gwitem{padding-top:2.5px;padding-bottom:2.5px}
+}
+@media(max-width:900px){.gwpanel{margin:14px auto}.gwleft{padding:16px 22px}}
 </style></head><body>
 <header class="top">
 <div class="findbar"><input id="findBox" placeholder="Find details entered in masters and transactions. (Alt+F)" onkeydown="if(event.key==='Enter'){openSmartFind(this.value)}" oninput="if(this.value.length>2)openSmartFind(this.value)"></div>
@@ -2755,7 +2783,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.55";
+const APP_VERSION="2.8.56";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
