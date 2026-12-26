@@ -1080,7 +1080,7 @@ function viewChart(){chartSel=0;const groups=[...new Set(Object.values(S.ledgers
  <button class="btn" onclick="ledgerForm()">+ Create Ledger</button>
  <span class="muted" id="chartCount"></span></div>
  <div class="tblwrap mt"><table><thead><tr><th style="width:44px">#</th><th>Ledger Name</th><th>Group</th>
- <th class="r">Opening</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Closing</th><th class="noprint" style="width:86px"></th></tr></thead>
+ <th class="r">Opening</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Closing</th><th class="noprint" style="width:170px"></th></tr></thead>
  <tbody id="chartBody"></tbody><tfoot id="chartFoot"></tfoot></table></div>
  <p class="muted mt" id="chartNote"></p></div>`;
  renderChartRows()}
@@ -1104,7 +1104,7 @@ function renderChartRows(scrollSel){const body=$("chartBody");if(!body)return;
   <td class="r">${t.opening?balText(t.opening):"—"}</td>
   <td class="r">${t.dr?fmt(t.dr):"—"}</td><td class="r">${t.cr?fmt(t.cr):"—"}</td>
   <td class="r"><b>${balText(t.closing)}</b></td>
-  <td class="noprint"><button class="btn2" onclick="event.stopPropagation();ledgerForm('${js}')">Alter</button></td></tr>`}).join("")
+  <td class="noprint" style="white-space:nowrap"><button class="btn2" onclick="event.stopPropagation();ledgerForm('${js}')">Alter</button> <button class="btn2" onclick="event.stopPropagation();deleteLedgerAsk('${js}')">Delete</button></td></tr>`}).join("")
   ||'<tr><td colspan="8" class="muted">No ledger found.</td></tr>';
  let oDr=0,oCr=0,dr=0,cr=0,cDr=0,cCr=0;
  for(const n of names){const t=totals[n];if(!t)continue;
@@ -1117,13 +1117,17 @@ function renderChartRows(scrollSel){const body=$("chartBody");if(!body)return;
  if(scrollSel){const selRow=body.querySelector("tr.sel");if(selRow)selRow.scrollIntoView({block:"nearest"})}
  $("chartNote").textContent=chartMode==="alter"?"Click a ledger (or press Enter) to alter name, group and opening balance. Renaming updates voucher references.":names.length>300?"Showing first 300 rows — use Search or Group filter to narrow. Totals above cover all "+names.length.toLocaleString()+" filtered ledgers.":"Click a row to open the ledger statement."}
 function ledgerForm(name){const l=name?S.ledgers[name]:{name:"",parent:"Sundry Debtors",opening:0};
+ const _u=name?ledgerUsage(name):null,_sim=name?similarLedgers(name):[];
  const groups=[...new Set([...Object.keys(BUILTIN_GROUPS),...Object.keys(S.groups)])].filter(g=>g!=="Primary").sort();
  openModal(`<h2>${name?"Alter":"Create"} Ledger</h2>
  <label>Name<input id="lfName" class="inp" value="${esc(l.name)}"></label>
  <label class="mt" style="display:block">Under Group<select id="lfParent" class="inp">${groups.map(g=>`<option ${g===l.parent?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
  <div class="row mt"><label style="flex:1">Opening Balance<input id="lfOpen" type="number" step="0.01" class="inp" value="${Math.abs(l.opening||0)}"></label>
  <label>Dr / Cr<select id="lfDC" class="inp"><option ${l.opening<0?"selected":""}>Dr</option><option ${l.opening>0?"selected":""}>Cr</option></select></label></div>
+ ${_u?`<p class="muted mt">Vouchers: <b>${_u.vouchers.toLocaleString()}</b> • Balance: <b>${balText(_u.closing)}</b>${_u.vouchers||_u.opening?' — delete blocked (has data)':''}</p>`:""}
+ ${_sim.length?`<p class="muted">Similar ledgers: ${_sim.map(esc).join(" • ")}</p>`:""}
  <p class="row mt"><button class="btn" onclick="saveLedger('${esc(name||"").replace(/'/g,"\\'")}')">Save</button>
+ ${name?`<button class="btn2" onclick="deleteLedgerAsk('${esc(name).replace(/'/g,"\\'")}')">Delete Ledger</button>`:""}
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
 function saveLedger(old){const name=$("lfName").value.trim();if(!name)return alert("Ledger name is required.");
  if(name!==old&&S.ledgers[name])return alert("A ledger named \""+name+"\" already exists.");
@@ -1136,6 +1140,56 @@ function saveLedger(old){const name=$("lfName").value.trim();if(!name)return ale
    for(const e of v.entries)if(e.ledger===old){e.ledger=name;refs++}}}
  audit(old?"Alter Ledger":"Create Ledger",old&&old!==name?old+" → "+name+" ("+refs+" voucher references updated)":name);
  save();closeModal();go("chart")}
+/* v2.8.63 Afia: duplicate ledger delete — data thakle delete atke dibe.
+   Shudhu khali ledger (no voucher, no opening, no party ref) delete hobe.
+   No merge/move. Online: save() scan-e deleted ledger tombstone jabe. */
+let _luCache={key:"",name:"",u:null},_deletedLedgerUndo=null;
+function ledgerUsage(name){const key=company+"|"+_dataVer+"|"+S.vouchers.length;
+ if(_luCache.key===key&&_luCache.name===name&&_luCache.u)return _luCache.u;
+ let vouchers=0,partyRefs=0,dr=0,cr=0;
+ for(const v of S.vouchers){let hit=false;
+  if(v.party===name)partyRefs++;
+  for(const e of (v.entries||[]))if(e.ledger===name){hit=true;
+   if(e.amount<0)dr+=-e.amount;else cr+=e.amount}
+  if(hit)vouchers++}
+ const opening=+(S.ledgers[name]&&S.ledgers[name].opening)||0;
+ const u={vouchers,partyRefs,dr,cr,opening,closing:opening-dr+cr};
+ _luCache={key,name,u};return u}
+function similarLedgers(name){const norm=x=>String(x).toLowerCase().replace(/[^a-z0-9]/g,"");
+ const n0=norm(name);if(!n0)return[];
+ return Object.keys(S.ledgers).filter(n=>n!==name)
+  .map(n=>({n,k:norm(n)}))
+  .filter(x=>x.k&&(x.k===n0||x.k.startsWith(n0)||n0.startsWith(x.k)||
+   (n0.length>5&&x.k.includes(n0.slice(0,Math.ceil(n0.length*0.7))))))
+  .slice(0,5).map(x=>x.n)}
+function deleteLedgerAsk(name){if(!S.ledgers[name])return;
+ const u=ledgerUsage(name),js=esc(name).replace(/'/g,"\\'");
+ if(u.vouchers||u.partyRefs||u.opening){
+  openModal(`<h2>Delete Blocked</h2>
+  <p><b>${esc(name)}</b> cannot be deleted — this ledger has data.</p>
+  <p class="mt">Vouchers: <b>${u.vouchers.toLocaleString()}</b><br>
+  Debit: <b>${fmt(u.dr)}</b> • Credit: <b>${fmt(u.cr)}</b><br>
+  Opening: <b>${balText(u.opening)}</b> • Balance: <b>${balText(u.closing)}</b></p>
+  <p class="muted mt">A ledger with data will not be deleted, so the hisab stays safe. If it is a duplicate, first move its vouchers to the correct ledger; once empty, it can be deleted.</p>
+  <p class="row mt"><button class="btn" onclick="closeModal()">OK</button></p>`);return}
+ openModal(`<h2>Delete Ledger</h2>
+ <p><b>${esc(name)}</b> — empty ledger, no vouchers, balance ${balText(u.closing)}.</p>
+ <p class="muted mt">It will also be removed online. Taking a Backup first is safer (Y: Data &gt; Backup). Undo will be available after delete.</p>
+ <p class="row mt"><button class="btn" onclick="deleteLedgerDo('${js}')">Yes, Delete</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
+function deleteLedgerDo(name){if(!S.ledgers[name])return;
+ const u=ledgerUsage(name);
+ if(u.vouchers||u.partyRefs||u.opening){deleteLedgerAsk(name);return}
+ _deletedLedgerUndo={name,data:{...S.ledgers[name]}};
+ delete S.ledgers[name];
+ audit("Delete Ledger (empty)",name);save();
+ openModal(`<h2>Deleted</h2><p><b>${esc(name)}</b> has been deleted.</p>
+ <p class="row mt"><button class="btn2" onclick="undoDeleteLedger()">Undo</button>
+ <button class="btn" onclick="closeModal();go('chart')">OK</button></p>`)}
+function undoDeleteLedger(){if(!_deletedLedgerUndo)return;
+ S.ledgers[_deletedLedgerUndo.name]=_deletedLedgerUndo.data;
+ audit("Undo Delete Ledger",_deletedLedgerUndo.name);
+ _deletedLedgerUndo=null;save();closeModal();go("chart");toast("Ledger restored")}
 /* ---------- ledger statement: date-to-date selective ---------- */
 /* Afia 2026-12-25: searching any ledger + Enter shows only the running
    month (1st of current month to today, Asia/Dhaka). From-To boxes / F2 /
@@ -2793,7 +2847,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.62";
+const APP_VERSION="2.8.63";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -6564,6 +6618,13 @@ const st=document.createElement('style');st.textContent=`
 .gwstrip{background:#0b3a5c!important;color:#fff!important;padding:6px 14px}
 .gwstrip .stripco{text-transform:uppercase;letter-spacing:.02em}
 .gwstrip .upd{color:#fff!important}
+.gwstrip{display:flex;align-items:center;gap:14px}
+.gwstrip #gwStripTitle{display:flex;align-items:center;gap:14px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+.gwstrip .stripco{position:static;transform:none;flex:1;min-width:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gwstrip #olChip,.gwstrip #updateBtn{white-space:nowrap;flex:none}
+.gwstrip .x{flex:none}
+@media(max-width:1150px){.gwstrip{font-size:12.5px;gap:9px}.gwstrip .stripco{letter-spacing:0}}
+@media(max-width:900px){.gwstrip .stripco{display:none}}
 .vch-wrap{grid-template-columns:minmax(0,1fr) 190px!important;min-height:calc(100vh - 112px)!important}
 .vch-main[class*="bg-"]{background:#e8f1f8!important}
 .vch-typeline{padding:6px 12px 2px!important;align-items:center}
