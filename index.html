@@ -1519,6 +1519,49 @@ function syncLedgerName(name){const raw=String(name||'').trim();if(!raw)return r
  return target}
 function syncUnmapped(name){const raw=String(name||'').trim();
  return SYNC_UNMAPPED.has(raw.toLowerCase())&&!Object.keys(S.ledgers).some(n=>n.toLowerCase()===raw.toLowerCase())?raw:null}
+/* Brand -> exact Masters Sales/Purchase ledger (Afia 26 Dec: Oppo gele
+   Sales Oppo, Vivo gele Sales Vivo, sob brand eibhabe). Masters names are
+   NOT uniform: Samsung is "Sale Samsung", Tecno "Sale Tecno", One Plus
+   "Sale One Plus", Infinix "Sales Infinix" but "Purchase Infinix Mobile".
+   Prefer an existing ledger (exact candidate, then any Sales Accounts /
+   Purchase Accounts ledger ending with the brand); only fall back to
+   "Sales <Brand>" when Masters has none, so Preview can flag it. */
+const SYNC_BRAND_LEDGER={
+ oppo:['Sales Oppo','Purchase Oppo'],vivo:['Sales Vivo','Purchase Vivo'],
+ nokia:['Sales Nokia','Purchase Nokia'],samsung:['Sale Samsung','Purchase Samsung'],
+ sam:['Sale Samsung','Purchase Samsung'],zte:['Sales ZTE','Purchase ZTE'],
+ xtra:['Sales Xtra','Purchase Xtra'],realme:['Sales Realme','Purchase Realme'],
+ honor:['Sales Honor','Purchase Honor'],htc:['Sales HTC','Purchase HTC'],
+ accessories:['Sales Accessories','Purchase Accessories'],
+ infinix:['Sales Infinix','Purchase Infinix Mobile'],
+ xiaomi:['Sales Xiaomi','Purchase Xiaomi'],tecno:['Sale Tecno','Purchase Techno'],
+ techno:['Sale Tecno','Purchase Techno'],'one plus':['Sale One Plus','Purchase One Plus'],
+ oneplus:['Sale One Plus','Purchase One Plus'],nothing:['Sale Nothing Phone','Purchase Nothing Phone'],
+ asus:['Sale Asus','Purchase Asus'],iphone:['Sales IPhone','Purchase IPhone'],
+ apple:['Sales IPhone','Purchase IPhone'],huawei:['Sales Huawei','Purchase Huawei'],
+ lenovo:['Sales Lenovo','Purchase Lenovo'],motorola:['Sales Motorola','Purchase Motorola'],
+ tcl:['Sales TCL','Purchase TCL'],coolpad:['Sales Coolpad','Purchase Coolpad'],
+ dizo:['Sales Dizo','Purchase Dizo'],'e-money':['Sales E-Money','Purchase E-Money'],
+ emoney:['Sales E-Money','Purchase E-Money'],softalogy:['Sale Softalogy','Purchase Softalogy'],
+ 'vivo accessories':['Sales Vivo Accessories','Purchase Vivo Accessories'],
+ 'honor accessories':['Sales Honor Accessories','Purchase Honor Accessories']};
+function brandLedgerName(brand,kind){ /* kind: 'Sales' | 'Purchase' */
+ const b=String(brand||'').trim();if(!b)return kind;
+ const key=b.toLowerCase().replace(/\s+/g,' ');
+ const exact=SYNC_BRAND_LEDGER[key];
+ const cands=[];
+ if(exact)cands.push(kind==='Purchase'?exact[1]:exact[0]);
+ cands.push(kind+' '+b,'Sale '+b,kind+' '+b+' Mobile');
+ for(const c of cands)for(const n in S.ledgers)
+  if(n.toLowerCase()===c.toLowerCase())return n;
+ const grp=kind==='Purchase'?'Purchase Accounts':'Sales Accounts';
+ const suffix=' '+key;
+ const hits=Object.keys(S.ledgers).filter(n=>{
+  const l=S.ledgers[n]||{};
+  return grpEq(l.parent,grp)&&n.toLowerCase().endsWith(suffix)});
+ if(hits.length===1)return hits[0];
+ return exact?(kind==='Purchase'?exact[1]:exact[0]):kind+' '+b}
+window.brandLedgerName=brandLedgerName;
 
 /* Sync inventory: Sheba Sales items[] -> Apex stock. Exact name first, then
    normalised unique match (Sam=Samsung, 8GB/256GB=8/256 Gb, V70 FE=V70FE,
@@ -1571,6 +1614,9 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
  const parents={};
  const plan=(label,type,party,amount,entries,narration,inv)=>{
   const flags=[...new Set(entries.map(e=>syncUnmapped(e.ledger)).filter(Boolean))];
+  for(const e of entries)if(/^(sales?|purchase) /i.test(e.ledger||'')
+   &&!Object.keys(S.ledgers).some(n=>n.toLowerCase()===String(e.ledger).toLowerCase()))
+   flags.push(e.ledger+' (brand ledger not in Masters — check)');
   entries=entries.filter(e=>e.ledger&&Math.abs(e.amount)>0.005)
    .map(e=>({...e,ledger:syncLedgerName(e.ledger)}));
   return{label,type,party:syncLedgerName(party),amount,entries,parents,flags,inventory:(inv&&inv.inventory)||[],itemWarnings:(inv&&inv.warnings)||[],itemPreview:(inv&&inv.preview)||[],
@@ -1579,7 +1625,7 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
    crL:entries.filter(e=>e.amount>0).map(e=>e.ledger).join(', ')||'—'}};
  const dr=(l,a,parent)=>{if(parent){parents[l]=parent;parents[syncLedgerName(l)]=parent}return{ledger:l,amount:-a,bills:[]}};
  const cr=(l,a,parent)=>{if(parent){parents[l]=parent;parents[syncLedgerName(l)]=parent}return{ledger:l,amount:a,bills:[]}};
- if(k==='Sales'){const sales='Sales '+(v.brand||'').trim();
+ if(k==='Sales'){const sales=brandLedgerName(v.brand,'Sales');
   /* Afia rule: Sales cheque counted as Cash in Tally. New payload (02-Dec-FJ):
      cash already = cash_only + cheque, so use cash as-is (never add cheque again).
      Old payload without cash_only: cash is cash-only, add cheque into Cash. */
@@ -1613,9 +1659,9 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
    dr('Cash',cashDr,'Cash-in-hand'),
    dr(retail,retailDr,'Sundry Debtors'),
    dr('Discount Allowed',tppInDue?0:tpp,'Indirect Expenses'),
-   cr(sales.trim(),gross,'Sales Accounts')],
+   cr(sales,gross,'Sales Accounts')],
    (v.narration||'Day-end sales')+' ('+lineCount+' entries, cash ৳ '+fmt(cashDr)+(cheque>0?' incl. cheque ৳ '+fmt(cheque)+' counted as cash':'')+', due ৳ '+fmt(retailDr)+(tppInDue&&tpp>0?', TPP ৳ '+fmt(tpp)+' via separate Journal':'')+')',syncInventory(v,1))}
- if(k==='Purchase'){const purch=('Purchase '+(v.brand||'')).trim();
+ if(k==='Purchase'){const purch=brandLedgerName(v.brand,'Purchase');
   const supplier=v.ledger||v.supplier||v.credit_ledger||retail;
   return plan(k,'Purchase',supplier,amt,[dr(purch,amt,'Purchase Accounts'),cr(supplier,amt,'Sundry Creditors')],v.narration,syncInventory(v,-1))}
  if(k==='Bank Deposit'){const bank=v.bank||v.debit_ledger||v.ledger;
@@ -2661,7 +2707,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.40";
+const APP_VERSION="2.8.41";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -5911,5 +5957,195 @@ if(_toggle29)window.vfToggleDC=function(ix){
   if(l.dc==="By"){l.dr=amt||"";l.cr=""}else{l.cr=amt||"";l.dr=""}
   renderVoucherForm();return}
  _toggle29(ix)};
+})();
+</script>
+
+<script>
+/* ===== v2.8.41 Sales ledger = brand ledger, sob brand (Afia 26 Dec) =====
+   Screenshot: Abrar Telecom Oppo alteration-e Sales ledger ghore Cash,
+   niche additional ledger-e Sales Oppo. Karon: edit load others[0] (Cash
+   Dr) ke accountLedger dhorechilo. Thik niyom:
+   - Sales ledger = brand-er exact Masters ledger (Oppo -> Sales Oppo,
+     Vivo -> Sales Vivo, Samsung -> Sale Samsung, sob brand).
+   - Party A/c = retailer-brand, tar Dr = due + TPP.
+   - Cash Dr alada split line (Sales ledger / additional-e na).
+   - Edit save-e eki posting thake: Dr Cash, Dr Retailer (due+TPP),
+     Cr Sales Brand gross, inventory same. Manual Sales-eo party/item
+     brand theke Sales ledger auto boshe. */
+(function(){
+const INV41=["Sales","Purchase","Credit Note","Debit Note"];
+function isInv41(){return vf&&INV41.includes(vf.type)&&vf.mode==="item"}
+function saleSide41(){return ["Sales","Debit Note"].includes(vf.type)}
+function parentOf41(name){return ((S.ledgers[name]||{}).parent)||""}
+function isBrandLedger41(name){
+ if(!name)return false;
+ const grp=saleSide41()?"Sales Accounts":"Purchase Accounts";
+ if(grpEq(parentOf41(name),grp))return true;
+ return saleSide41()?/^sales? /i.test(name):/^purchase /i.test(name)}
+function brandFromText41(text){
+ const t=" "+String(text||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
+ const brands=["vivo accessories","honor accessories","one plus","e money",
+  "oppo","vivo","nokia","samsung","sam","zte","xtra","realme","honor","htc",
+  "accessories","infinix","xiaomi","tecno","techno","nothing","asus",
+  "iphone","apple","huawei","lenovo","motorola","tcl","coolpad","dizo",
+  "softalogy"];
+ for(const b of brands)if(t.includes(" "+b+" "))return b==="e money"?"E-Money":b;
+ return ""}
+function deriveBrand41(){
+ /* party suffix first (Abrar Telecom Oppo), then item prefix (Oppo A6c) */
+ let b=brandFromText41(vf.party);
+ if(b)return b;
+ for(const i of (vf.items||[]))if(i.item){b=brandFromText41(i.item);if(b)return b}
+ return ""}
+function autoBrandLedger41(force){
+ if(!isInv41())return;
+ const brand=deriveBrand41();if(!brand)return;
+ const want=brandLedgerName(brand,saleSide41()?"Sales":"Purchase");
+ if(!want||!S.ledgers[want])return; /* Masters-e na thakle generic-i thakbe */
+ const cur=vf.accountLedger||"";
+ /* auto-switch when blank/Cash/Bank/generic or another brand ledger;
+    a deliberate non-brand ledger choice is left alone unless forced */
+ if(force||!cur||cur==="Cash"||cur==="Sales"||cur==="Purchase"
+    ||isBrandLedger41(cur)
+    ||grpEq(parentOf41(cur),"Cash-in-hand")
+    ||grpEq(parentOf41(cur),"Bank Accounts"))
+  vf.accountLedger=want}
+function splitTotal41(){
+ return (vf.splitLines||[]).reduce((s,x)=>s+(x.ledger?(+x.amount||0):0),0)}
+function classifyEdit41(){
+ if(!isInv41()||!vf.id)return;
+ const v=findVoucher(vf.id);if(!v)return;
+ const partyE=v.entries.find(e=>e.ledger===v.party);
+ const others=v.entries.filter(e=>e!==partyE);
+ /* account side: Sales/Debit Note Cr (+), Purchase/Credit Note Dr (-) */
+ const accSide=e=>saleSide41()?e.amount>0:e.amount<0;
+ const accCands=others.filter(e=>accSide(e)&&isBrandLedger41(e.ledger));
+ const acc=accCands.sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount))[0]
+   ||others.filter(accSide).sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount))[0];
+ if(acc)vf.accountLedger=acc.ledger;
+ vf.addLines=others.filter(e=>e!==acc&&accSide(e))
+   .map(e=>({ledger:e.ledger,amount:Math.abs(e.amount),percent:""}));
+ /* party-side split debits/credits: Cash Dr, Discount Allowed Dr, ... */
+ vf.splitLines=others.filter(e=>e!==acc&&!accSide(e))
+   .map(e=>({ledger:e.ledger,amount:Math.abs(e.amount)}));
+ autoBrandLedger41(false);
+ /* if the stored Sales ledger was a wrong-brand/generic name, the brand
+    ledger wins on display; saving then posts to the brand ledger */
+ const brand=deriveBrand41();
+ if(brand){const want=brandLedgerName(brand,saleSide41()?"Sales":"Purchase");
+  if(want&&S.ledgers[want])vf.accountLedger=want}}
+const _form41=voucherForm;
+voucherForm=function(type,id){
+ _form41(type,id);if(!vf)return;
+ if(!vf.splitLines)vf.splitLines=[];
+ if(id)classifyEdit41();else autoBrandLedger41(false);
+ if(isInv41())renderVoucherForm()};
+const _setPick41=vfSetPick;
+vfSetPick=function(target,value){
+ if(vf&&/^split-\d+$/.test(target)){
+  const ix=+target.slice(6);
+  if(!vf.splitLines)vf.splitLines=[];
+  if(!vf.splitLines[ix])vf.splitLines[ix]={ledger:"",amount:""};
+  vf.splitLines[ix].ledger=(value||"").trim();vfDirty();
+  return vf.splitLines[ix].ledger}
+ const out=_setPick41(target,value);
+ if(isInv41()&&(target==="party"||/^item-\d+$/.test(target))){
+  autoBrandLedger41(false);
+  const el=document.querySelector('[data-target="accountLedger"]');
+  if(el&&el.value!==vf.accountLedger)el.value=vf.accountLedger||""}
+ return out};
+const _syncDom41=window.vfSyncDom;
+window.vfSyncDom=function(){
+ if(_syncDom41)_syncDom41();
+ if(!vf)return;
+ if(!vf.splitLines)vf.splitLines=[];
+ document.querySelectorAll(".vch-body [data-target^='split-']").forEach(el=>{
+  const ix=+el.dataset.target.slice(6);
+  if(!vf.splitLines[ix])vf.splitLines[ix]={ledger:"",amount:""};
+  const typed=el.value.trim();
+  vf.splitLines[ix].ledger=typed&&window.vfResolveName
+    ?(vfResolveName("ledger",typed)||typed):typed});
+ document.querySelectorAll(".vch-body [data-amt^='splitamt-']").forEach(el=>{
+  const ix=+el.dataset.amt.slice(9);
+  if(!vf.splitLines[ix])vf.splitLines[ix]={ledger:"",amount:""};
+  vf.splitLines[ix].amount=el.value})};
+const _build41=vfBuildEntries;
+vfBuildEntries=function(){
+ if(!isInv41())return _build41();
+ if(window.vfSyncDom)window.vfSyncDom();
+ autoBrandLedger41(false);
+ const c=vfCalc(),entries=[];
+ const bills=(vf.bills||[]).filter(b=>b.name||+b.amount)
+   .map(b=>({name:b.name||"Bill",type:b.type||"New Ref",due:b.due||"",
+     amount:Math.abs(+b.amount||0)}));
+ const partyBills=sign=>bills.map(b=>({...b,amount:sign*b.amount}));
+ const split=splitTotal41();
+ const partyAmt=Math.max(0,c.total-split);
+ /* Sales: Dr Party (due+TPP) + Dr split (Cash) = Cr Sales Brand gross.
+    Purchase: Dr Purchase Brand = Cr Party + Cr split. */
+ entries.push({ledger:vf.party,
+   amount:saleSide41()?-partyAmt:partyAmt,
+   bills:partyBills(saleSide41()?-1:1)});
+ for(const x of (vf.splitLines||[]))if(x.ledger&&+x.amount)
+  entries.push({ledger:x.ledger,
+    amount:saleSide41()?-(+x.amount):+(+x.amount),bills:[]});
+ entries.push({ledger:vf.accountLedger,
+   amount:saleSide41()?c.subtotal:-c.subtotal,bills:[]});
+ for(const a of vf.addLines)if(a.ledger&&a._amt)
+  entries.push({ledger:a.ledger,amount:saleSide41()?a._amt:-a._amt,bills:[]});
+ if(c.roundOff)entries.push({ledger:"Round Off",
+   amount:saleSide41()?c.roundOff:-c.roundOff,bills:[]});
+ const inventory=vf.items.filter(i=>i.item&&(+i.qty||0)>0).map(i=>{
+  const amt=(+i.qty)*(+i.rate)-(+i.disc||0);
+  return{item:i.item,qty:+i.qty,rate:+i.rate,disc:+i.disc||0,
+   amount:(vf.type==="Purchase"||vf.type==="Credit Note")?-amt:amt}});
+ return{entries:entries.filter(e=>e.ledger&&Math.abs(e.amount)>0.0005),
+   inventory}};
+const _render41=renderVoucherForm;
+renderVoucherForm=function(){
+ _render41();if(!isInv41())return;
+ /* Sales ledger box-e brand ledger-i dekhabe, Cash na */
+ const accEl=document.querySelector('[data-target="accountLedger"]');
+ if(accEl&&vf.accountLedger&&accEl.value!==vf.accountLedger)
+  accEl.value=vf.accountLedger;
+ const splits=(vf.splitLines||[]).filter(x=>x.ledger);
+ if(!splits.length)return;
+ const tbody=document.querySelector(".vch-body .vch-tbl tbody");
+ if(!tbody||tbody.querySelector("[data-target^='split-']"))return;
+ const disc=["Credit Note","Debit Note"].includes(vf.type);
+ const lbl=saleSide41()?"Dr":"Cr";
+ splits.forEach((x,ix)=>{
+  const tr=document.createElement("tr");
+  tr.innerHTML=`<td><input class="inp vf-field vf-pick" data-target="split-${ix}"
+    data-kind="ledger" value="${esc(x.ledger)}" autocomplete="off"
+    onfocus="vfPick(this)" oninput="vfDirty();vfPick(this)"
+    onkeydown="vfFieldKey(event,this)"
+    onchange="vfSetPick('split-${ix}',this.value)">
+    <div class="onh">${lbl} — received / split entry, Party due theke bad</div></td>
+   <td></td><td></td><td></td>${disc?"<td></td>":""}
+   <td class="r"><input class="inp vf-field r-inp" data-amt="splitamt-${ix}"
+    type="number" step="any" value="${x.amount}"
+    onkeydown="vfFieldKey(event,this)"></td>`;
+  tbody.appendChild(tr)});
+ if(window.vfUpdateProjBal)vfUpdateProjBal()};
+/* Party Cur Bal after entry: shudhu party-r nijer Dr (due+TPP), gross na */
+const _proj41=window.vfUpdateProjBal;
+window.vfUpdateProjBal=function(){
+ if(_proj41)_proj41();
+ if(!isInv41()||!splitTotal41())return;
+ const el=document.querySelector('.vch-body .curbal[data-proj-role="party"]');
+ if(!el||!vf.party||!S.ledgers[vf.party])return;
+ let old=0;
+ if(vf.id){const v=findVoucher(vf.id);
+  if(v)old=v.entries.filter(e=>e.ledger===vf.party)
+    .reduce((s,e)=>s+e.amount,0)}
+ const partyAmt=Math.max(0,vfGrandTotal()-splitTotal41());
+ const delta=saleSide41()?-partyAmt:partyAmt;
+ const b=ledgerBalanceNow(vf.party)-old+delta;
+ const amt=b===0?"0.00":fmt(Math.abs(b))+" "+(b<0?"Dr":"Cr");
+ el.innerHTML="Current balance : "+amt
+  +(delta!==0?' <span class="after-entry">(after entry)</span>':"")};
+window.vfBrandLedgerFor=function(brand,kind){
+ return brandLedgerName(brand,kind||"Sales")};
 })();
 </script>
