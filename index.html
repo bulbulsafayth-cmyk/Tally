@@ -2847,7 +2847,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.66";
+const APP_VERSION="2.8.67";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7782,11 +7782,11 @@ function olFmtSyncTime(iso){if(!iso)return"";
  try{return new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(iso)).replace(",","")}catch(e){return iso.replace("T"," ").slice(0,16)}}
 async function olApi(path,opts){opts=opts||{};await olEnsureToken();
  const doFetch=async()=>{const ctl=(typeof AbortController!=="undefined")?new AbortController():null;
-  const timer=ctl?setTimeout(()=>ctl.abort(),60000):null;
+  const timer=ctl?setTimeout(()=>ctl.abort(),opts.timeout||60000):null;
   try{return await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",signal:ctl?ctl.signal:undefined,
    headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),"Content-Type":"application/json",...(opts.headers||{})},
    body:opts.body?JSON.stringify(opts.body):undefined})}catch(e){
-   throw new Error(e&&e.name==="AbortError"?"Server did not reply in 60 seconds (timeout). Check internet, then press Upload again — it continues, no duplicates.":"Network error: "+(e&&e.message||e)+". Check internet, then press Upload again — it continues, no duplicates.")}
+   throw new Error(e&&e.name==="AbortError"?"Server did not reply in "+Math.round((opts.timeout||60000)/1000)+" seconds (timeout). Check internet, then press Upload again — it continues, no duplicates.":"Network error: "+(e&&e.message||e)+". Check internet, then press Upload again — it continues, no duplicates.")}
   finally{if(timer)clearTimeout(timer)}};
  let r=await doFetch();
  if(r.status===401&&await olRefreshSession())r=await doFetch(); /* expired token: refresh + retry once */
@@ -7795,6 +7795,11 @@ async function olApi(path,opts){opts=opts||{};await olEnsureToken();
   if(/apex_online|schema cache|Could not find the table/i.test(msg))throw new Error("Online tables are not created yet. Run the Setup SQL once in the Tally Supabase project (SQL is in the Online Apex screen).");
   throw new Error(msg)}
  return j}
+async function olApiRetry(path,opts,onRetry){let lastErr=null;
+ for(let attempt=1;attempt<=3;attempt++){try{return await olApi(path,{...(opts||{}),timeout:(opts&&opts.timeout)||30000})}
+  catch(e){lastErr=e;if(_olCancel||attempt===3)throw e;
+   if(onRetry)onRetry(attempt,e);await new Promise(r=>setTimeout(r,attempt*1500))}}
+ throw lastErr}
 async function olLogin(email,pass){const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=password",{method:"POST",
   headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:pass})});
  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||"Login failed");
@@ -7811,16 +7816,33 @@ let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefine
    re-upload na kore base hash migrate. Genuine change mile na, queue-te thake. */
 async function olReconcile(changed){
  if(changed.length<=200||!olToken()||navigator.onLine===false)return changed;
+ /* v2.8.67: age puro online table page-by-page (data soho) scan hoto,
+    progress 0 / 19,000-e atke thakto. Ekhon shudhu changed id-gulor
+    head (hash/version, data na) 100 kore batch-e check hoy, progress
+    proti batch-e bare. Stored hash na mille (purono non-canonical hash)
+    shudhu oi record-gulor data ene canonical hash miliye dekha hoy. */
  const want=new Map(changed.map(e=>[e.entity_id,e]));const same=new Set();
- let offset=0,seen=0;
- olSetStatus("Checking online records…");olProgress="Checking online records — same hisab re-upload hobe na…";olRenderProgress();
- for(;;){if(_olCancel)throw new Error("Sync cancelled");
-  const page=await olApi("apex_online_entities?company="+encodeURIComponent(company).replace(/^/,"eq.")+"&order=entity_id.asc&limit=1000&offset="+offset+"&select=entity_id,data,hash,version,deleted");
-  for(const r of page){const e=want.get(r.entity_id);if(!e)continue;seen++;
-   if(!r.deleted&&r.data&&olDataHash(r.data)===e.hash){same.add(r.entity_id);
-    olMeta.hashes[r.entity_id]=e.hash;olMeta.versions[r.entity_id]=r.version}}
-  olProgress="Checking online records "+seen.toLocaleString()+" / "+changed.length.toLocaleString()+" — same hisab re-upload hobe na";olRenderProgress();
-  if(page.length<1000||seen>=changed.length)break;offset+=1000}
+ const ids=[...want.keys()],verify=[];let checked=0;
+ const show=(label,n,total,extra)=>{olProgress=label+" "+n.toLocaleString()+" / "+total.toLocaleString()+(extra?" — "+extra:" — unchanged records will not re-upload");olRenderProgress()};
+ const inQ=chunk=>chunk.map(id=>'"'+String(id).replace(/"/g,'\\"')+'"').join(",");
+ olSetStatus("Checking online records…");show("Checking online records",0,ids.length);
+ for(let i=0;i<ids.length;i+=100){if(_olCancel)throw new Error("Sync cancelled");
+  const chunk=ids.slice(i,i+100);
+  const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(inQ(chunk))+")&select=entity_id,hash,version,deleted",{},
+   attempt=>show("Checking online records",checked,ids.length,"retry "+attempt+" …"));
+  for(const r of rows){const e=want.get(r.entity_id);if(!e||r.deleted)continue;
+   if(r.hash===e.hash){same.add(r.entity_id);olMeta.hashes[r.entity_id]=e.hash;olMeta.versions[r.entity_id]=r.version}
+   else verify.push(r.entity_id)}
+  checked+=chunk.length;show("Checking online records",checked,ids.length)}
+ if(verify.length){let vchecked=0;show("Verifying online records",0,verify.length);
+  for(let i=0;i<verify.length;i+=100){if(_olCancel)throw new Error("Sync cancelled");
+   const chunk=verify.slice(i,i+100);
+   const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(inQ(chunk))+")&select=entity_id,data,hash,version,deleted",{},
+    attempt=>show("Verifying online records",vchecked,verify.length,"retry "+attempt+" …"));
+   for(const r of rows){const e=want.get(r.entity_id);if(!e)continue;
+    if(!r.deleted&&r.data&&olDataHash(r.data)===e.hash){same.add(r.entity_id);
+     olMeta.hashes[r.entity_id]=e.hash;olMeta.versions[r.entity_id]=r.version}}
+   vchecked+=chunk.length;show("Verifying online records",vchecked,verify.length)}}
  if(same.size)await olSaveMeta();
  return changed.filter(e=>!same.has(e.entity_id))}
 async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
@@ -7849,11 +7871,14 @@ function olScheduleScan(){if(!olMeta||!olMeta.enabled)return;clearTimeout(olScan
    if(await olEnsureToken())await olSyncNow(true);
    else olSetStatus("Login needed — queue saved")}}catch(e){olSetStatus("Offline — queue saved")}},4000)}
 /* ---- push / pull ---- */
-async function olRemoteHeads(ids){const heads={};
- for(let i=0;i<ids.length;i+=100){const chunk=ids.slice(i,i+100);
+async function olRemoteHeads(ids,onProgress){const heads={};let checked=0;
+ for(let i=0;i<ids.length;i+=100){if(_olCancel)throw new Error("Sync cancelled");
+  const chunk=ids.slice(i,i+100);
   const q=chunk.map(id=>'"'+String(id).replace(/"/g,'\\"')+'"').join(",");
-  const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,hash,version,deleted");
-  for(const r of rows)heads[r.entity_id]=r}
+  const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,hash,version,deleted",{},
+   attempt=>{if(onProgress)onProgress(checked,ids.length,attempt)});
+  for(const r of rows)heads[r.entity_id]=r;
+  checked+=chunk.length;if(onProgress)onProgress(checked,ids.length,0)}
  return heads}
 async function olPush(entities,deletedIds,force){
  _olScanVer=-1; /* hashes bodlabe, porer scan notun kore hisab korbe */
@@ -7865,7 +7890,7 @@ async function olPush(entities,deletedIds,force){
      made progress sit at 0. Only records synced before can conflict. */
   const checkIds=ids.length>2000?ids.filter(id=>olMeta.hashes[id]):ids;
   if(checkIds.length){olProgress="Checking online records 0 / "+checkIds.length.toLocaleString()+" …";olRenderProgress();
-   heads=await olRemoteHeads(checkIds)}}
+   heads=await olRemoteHeads(checkIds,(n,total,attempt)=>{olProgress="Checking online records "+n.toLocaleString()+" / "+total.toLocaleString()+(attempt?" — retry "+attempt+" …":" …");olRenderProgress()})}}
  const okEntities=[],okDeleted=[];
  for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
   if(h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
@@ -8007,7 +8032,7 @@ function olReadTicks(cls){
   return olNormYears(els.filter(e=>e.checked).map(e=>e.value))}catch(e){return null}}
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
- olBusy=true;_olCancel=false;olSetStatus("Syncing…");
+ olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
  try{const d=await olScan(!(opts&&opts.poll));
   const g=await olGuardScopeDeletes(d.deleted);
   await olPush(d.changed,g.deletedIds,false);
@@ -8023,7 +8048,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   olSetStatus(olConflicts.length?"Conflict — check Online Apex":"Online");
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
- }catch(e){olSetStatus(_olCancel?"Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour hisab is safe on this PC and queued changes will sync later.")}
+ }catch(e){olSetStatus(_olCancel?"Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||olSelectedYears()));
@@ -8066,7 +8091,7 @@ async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return o
    (olConflicts.length?"\nConflicts: "+olConflicts.length+" — choose in the Online Apex screen.":""));
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
  }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
-  if(_olCancel)toast("Upload cancelled — hisab safe, press Upload again to continue (no duplicates).");
+  if(_olCancel)toast("Upload cancelled — records safe, press Upload again to continue (no duplicates).");
   else alert("Upload failed: "+e.message+"\nPress Upload again to continue from where it stopped (no duplicates).")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())return olModal();
@@ -8130,7 +8155,7 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
   await olSaveMeta();await olRefreshStorage();await olRefreshOnlineYears();
   const yrs=dlYears.join(" + ");
   olSetStatus("Online");audit("Online Download",company+" "+yrs+" "+downloaded.length+" vouchers, preserved local "+preserved.length+", Trial Dr "+t.dr+" Cr "+t.cr);save();go(opts.auto?(view||"gateway"):"gateway");
-  if(opts.auto)toast("Online hisab auto-downloaded: "+yrs+" — "+downloaded.length.toLocaleString()+" vouchers. Trial Balance matches ✓");
+  if(opts.auto)toast("Online records auto-downloaded: "+yrs+" — "+downloaded.length.toLocaleString()+" vouchers. Trial Balance matches ✓");
   else alert("Download complete — "+company+" ("+yrs+" downloaded)\nDownloaded vouchers: "+downloaded.length.toLocaleString()+
    (notDownloaded.length?"\nOnline years not downloaded: "+olMeta.partialYears.join(", ")+" ("+notDownloaded.length.toLocaleString()+" vouchers, opening carry only)":"")+
    (preserved.length?"\nLocal vouchers kept on this PC: "+preserved.length.toLocaleString():"")+
@@ -8357,7 +8382,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p class="muted">Sheba Sales Admin email/password. Password is not saved.</p>`}
  <div id="olProg"></div>
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()">Upload ${yrs} to Online</button>
- <button class="btn2" onclick="olSyncNow(false)">Sync Now</button>${olBusy?'<button class="btn2" onclick="olCancelSync()">Cancel Sync</button>':""}</p>
+ <button class="btn2" onclick="olSyncNow(false)">Sync Now</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
@@ -8369,7 +8394,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',false)">Take online version</button></p>`).join("")}</div>`:""}
  </div>`);olRenderProgress();olYearTickChanged()}
 async function olLoginUi(){try{await olLogin(document.getElementById("olEmail").value.trim(),document.getElementById("olPass").value);
- toast("Login successful — online hisab auto-download hocche");
+ toast("Login successful — online records are auto-downloading");
  await olAutoSync("login");await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
 function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
  <p class="muted">Supabase Dashboard → <b>Tally</b> project → SQL Editor → New query → paste the SQL below and press <b>Run</b>. One time only. Then tick years and Upload from the office PC.</p>
