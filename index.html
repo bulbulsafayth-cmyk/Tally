@@ -361,6 +361,16 @@ button,input,select,textarea{font-family:inherit}
  .gwpanel{margin-top:12px;margin-bottom:12px}
 }
 @media(max-width:900px){.gwlayout{min-height:0}.gwcenter{align-items:flex-start}.gwpanel{margin:14px auto}}
+/* ===== v2.8.68 Gateway panel more central, balanced (Afia 26 Dec) ===== */
+.gwlayout{grid-template-columns:minmax(340px,38%) 1fr;min-height:calc(100dvh - 118px)}
+.gwcenter{align-items:center;justify-content:center;padding:18px 24px 34px 8px;box-sizing:border-box}
+.gwpanel{width:min(396px,94%);margin:auto;transform:translateY(2.5vh)}
+@media(max-height:820px){
+ .gwcenter{padding-top:10px;padding-bottom:20px}
+ .gwpanel{transform:translateY(1.5vh)}
+}
+@media(max-width:1100px){.gwlayout{grid-template-columns:minmax(320px,42%) 1fr}.gwpanel{margin:auto}}
+@media(max-width:900px){.gwlayout{grid-template-columns:1fr}.gwcenter{align-items:flex-start;padding:0}.gwpanel{margin:14px auto;transform:none}}
 </style></head><body>
 <header class="top">
 <div class="findbar"><input id="findBox" placeholder="Find details entered in masters and transactions. (Alt+F)" onkeydown="if(event.key==='Enter'){openSmartFind(this.value)}" oninput="if(this.value.length>2)openSmartFind(this.value)"></div>
@@ -2847,7 +2857,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.67";
+const APP_VERSION="2.8.68";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
