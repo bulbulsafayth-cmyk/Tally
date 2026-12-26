@@ -2707,7 +2707,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.46";
+const APP_VERSION="2.8.47";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7050,6 +7050,60 @@ document.addEventListener("keydown",e=>{
   if(ix>=0&&ix<fields.length-1){fields[ix+1].focus();fields[ix+1].select&&fields[ix+1].select()}
   else cm46Accept();
  }
+},true);
+})();
+</script>
+<script>
+/* ===== v2.8.47 End of List in item panel (Afia 26 Dec) =====
+   Item list panel top option "End of List": click it, or ArrowUp to it
+   and Enter, or Enter on a blank item row -> item entry ends, cursor
+   moves to Additional ledger / Supplier Invoice / Narration.
+   Ledger list "Create (Alt+C)" stays clickable, same as Alt+C. */
+(function(){
+function isItemPick(){return vfPickState&&/^item-\d+$/.test(vfPickState.target||"")}
+window.vfEndOfList=function(){
+ if(!vf||!vfPickState)return;
+ const target=vfPickState.target;
+ const ix=/^item-(\d+)$/.test(target)?+target.slice(5):-1;
+ if(ix>=0&&vf.items[ix]&&!vf.items[ix].item)vf.items[ix].item="";
+ vfPickState=null;
+ const p=$("selPanel");if(p){p.classList.remove("open");p.innerHTML=""}
+ renderVoucherForm();
+ setTimeout(()=>{
+  const nxt=document.querySelector('[data-target="add-0"]')
+   ||document.querySelector("[data-supplier-inv-no]")
+   ||document.querySelector("[data-narr]");
+  if(nxt){nxt.focus();nxt.select&&nxt.select()}
+ },60)};
+const _render47=vfPickRender;
+vfPickRender=function(){
+ _render47();
+ const p=$("selPanel");if(!p||!vfPickState||!p.classList.contains("open"))return;
+ const acts=p.querySelector(".selacts div");
+ if(acts)acts.textContent="Create (Alt+C)";
+ if(!isItemPick())return;
+ const body=p.querySelector(".selbody");if(!body)return;
+ const row=document.createElement("div");
+ row.className="selrow"+(vfPickState.sel===-1?" sel":"");
+ row.id="endOfListRow";
+ row.textContent="End of List";
+ row.onmousedown=e=>{e.preventDefault();vfEndOfList()};
+ body.insertBefore(row,body.firstChild);
+ if(vfPickState.sel===-1)row.scrollIntoView({block:"nearest"})};
+/* ArrowUp reaches End of List (sel -1); Enter on it or on blank item ends */
+document.addEventListener("keydown",e=>{
+ if(view!=="voucher"||!vf||!isItemPick())return;
+ const el=e.target;
+ if(!el||!el.dataset||el.dataset.target!==vfPickState.target)return;
+ const len=(vfPickState.list||[]).length;
+ if(e.key==="ArrowUp"||e.key==="ArrowDown"){
+  e.preventDefault();e.stopPropagation();
+  vfPickState.sel=e.key==="ArrowUp"
+   ?Math.max(-1,(vfPickState.sel||0)-1)
+   :Math.min(Math.max(len-1,0),(vfPickState.sel||0)+1);
+  vfPickRender();return}
+ if(e.key==="Enter"&&(vfPickState.sel===-1||!el.value.trim())){
+  e.preventDefault();e.stopPropagation();vfEndOfList();return}
 },true);
 })();
 </script>
