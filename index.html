@@ -1527,18 +1527,22 @@ function syncUnmapped(name){const raw=String(name||'').trim();
 function syncItemNorm(name,brandHint){
  const variant=(String(name||'').match(/(\d+)\s*(?:gb)?\s*\/\s*(\d+)/i)||[]).slice(1).join('/');
  const alias={sam:'samsung',galaxy:'samsung',samsung:'samsung',oppo:'oppo',vivo:'vivo',zte:'zte',nokia:'nokia',hmd:'hmd',htc:'htc',realme:'realme',honor:'honor',xtra:'xtra',infinix:'infinix',tecno:'tecno',xiaomi:'xiaomi',redmi:'redmi',poco:'poco',apple:'apple',iphone:'iphone'};
- let brand=alias[String(brandHint||'').toLowerCase()]||'';
+ /* Brand in the name itself wins over hint: forcing hint brand on every
+    stock candidate made Honor X6a collide with Oppo A6x (same letters).
+    Xtra is Nokia sub-brand: 'Nokia Xtra X40 Ds' -> brand xtra. */
+ let brand='',hintBrand=alias[String(brandHint||'').toLowerCase()]||'';
  let t=String(name||'').toLowerCase().replace(/\d+\s*(?:gb)?\s*\/\s*\d+\s*(?:gb)?/g,' ')
   .replace(/\b[45]g\b/g,' ').replace(/[^a-z0-9]+/g,' ');
  const toks=[];
  for(let tok of t.split(/\s+/).filter(Boolean)){
   tok=tok.replace(/([a-z0-9])5g$/,'$1');
-  if(alias[tok]){if(!brand)brand=alias[tok];continue}
-  if(tok==='blade'||tok==='nubia')continue;
+  if(alias[tok]){if(alias[tok]==='xtra')brand='xtra';else if(!brand)brand=alias[tok];continue}
+  if(tok==='blade'||tok==='nubia'||tok==='gb')continue;
+  if(tok==='ds')continue; /* dual-sim suffix optional: Xtra X40 = X40 Ds */
   let parts=[tok];const m=tok.match(/^([a-z]*\d+)(fe|pro|lite|max|ultra|design|plus)$/);
   if(m)parts=[m[1],m[2]];
   for(const x of parts)toks.push(...(x.match(/[a-z]+|\d+/g)||[x]))}
- return brand+'|'+[...toks].sort().join('')+'|'+variant}
+ return (brand||hintBrand)+'|'+[...new Set(toks)].sort().join('')+'|'+variant}
 function syncStockMatch(name,brandHint){
  const raw=String(name||'').trim();if(!raw)return null;
  for(const n in S.stock)if(n.toLowerCase()===raw.toLowerCase())return n;
@@ -1549,7 +1553,8 @@ function syncInventory(v,sign){
  const items=Array.isArray(v.items)?v.items:[];
  const inventory=[],warnings=[],preview=[];
  for(const it of items){if(!it)continue;
-  const rawName=it.stock_item||it.item_name||it.item||it.name||it.model||'';
+  /* Afia: 'Nokia Xtra ...' is only Xtra — drop Nokia prefix for display/match */
+  const rawName=String(it.stock_item||it.item_name||it.item||it.name||it.model||'').replace(/^\s*nokia\s+(xtra\b)/i,'$1');
   const qty=Math.abs(+it.quantity||+it.qty||0);
   let rate=Math.abs(+it.rate||+it.price||+it.rp||0);
   let amount=Math.abs(+it.amount||+it.value||0);
@@ -2656,7 +2661,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.39";
+const APP_VERSION="2.8.40";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
