@@ -2793,7 +2793,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.60";
+const APP_VERSION="2.8.61";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7678,16 +7678,49 @@ async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:fa
 async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;
  /* _entities (96k record) IDB-te likhle proti save-e second-er freeze */
  const{_entities,_forceExtra,...rest}=olMeta;await idbSet(company+"::online",rest)}
-function olToken(){try{return syncToken||sessionStorage.getItem("sap-online-token")||""}catch(e){return""}}
+/* v2.8.61: login session persistent (refresh token) — age access token
+   shudhu sessionStorage-e chilo, app restart / 1 ghonta expiry-te token
+   hariye "Offline • pending" atke thakto, auto sync bondho hoye jeto.
+   Ekhon refresh token diye nije nije login refresh + pending sync hobe.
+   Password save hoy na. */
+function olSession(){try{return JSON.parse(localStorage.getItem("sap-online-session")||"null")}catch(e){return null}}
+function olToken(){try{const ses=olSession();return syncToken||sessionStorage.getItem("sap-online-token")||(ses&&ses.access_token)||""}catch(e){return""}}
 function olSetToken(t,email){try{syncToken=t;sessionStorage.setItem("sap-online-token",t||"")}catch(e){}
  if(email){localStorage.setItem("sap-online-email",email);if(olMeta)olMeta.email=email}}
-async function olApi(path,opts){opts=opts||{};let r;const ctl=(typeof AbortController!=="undefined")?new AbortController():null;
- const timer=ctl?setTimeout(()=>ctl.abort(),60000):null;
- try{r=await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",signal:ctl?ctl.signal:undefined,
-  headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),"Content-Type":"application/json",...(opts.headers||{})},
-  body:opts.body?JSON.stringify(opts.body):undefined})}catch(e){
-  throw new Error(e&&e.name==="AbortError"?"Server did not reply in 60 seconds (timeout). Check internet, then press Upload again — it continues, no duplicates.":"Network error: "+(e&&e.message||e)+". Check internet, then press Upload again — it continues, no duplicates.")}
- finally{if(timer)clearTimeout(timer)}
+function olSetSession(j,email){if(!j||!j.access_token)return;
+ const ses={access_token:j.access_token,refresh_token:j.refresh_token||(olSession()||{}).refresh_token||"",
+  expires_at:j.expires_at||(Date.now()/1000+(j.expires_in||3600)),email:email||(olSession()||{}).email||""};
+ try{localStorage.setItem("sap-online-session",JSON.stringify(ses))}catch(e){}
+ olSetToken(ses.access_token,ses.email)}
+function olClearSession(){try{localStorage.removeItem("sap-online-session");sessionStorage.removeItem("sap-online-token")}catch(e){}syncToken=""}
+let _olRefreshing=null;
+async function olRefreshSession(){const ses=olSession();if(!ses||!ses.refresh_token)return false;
+ if(_olRefreshing)return _olRefreshing;
+ _olRefreshing=(async()=>{try{
+  const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
+   headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:ses.refresh_token})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||!j.access_token){if(r.status===400||r.status===401)olClearSession();return false}
+  olSetSession(j,ses.email);return true}catch(e){return false}
+  finally{_olRefreshing=null}})();
+ return _olRefreshing}
+async function olEnsureToken(){const ses=olSession();
+ if(ses&&ses.refresh_token&&(!olToken()||!ses.expires_at||ses.expires_at-Date.now()/1000<120))
+  await olRefreshSession();
+ return olToken()}
+function olHasSession(){const ses=olSession();return !!(olToken()||(ses&&ses.refresh_token))}
+function olFmtSyncTime(iso){if(!iso)return"";
+ try{return new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(iso)).replace(",","")}catch(e){return iso.replace("T"," ").slice(0,16)}}
+async function olApi(path,opts){opts=opts||{};await olEnsureToken();
+ const doFetch=async()=>{const ctl=(typeof AbortController!=="undefined")?new AbortController():null;
+  const timer=ctl?setTimeout(()=>ctl.abort(),60000):null;
+  try{return await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",signal:ctl?ctl.signal:undefined,
+   headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),"Content-Type":"application/json",...(opts.headers||{})},
+   body:opts.body?JSON.stringify(opts.body):undefined})}catch(e){
+   throw new Error(e&&e.name==="AbortError"?"Server did not reply in 60 seconds (timeout). Check internet, then press Upload again — it continues, no duplicates.":"Network error: "+(e&&e.message||e)+". Check internet, then press Upload again — it continues, no duplicates.")}
+  finally{if(timer)clearTimeout(timer)}};
+ let r=await doFetch();
+ if(r.status===401&&await olRefreshSession())r=await doFetch(); /* expired token: refresh + retry once */
  const text=await r.text();let j=null;try{j=text?JSON.parse(text):null}catch(e){}
  if(!r.ok){const msg=(j&&(j.message||j.hint))||text||("HTTP "+r.status);
   if(/apex_online|schema cache|Could not find the table/i.test(msg))throw new Error("Online tables are not created yet. Run the Setup SQL once in the Tally Supabase project (SQL is in the Online Apex screen).");
@@ -7696,12 +7729,12 @@ async function olApi(path,opts){opts=opts||{};let r;const ctl=(typeof AbortContr
 async function olLogin(email,pass){const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=password",{method:"POST",
   headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:pass})});
  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||"Login failed");
- olSetToken(j.access_token,email);return true}
+ olSetSession(j,email);return true}
 function olSetStatus(s){olStatus=s;olRenderChip()}
 function olRenderChip(){try{let el=document.getElementById("olChip");const strip=document.querySelector(".gwstrip");
  if(!strip)return;if(!el){el=document.createElement("span");el.id="olChip";el.className="upd";el.style.display="";el.onclick=()=>olModal();strip.insertBefore(el,strip.querySelector(".x"))}
  const q=olMeta?olMeta.queue.length:0;
- el.textContent="☁ "+(olMeta&&olMeta.enabled?olStatus:"Online Apex")+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olMeta.lastSync.replace("T"," ").slice(0,16):"");
+ el.textContent="☁ "+(olMeta&&olMeta.enabled?olStatus:"Online Apex")+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online Apex (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
 let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
@@ -7725,7 +7758,10 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
  if(queueChanged)await olSaveMeta();
  olRenderChip();return d}
 function olScheduleScan(){if(!olMeta||!olMeta.enabled)return;clearTimeout(olScanT);
- olScanT=setTimeout(async()=>{try{await olScan();if(olMeta.queue.length&&olToken()&&navigator.onLine!==false)await olSyncNow(true)}catch(e){olSetStatus("Offline — queue saved")}},4000)}
+ olScanT=setTimeout(async()=>{try{await olScan();
+  if(olMeta.queue.length&&navigator.onLine!==false){
+   if(await olEnsureToken())await olSyncNow(true);
+   else olSetStatus("Login needed — queue saved")}}catch(e){olSetStatus("Offline — queue saved")}},4000)}
 /* ---- push / pull ---- */
 async function olRemoteHeads(ids){const heads={};
  for(let i=0;i<ids.length;i+=100){const chunk=ids.slice(i,i+100);
@@ -7858,7 +7894,8 @@ function olReadTicks(cls){
  try{const els=[...document.querySelectorAll("."+cls)];
   if(!els.length)return null;
   return olNormYears(els.filter(e=>e.checked).map(e=>e.value))}catch(e){return null}}
-async function olSyncNow(quiet,opts){if(olBusy)return;if(!olToken()){if(!quiet)olModal();return}
+async function olSyncNow(quiet,opts){if(olBusy)return;
+ if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  olBusy=true;olSetStatus("Syncing…");
  try{const d=await olScan(!(opts&&opts.poll));
   const g=await olGuardScopeDeletes(d.deleted);
@@ -7871,7 +7908,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;if(!olToken()){if(!quiet)o
   olSetStatus(olConflicts.length?"Conflict — check Online Apex":"Online");
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
   await olMaybeArchive();
- }catch(e){olSetStatus("Offline — queue saved");if(!quiet)alert("Online sync failed: "+e.message+"\nYour hisab is safe on this PC and queued changes will sync later.")}
+ }catch(e){olSetStatus(/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet)alert("Online sync failed: "+e.message+"\nYour hisab is safe on this PC and queued changes will sync later.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||olSelectedYears()));
@@ -7980,7 +8017,8 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
  finally{olBusy=false;olProgress="";olRenderChip();if(opts.auto&&document.getElementById("olBody"))olModal()}}
 /* ---- auto download/sync: login/open-e manual Download lagbe na ---- */
 async function olAutoSync(reason){
- if(olBusy||!olToken()||navigator.onLine===false)return false;
+ if(olBusy||navigator.onLine===false)return false;
+ if(!(await olEnsureToken())){if(olMeta&&olMeta.enabled)olSetStatus("Login needed — queue saved");return false}
  try{
   if(!olMeta)await olLoadMeta();
   await olRefreshOnlineYears();
@@ -8165,7 +8203,8 @@ function olYearPreset(mode){
  for(const b of boxes)b.checked=mode==="all"?true:mode==="two"?def.has(parseInt(b.value)):false;
  olYearTickChanged()}
 async function olModal(){if(!olMeta)await olLoadMeta();
- if(olToken()&&!olBusy){try{await olRefreshStorage();await olRefreshOnlineYears()}catch(e){}}
+ if(await olEnsureToken()&&!olBusy){try{await olRefreshStorage();await olRefreshOnlineYears();
+  if(olMeta.enabled&&olMeta.queue.length)olAutoSync("modal")}catch(e){}}
  const t=olTrial(S);const sel=olSelectedYears(),selSet=new Set(sel),yrs=sel.join(" + ");
  const sc=olScopedState(S,sel);
  const stats=olYearStats(S),est=olSelectedEstimate(S,sel);
@@ -8176,7 +8215,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
   <b>${r.year}</b><span class="muted">${r.count.toLocaleString()} vouchers • ~${olFmtBytes(r.bytes)}</span></label>`).join("");
  openModal(`<h2>Online Apex (Supabase)</h2><div id="olBody">
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
- ${olMeta.lastSync?" • Last synced: "+esc(olMeta.lastSync.replace("T"," ").slice(0,16)):""}
+ ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
  <p class="muted">Tick the years for Supabase. Default: current + previous year. Tick previous years if you want them online too. Unticked years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues and syncs later.</p>
  <p class="row"><b>Upload years:</b>
@@ -8190,7 +8229,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${olMeta.lastYearArchives&&olMeta.lastYearArchives.yearFiles?'<br>Last Drive archive: <b>'+esc([olMeta.lastYearArchives.fullFile,...olMeta.lastYearArchives.yearFiles].join(", "))+'</b>':""}
  <span id="olDriveOnly"></span></p>
  <p class="muted">This PC: ${S.vouchers.length.toLocaleString()} vouchers • Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)}</p>
- ${olToken()?"":`<p class="row"><input id="olEmail" class="inp" placeholder="Admin email" value="${esc(olMeta.email||"")}" style="flex:1">
+ ${olHasSession()?"":`<p class="row"><input id="olEmail" class="inp" placeholder="Admin email" value="${esc(olMeta.email||"")}" style="flex:1">
  <input id="olPass" type="password" class="inp" placeholder="Password" style="flex:1">
  <button class="btn" onclick="olLoginUi()">Login</button></p>
  <p class="muted">Sheba Sales Admin email/password. Password is not saved.</p>`}
@@ -8220,11 +8259,14 @@ function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
 const _olSave=save;save=function(){_olSave();olScheduleScan()};
 const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();olScheduleScan();return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- olSetStatus(olMeta.enabled?(navigator.onLine===false?"Offline — queue saved":"Online"):"Offline");
- if(olToken())olAutoSync("open");else if(olMeta.enabled)await olScan()}catch(e){}};
-window.addEventListener("online",()=>{olSetStatus("Online");if(olToken())olAutoSync("online")});
+ if(!olMeta.enabled){olSetStatus("Offline");return}
+ if(navigator.onLine===false){olSetStatus("Offline — queue saved");await olScan();return}
+ if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
+ else{olSetStatus("Login needed — queue saved");await olScan()}}catch(e){}};
+window.addEventListener("online",async()=>{if(await olEnsureToken()){olSetStatus("Online");olAutoSync("online")}
+ else if(olMeta&&olMeta.enabled)olSetStatus("Login needed — queue saved")});
 window.addEventListener("offline",()=>olSetStatus("Offline — queue saved"));
-setInterval(()=>{if(olToken()&&navigator.onLine!==false&&!olBusy)olAutoSync("interval")},60000);
+setInterval(()=>{if(navigator.onLine!==false&&!olBusy&&olMeta&&olMeta.enabled)olAutoSync("interval")},60000);
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olSyncNow=olSyncNow;window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
@@ -8235,8 +8277,11 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
-try{olLoadMeta().then(()=>olRenderChip())}catch(e){}
+ olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
+try{olLoadMeta().then(async()=>{if(olMeta&&olMeta.enabled&&navigator.onLine!==false){
+  if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
+  else{olSetStatus("Login needed — queue saved");olScan().catch(()=>{})}}
+ else olRenderChip()})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
 
