@@ -2755,7 +2755,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.51";
+const APP_VERSION="2.8.52";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7788,5 +7788,165 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
 try{olLoadMeta().then(()=>olRenderChip())}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
+
+
+/*LOCK-BLOCK-START*/
+/* ===== v2.8.52 Password protection (local, works offline) ===== */
+(function(){
+"use strict";
+const LOCK_KEY="sap-lock";
+let lockCfg=null,unlocked=false,lockTimer=null,failCount=0,lockUntil=0;
+function lockLoad(){try{lockCfg=JSON.parse(localStorage.getItem(LOCK_KEY)||"null")}catch(e){lockCfg=null}return lockCfg}
+function lockSave(){localStorage.setItem(LOCK_KEY,JSON.stringify(lockCfg))}
+function b64(bytes){let s="";bytes.forEach(b=>s+=String.fromCharCode(b));return btoa(s)}
+function unb64(s){const bin=atob(s),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out}
+async function lockHash(password,saltB64,iterations){
+ const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);
+ const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:unb64(saltB64),iterations:iterations||150000,hash:"SHA-256"},base,256);
+ return b64(new Uint8Array(bits))}
+async function lockSetPassword(password,autoLockMin){
+ const salt=b64(crypto.getRandomValues(new Uint8Array(16)));
+ lockCfg={salt,hash:await lockHash(password,salt,150000),iterations:150000,
+  autoLockMin:autoLockMin==null?30:+autoLockMin,created:new Date().toISOString()};
+ lockSave();return lockCfg}
+async function lockVerify(password){
+ if(!lockCfg||!lockCfg.hash)return false;
+ const h=await lockHash(password,lockCfg.salt,lockCfg.iterations);
+ let diff=h.length^lockCfg.hash.length;
+ for(let i=0;i<Math.max(h.length,lockCfg.hash.length);i++)diff|=(h.charCodeAt(i)||0)^(lockCfg.hash.charCodeAt(i)||0);
+ return diff===0}
+function lockStyle(){
+ if(document.getElementById("sapLockStyle"))return;
+ const st=document.createElement("style");st.id="sapLockStyle";
+ st.textContent="body.sap-locked header,body.sap-locked .gwstrip,body.sap-locked .wrap,body.sap-locked #modal,body.sap-locked #seqHint{visibility:hidden!important}"+
+ "#sapLock{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#05262b,#0b3d66 55%,#0e7c86);font-family:inherit}"+
+ "#sapLock .card{background:#f4fafc;border:1px solid #9fc6dc;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.4);width:min(420px,92vw);padding:30px 32px;color:#102a43}"+
+ "#sapLock h2{margin:6px 0 4px;font-size:23px;color:#0b2f4a}#sapLock .sub{color:#486581;margin:0 0 16px}"+
+ "#sapLock label{display:block;font-weight:700;font-size:13px;color:#315f7d;margin:12px 0 4px}"+
+ "#sapLock .inp{width:100%;box-sizing:border-box;padding:11px 12px;font-size:16px}"+
+ "#sapLock .btn{width:100%;padding:12px;font-size:16px;margin-top:18px}"+
+ "#sapLock .err{color:#b91c1c;font-weight:700;min-height:20px;margin-top:10px}"+
+ "#sapLock .warnbox{background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:11px 14px;margin-top:14px;font-size:13.5px;line-height:1.45}"+
+ "#sapLock .logoRow{display:flex;align-items:center;gap:10px;font-weight:800;color:#0b3d66;font-size:18px}";
+ document.head.appendChild(st)}
+function lockLogo(){const l=document.querySelector(".logo svg");return l?l.outerHTML.replace('width="44" height="44"','width="40" height="40"'):""}
+function lockShow(){
+ lockStyle();document.body.classList.add("sap-locked");unlocked=false;clearTimeout(lockTimer);
+ let el=document.getElementById("sapLock");
+ if(!el){el=document.createElement("div");el.id="sapLock";document.body.appendChild(el)}
+ const first=!lockCfg||!lockCfg.hash;
+ const autoOpts=[[0,"Never"],[5,"After 5 minutes"],[15,"After 15 minutes"],[30,"After 30 minutes"],[60,"After 1 hour"]];
+ el.innerHTML=`<div class="card">
+  <div class="logoRow">${lockLogo()}<span>Sheba Apex</span></div>
+  ${first?`<h2>Set Password</h2>
+  <p class="sub">Protect your hisab. This password will be asked every time Sheba Apex opens on this PC.</p>
+  <label>New password</label><input id="lockNew" type="password" class="inp" autocomplete="new-password" placeholder="Minimum 6 characters">
+  <label>Confirm password</label><input id="lockConfirm" type="password" class="inp" autocomplete="new-password">
+  <label>Auto-lock when idle</label><select id="lockAuto" class="inp">${autoOpts.map(o=>`<option value="${o[0]}"${o[0]===30?" selected":""}>${o[1]}</option>`).join("")}</select>
+  <div class="warnbox"><b>Important:</b> Write this password down and keep it in a safe place. If you forget it, Sheba Apex cannot be opened on this PC. Keep your Google Drive backup safe. Never send the password in chat.</div>
+  <button class="btn" id="lockBtn" onclick="sapLockSet()">Set Password &amp; Open</button>`
+  :`<h2>Password Protected</h2>
+  <p class="sub">Enter your password to open Sheba Apex.</p>
+  <label>Password</label><input id="lockPass" type="password" class="inp" autocomplete="current-password" placeholder="Enter password">
+  <button class="btn" id="lockBtn" onclick="sapLockUnlock()">Unlock</button>
+  <div class="warnbox">Forgot password? It cannot be recovered from the software. Use the password you wrote down, or restore your Google Drive backup on a PC where you know the password.</div>`}
+  <div class="err" id="lockErr"></div>
+ </div>`;
+ const inp=document.getElementById(first?"lockNew":"lockPass");
+ if(inp){inp.focus();inp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();
+   if(first){const c=document.getElementById("lockConfirm");if(c)c.focus()}else sapLockUnlock()}})}
+ const conf=document.getElementById("lockConfirm");
+ if(conf)conf.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();sapLockSet()}})}
+function lockErr(msg){const e=document.getElementById("lockErr");if(e)e.textContent=msg||""}
+function lockOpen(){
+ unlocked=true;failCount=0;document.body.classList.remove("sap-locked");
+ const el=document.getElementById("sapLock");if(el)el.remove();
+ lockArmAuto();lockChip()}
+async function sapLockSet(){
+ const p=(document.getElementById("lockNew")||{}).value||"",c=(document.getElementById("lockConfirm")||{}).value||"";
+ const auto=+(document.getElementById("lockAuto")||{}).value;
+ if(p.length<6)return lockErr("Password must be at least 6 characters.");
+ if(p!==c)return lockErr("Passwords do not match. Please type again.");
+ try{await lockSetPassword(p,auto)}catch(e){return lockErr("Could not set password on this PC. Please try again.")}
+ lockOpen();toast("Password set. Sheba Apex is now protected.")}
+async function sapLockUnlock(){
+ const now=Date.now();
+ if(now<lockUntil)return lockErr("Too many wrong attempts. Wait "+Math.ceil((lockUntil-now)/1000)+" seconds.");
+ const p=(document.getElementById("lockPass")||{}).value||"";
+ if(!p)return lockErr("Enter your password.");
+ let ok=false;try{ok=await lockVerify(p)}catch(e){}
+ if(ok){lockOpen();return}
+ failCount++;
+ const inp=document.getElementById("lockPass");if(inp){inp.value="";inp.focus()}
+ if(failCount>=5){lockUntil=Date.now()+30000;failCount=0;
+  lockErr("Wrong password. Too many attempts — wait 30 seconds.")}
+ else lockErr("Wrong password. Please try again.")}
+function sapLockNow(){if(lockCfg&&lockCfg.disabled&&!lockCfg.hash){lockCfg=null;localStorage.removeItem(LOCK_KEY)}lockShow()}
+function lockArmAuto(){
+ clearTimeout(lockTimer);
+ if(!unlocked||!lockCfg||!lockCfg.autoLockMin)return;
+ lockTimer=setTimeout(()=>{if(unlocked)sapLockNow()},lockCfg.autoLockMin*60000)}
+["click","keydown","mousemove","touchstart"].forEach(ev=>
+ document.addEventListener(ev,()=>{if(unlocked)lockArmAuto()},{passive:true}));
+document.addEventListener("keydown",e=>{
+ if(unlocked)return;
+ const inLock=e.target&&e.target.closest&&e.target.closest("#sapLock");
+ if(!inLock){e.preventDefault();e.stopPropagation()}},true);
+function lockChip(){
+ try{let el=document.getElementById("lockChip");const strip=document.querySelector(".gwstrip");
+  if(!strip)return;
+  if(!el){el=document.createElement("span");el.id="lockChip";el.className="upd";el.style.display="";
+   el.textContent="\u{1F512} Lock";el.title="Lock Sheba Apex now";el.onclick=()=>sapLockNow();
+   strip.insertBefore(el,strip.querySelector(".x"))}}catch(e){}}
+function sapLockSettings(){
+ if(!lockCfg||!lockCfg.hash){openModal(`<h2>Password Protection</h2>
+ <p class="muted">No password is set on this PC.</p>
+ <p class="row mt"><button class="btn" onclick="closeModal();sapLockNow()">Set Password</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>`);return}
+ const autoOpts=[[0,"Never"],[5,"After 5 minutes"],[15,"After 15 minutes"],[30,"After 30 minutes"],[60,"After 1 hour"]];
+ openModal(`<h2>Password Protection</h2>
+ <p class="muted">Sheba Apex asks for this password when it opens on this PC. It works offline. Each PC has its own password.</p>
+ <label>Current password</label><input id="lkCur" type="password" class="inp" autocomplete="current-password">
+ <label>New password</label><input id="lkNew" type="password" class="inp" autocomplete="new-password" placeholder="Minimum 6 characters">
+ <label>Confirm new password</label><input id="lkConf" type="password" class="inp" autocomplete="new-password">
+ <label>Auto-lock when idle</label><select id="lkAuto" class="inp">${autoOpts.map(o=>`<option value="${o[0]}"${lockCfg&&o[0]===+lockCfg.autoLockMin?" selected":""}>${o[1]}</option>`).join("")}</select>
+ <div class="warn" style="margin-top:12px"><b>Important:</b> If you forget the password, Sheba Apex cannot be opened on this PC. Write it down safely and keep your Google Drive backup.</div>
+ <p class="row mt"><button class="btn" onclick="sapLockChange()">Change Password</button>
+ <button class="btn2" onclick="sapLockSaveAuto()">Save Auto-lock</button>
+ <button class="btn2" onclick="closeModal();sapLockNow()">Lock Now</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>
+ <p><button class="btn2" onclick="sapLockRemove()">Remove Password</button></p>`)}
+async function sapLockChange(){
+ const cur=(document.getElementById("lkCur")||{}).value||"",p=(document.getElementById("lkNew")||{}).value||"",
+ c=(document.getElementById("lkConf")||{}).value||"",auto=+(document.getElementById("lkAuto")||{}).value;
+ if(!(await lockVerify(cur)))return alert("Current password is wrong.");
+ if(p.length<6)return alert("New password must be at least 6 characters.");
+ if(p!==c)return alert("New passwords do not match.");
+ await lockSetPassword(p,auto);closeModal();lockArmAuto();toast("Password changed.")}
+async function sapLockSaveAuto(){
+ const cur=(document.getElementById("lkCur")||{}).value||"",auto=+(document.getElementById("lkAuto")||{}).value;
+ if(!(await lockVerify(cur)))return alert("Current password is wrong.");
+ lockCfg.autoLockMin=auto;lockSave();closeModal();lockArmAuto();toast("Auto-lock saved.")}
+async function sapLockRemove(){
+ const cur=(document.getElementById("lkCur")||{}).value||"";
+ if(!(await lockVerify(cur)))return alert("Current password is wrong.");
+ if(!confirm("Remove password protection from this PC? Anyone opening Sheba Apex will see the hisab."))return;
+ lockCfg={disabled:true};lockSave();closeModal();
+ const chip=document.getElementById("lockChip");if(chip)chip.remove();
+ toast("Password removed from this PC.")}
+const _lockDataMenu=dataMenu;
+dataMenu=function(){_lockDataMenu();const box=document.querySelector(".box");
+ if(box)box.insertAdjacentHTML("beforeend",
+ `<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();sapLockSettings()">Password Protection</button></p>`)};
+window.sapLockSet=sapLockSet;window.sapLockUnlock=sapLockUnlock;window.sapLockNow=sapLockNow;
+window.sapLockSettings=sapLockSettings;window.sapLockChange=sapLockChange;
+window.sapLockSaveAuto=sapLockSaveAuto;window.sapLockRemove=sapLockRemove;
+window.__lock={lockHash,lockVerify,lockSetPassword,getCfg:()=>lockCfg,setCfg:c=>{lockCfg=c},
+ isUnlocked:()=>unlocked,lockShow,lockOpen};
+lockLoad();
+if(lockCfg&&lockCfg.disabled&&!lockCfg.hash){unlocked=true}
+else{lockChip();lockShow()}
+})();
+/*LOCK-BLOCK-END*/
 
 </script>
