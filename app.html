@@ -2748,7 +2748,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.48";
+const APP_VERSION="2.8.49";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -5410,7 +5410,7 @@ voucherForm=function(type,id){_form20(type,id);if(!vf)return;
  [0,60,180,450].forEach(ms=>setTimeout(()=>{
   if(vf!==mine||view!=="voucher")return;
   const a=document.activeElement;
-  const inBody=a&&a.closest&&a.closest(".vch-body");
+  const inBody=a&&a.closest&&a.closest(".vch-body,.vch-datebox");
   if(inBody)return; /* user already in an entry field, do not steal */
   focusFirst()},ms))};
 /* Typing while focus is lost (body / No. / Date) goes to the first
@@ -5419,7 +5419,7 @@ document.addEventListener("keydown",e=>{
  if(view!=="voucher"||!vf||e.ctrlKey||e.metaKey||e.altKey)return;
  if(!e.key||e.key.length!==1)return;
  const a=document.activeElement;
- if(a&&a.closest&&a.closest(".vch-body"))return;
+ if(a&&a.closest&&a.closest(".vch-body,.vch-datebox"))return;
  if(a&&(a.tagName==="TEXTAREA"||a.tagName==="SELECT"))return;
  focusFirst()},true);
 })();
@@ -5566,7 +5566,7 @@ function focusFirst(){
  return document.activeElement===el}
 function focusLost(){
  const a=document.activeElement;
- return !(a&&a.closest&&a.closest(".vch-body"))}
+ return !(a&&a.closest&&a.closest(".vch-body,.vch-datebox"))}
 /* New draft: Esc/Q/top-X cancels straight out, NO native confirm. */
 const _quit23=vfQuit;
 vfQuit=function(){
@@ -5707,7 +5707,7 @@ voucherForm=function(type,id){_form25(type,id);if(!vf)return;
   [0,60,180,450].forEach(ms=>setTimeout(()=>{
    if(vf!==mine||view!=="voucher")return;
    const a=document.activeElement;
-   if(a&&a.closest&&a.closest(".vch-body"))return;
+   if(a&&a.closest&&a.closest(".vch-body,.vch-datebox"))return;
    const el=document.querySelector('[data-target="part-0"]');
    if(el){el.focus();el.select&&el.select()}},ms))}};
 /* Accept/Save: cheque fields sync, Account Cash/Bank guard (resolveAllPicks
@@ -5811,7 +5811,7 @@ voucherForm=function(type,id){_form26(type,id);if(!vf)return;
   [0,60,180,450].forEach(ms=>setTimeout(()=>{
    if(vf!==mine||view!=="voucher")return;
    const a=document.activeElement;
-   if(a&&a.closest&&a.closest(".vch-body")
+   if(a&&a.closest&&a.closest(".vch-body,.vch-datebox")
       &&a.dataset&&a.dataset.target)return;
    const el=document.querySelector('[data-target="party"]');
    if(el){el.focus();el.select&&el.select()}},ms))}};
@@ -7111,9 +7111,10 @@ window.vfEndOfList=function(){
  const p=$("selPanel");if(p){p.classList.remove("open");p.innerHTML=""}
  renderVoucherForm();
  setTimeout(()=>{
-  const nxt=document.querySelector('[data-target="add-0"]')
-   ||document.querySelector("[data-supplier-inv-no]")
-   ||document.querySelector("[data-narr]");
+  /* Afia 26 Dec: End of List -> cursor sorasori Narration-e */
+  const nxt=document.querySelector("[data-narr]")
+   ||document.querySelector('[data-target="add-0"]')
+   ||document.querySelector("[data-supplier-inv-no]");
   if(nxt){nxt.focus();nxt.select&&nxt.select()}
  },60)};
 const _render47=vfPickRender;
@@ -7146,5 +7147,180 @@ document.addEventListener("keydown",e=>{
  if(e.key==="Enter"&&(vfPickState.sel===-1||!el.value.trim())){
   e.preventDefault();e.stopPropagation();vfEndOfList();return}
 },true);
+})();
+</script>
+<script>
+/* ===== v2.8.49 Voucher date edit (Afia 26 Dec) =====
+   Bhul date-e voucher entry dile edit kora jabe: Alteration/new
+   entry date ghore click + calendar, keyboard dd-mm-yyyy, F2 diyeo
+   voucher date bodlano jabe. Save korle Day Book/report/stock/
+   ledger sob notun date-e chole jabe (sob v.date theke hisab).
+   Voucher number bodlabe na. Sync voucher date bodlale warning:
+   Sheba Sales-er date bodlabe na, shudhu Apex-e bodlabe. */
+(function(){
+const DAYS=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+function origVoucher(){return vf&&vf.id?findVoucher(vf.id):null}
+function isSync(){const v=origVoucher();return !!(v&&v.syncId)}
+function dateChanged(){const v=origVoucher();return !!(v&&vf.date&&vf.date!==v.date)}
+window.vfApplyDate=function(iso,rerender){
+ if(!vf||!iso)return false;
+ vf.date=iso;vfDirty();
+ if(rerender){renderVoucherForm();
+  const el=document.querySelector(".vch-datebox input");
+  if(el){el.focus();el.select&&el.select()}}
+ return true};
+/* voucherForm khulle original date mone rakha (sync warning-er jonno) */
+const _vf49=voucherForm;
+voucherForm=function(type,id){_vf49(type,id);
+ if(vf){vf._origDate=vf.date;vf._dateWarned=false}};
+/* Date ghor: dd-mm-yyyy typeable + calendar icon + click select.
+   Weekday niche, sync hole chhoto note. */
+const _render49=renderVoucherForm;
+renderVoucherForm=function(){_render49();if(!vf)return;
+ const box=document.querySelector(".vch-datebox");if(!box)return;
+ const input=box.querySelector("input");if(!input)return;
+ input.removeAttribute("onchange");
+ input.classList.add("vf-date-input");
+ input.title="Click to change date (F2) — dd-mm-yyyy";input.tabIndex=0;
+ input.style.width="118px";input.style.cursor="pointer";
+ input.value=vf.date||"";
+ if(window.apexMakeDateTypeable){
+  apexMakeDateTypeable(input,()=>{
+   const iso=apexParseDateInput(input.value);
+   if(!iso){input.focus();input.select();return}
+   vfApplyDate(iso,true)});
+  input.addEventListener("change",()=>{
+   const iso=apexParseDateInput(input.value);
+   if(iso&&iso!==vf.date)vfApplyDate(iso,true)});
+  if(window.apexAttachCalendar)
+   apexAttachCalendar(input,iso=>vfApplyDate(iso,true));
+ }else{
+  input.value=fmtDate(vf.date);
+  input.onchange=()=>{const p=parseDate(input.value);
+   if(p)vfApplyDate(p,true);else renderVoucherForm()};
+ }
+ const wd=box.querySelector("div");
+ if(wd&&vf.date)wd.textContent=DAYS[new Date(vf.date+"T00:00:00").getDay()];
+ if(isSync()&&dateChanged()&&!box.querySelector(".vf-date-note")){
+  const n=document.createElement("div");n.className="vf-date-note";
+  n.style.cssText="font-size:11px;font-weight:600;color:#b45309;max-width:170px;text-align:right";
+  n.textContent="Synced voucher: date changes in Apex only";
+  box.appendChild(n)}};
+/* F2 voucher screen-e: Current Date na, ei voucher-er date bodlabe */
+const _period49=periodModal;
+periodModal=function(){
+ if(view!=="voucher"||!vf){_period49();return}
+ const sync=isSync();
+ openModal(`<div class="prime datebox"><h2>Voucher Date (F2)</h2>
+ <div class="ynrow"><span>Date</span><span>: <input type="date" id="vfDateInp" class="dfield" value="${vf.date||""}"></span></div>
+ <p class="muted" style="margin:8px 0 0">Type dd-mm-yyyy or pick from calendar. Voucher No. ${esc(vf.number||"")} will stay the same.${sync?"<br><b>Synced voucher:</b> date will change in Apex only, Sheba Sales date will not change.":""}</p>
+ <p class="row" style="justify-content:center;margin-top:10px">
+ <button class="btn" onclick="vfAcceptDate()">Accept</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>
+ ${popBar([["Q","Quit","closeModal()"],["A","Accept","vfAcceptDate()"]])}</div>`);
+ const el=$("vfDateInp");
+ if(el&&window.apexMakeDateTypeable){
+  apexMakeDateTypeable(el,()=>vfAcceptDate());
+  if(window.apexAttachCalendar)apexAttachCalendar(el);
+ }
+ setTimeout(()=>{const e=$("vfDateInp");
+  if(e){e.focus();e.select&&e.select()}},60)};
+window.vfAcceptDate=function(){
+ const el=$("vfDateInp");if(!el||!vf)return;
+ const iso=window.apexParseDateInput?apexParseDateInput(el.value):parseDate(el.value);
+ if(!iso){el.focus();el.select&&el.select();return}
+ closeModal();vfApplyDate(iso,true)};
+/* Sync voucher date bodle save: ekbar warning confirm */
+const _save49=saveVoucher;
+saveVoucher=function(){
+ if(vf&&vf.id&&isSync()&&dateChanged()&&!vf._dateWarned){
+  if(!confirm("This is a synced voucher. Its date will change in Apex only — Sheba Sales date will not change. Continue?"))return;
+  vf._dateWarned=true}
+ _save49()};
+})();
+</script>
+<script>
+/* ===== v2.8.49 Rate/price edit (Afia 26 Dec: price gulao edit) =====
+   Sales/Purchase entry + alteration item Rate haate bodlano jabe,
+   amount/total sathe sathe hisab hobe. Manual rate RP auto-ke
+   override korbe, item abar pick korleo manual rate thakbe.
+   Price List-e RP-o haate edit kora jabe; Fetch manual RP muchbe na. */
+(function(){
+/* manual rate mark: typing rate input */
+document.addEventListener("input",e=>{
+ if(view!=="voucher"||!vf)return;
+ const el=e.target;
+ if(!el.matches||!el.matches('[data-amt^="rate-"]'))return;
+ const ix=+el.dataset.amt.split("-")[1];
+ const row=(vf.items||[])[ix];if(!row)return;
+ row.rate=el.value;row._manualRate=true;row._autoRate=null;vfDirty();
+ const cell=document.querySelector('[data-amtcell="'+ix+'"]');
+ if(cell){const a=(+row.qty||0)*(+row.rate||0)-(+row.disc||0);
+  cell.textContent=a?fmt(a):""}
+ if(window.vfUpdateDemoEntry)vfUpdateDemoEntry();
+},true);
+/* item re-pick / syncDom auto-rate manual rate-ke chhobe na */
+const _setPick49=vfSetPick;
+vfSetPick=function(target,value){
+ const ix=/^item-(\d+)$/.test(target||"")?+target.slice(5):-1;
+ const row=ix>=0&&vf?(vf.items||[])[ix]:null;
+ const manual=row&&row._manualRate?row.rate:null;
+ const out=_setPick49(target,value);
+ if(row&&manual!==null&&manual!==undefined&&manual!==""){
+  row.rate=manual;row._manualRate=true;row._autoRate=null;
+  const el=document.querySelector('[data-amt="rate-'+ix+'"]');
+  if(el)el.value=manual}
+ return out};
+/* rate ghor sposto editable */
+const _renderRate49=renderVoucherForm;
+renderVoucherForm=function(){_renderRate49();if(!vf)return;
+ document.querySelectorAll('[data-amt^="rate-"]').forEach(el=>{
+  el.readOnly=false;el.disabled=false;
+  el.title="Rate — click to edit price";
+  el.setAttribute("aria-label","Rate (editable)")});
+ document.querySelectorAll('[data-amt^="qty-"]').forEach(el=>{
+  el.title="Quantity — click to edit"})};
+/* Price List RP manual edit */
+window.apexEditRp=function(key,value){
+ const pl=(S.priceList||{});const rows=pl.rows||[];
+ const r=rows.find(x=>[x.brand,x.model,x.variant].join("|")===key);
+ const rp=+String(value).replace(/,/g,"");
+ if(!r||!(rp>0)){apexPriceListModal();return}
+ r.rp=rp;r.manual=true;r.updatedAt=new Date().toISOString();
+ pl.updatedAt=r.updatedAt;save();
+ if(window.audit)audit("Price List RP Edit",(r.brand+" "+r.model+" "+r.variant).trim()+" RP "+rp);
+ toast("RP updated: "+fmt(rp));apexPriceListModal()};
+/* Fetch/import manual RP preserve */
+const _setPL49=window.apexSetPriceList;
+window.apexSetPriceList=function(rows,source,updatedAt){
+ const manual={};
+ ((S.priceList||{}).rows||[]).forEach(r=>{
+  if(r.manual)manual[[r.brand,r.model,r.variant].join("|")]=r.rp});
+ const out=_setPL49(rows,source,updatedAt);
+ let kept=0;
+ (S.priceList.rows||[]).forEach(r=>{
+  const k=[r.brand,r.model,r.variant].join("|");
+  if(manual[k]&&+r.rp!==manual[k]){r.rp=manual[k];r.manual=true;kept++}});
+ if(kept)save();
+ return out};
+/* Price List modal-e editable RP table */
+const _plModal49=window.apexPriceListModal;
+window.apexPriceListModal=function(){_plModal49();
+ const modal=document.querySelector(".modal");if(!modal)return;
+ const pl=S.priceList||{rows:[]};if(!pl.rows||!pl.rows.length)return;
+ if(modal.querySelector("#plEditTable"))return;
+ const div=document.createElement("div");div.id="plEditTable";
+ div.innerHTML=`<h3 style="margin-top:14px">Edit RP Price</h3>
+ <p class="muted">Click an RP price, type the new price, press Enter or click outside. Manual RP stays even after Fetch.</p>
+ <div style="max-height:300px;overflow:auto"><table style="width:100%">
+ <thead><tr><th style="text-align:left">Model</th><th style="text-align:right">RP</th><th style="text-align:right">MRP</th></tr></thead>
+ <tbody>${pl.rows.map(r=>{const k=[r.brand,r.model,r.variant].join("|");
+  return `<tr><td>${esc((r.brand+" "+r.model+" "+r.variant).trim())}${r.manual?' <span class="badge">manual</span>':""}</td>
+  <td style="text-align:right"><input class="inp pl-rp-input" data-rp-key="${esc(k)}" type="number" step="any" min="0"
+   value="${+r.rp||""}" style="width:120px;text-align:right" title="Edit RP price"
+   onchange="apexEditRp(this.dataset.rpKey,this.value)"></td>
+  <td style="text-align:right">${r.mrp?fmt(r.mrp):""}</td></tr>`}).join("")}</tbody></table></div>`;
+ const ta=modal.querySelector("#plText");
+ if(ta)ta.parentNode.insertBefore(div,ta);else modal.appendChild(div)};
 })();
 </script>
