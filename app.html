@@ -1910,8 +1910,11 @@ async function syncFetch(){const m=$("syncMsg");m.innerHTML='<p class="muted">Fe
 async function syncAccept(){if(!syncRows.length)return;
  if(!confirm('Post '+syncRows.length+' vouchers into '+company+'?'))return;
  S.syncPosted=S.syncPosted||[];const done=new Set([...S.syncPosted,...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
+ const doneNum=new Set(S.vouchers.filter(v=>v.syncId&&v.number).map(v=>[v.date,String(v.type||'').toLowerCase(),String(v.number).trim().toUpperCase()].join('|')));
  let n=0,skip=0;const ids=[];
  for(const x of syncRows){if(done.has(x.id)){skip++;ids.push(x.id);continue}
+  const _p0=syncPlan(x,syncRows);
+  if(doneNum.has([x.voucher_date,String(_p0.type||'').toLowerCase(),String(x.voucher_no||'').trim().toUpperCase()].join('|'))){skip++;ids.push(x.id);S.syncPosted.push(x.id);continue}
   const p=syncPlan(x,syncRows);
   if(!p.entries.length&&p.amount===0){ids.push(x.id);S.syncPosted.push(x.id);continue}
   if(!p.entries.length||Math.abs(p.entries.reduce((t,e)=>t+e.amount,0))>0.01){skip++;continue}
@@ -2857,7 +2860,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.68";
+const APP_VERSION="2.8.69";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7978,6 +7981,93 @@ async function olPull(full){
  olMeta.lastPull=maxSeen||olMeta.lastPull;await olSaveMeta();
  olProgress="Finishing sync — online changes checked";olRenderProgress();
  return applied}
+
+/* ---- duplicate voucher guard (v2.8.69) ----
+   Home PC-te age thekei 24 Dec sync voucher chilo (purono syncId/id),
+   office theke online download-e eki voucher notun id-te ashay
+   preserved-local merge-e double hoye gechilo (Day Book 165, BD01-BD12
+   prottekta double). Ekhon identity = date+type+number+party+entries+
+   inventory; sync voucher-e number-i unique (BD01, 20261224-001).
+   Download/pull-e eki hisab ar double hobe na, ar Online Apex screen-e
+   preview diye shudhu duplicate copy delete korar tool ache. */
+function olVchNumKey(v){const n=String((v&&v.number)||"").trim().toUpperCase();if(!n)return"";
+ return [v.date||"",String(v.type||"").trim().toLowerCase(),n].join("|")}
+function olVchEntriesSig(v){
+ const es=(v.entries||[]).map(e=>String(e.ledger||"").trim().toLowerCase()+"|"+Math.round((+e.amount||0)*100)).sort().join(";");
+ const is=(v.inventory||[]).map(i=>String(i.item||"").trim().toLowerCase()+"|"+Math.round(Math.abs(+i.qty||0)*1000)+"|"+Math.round(Math.abs(+i.amount||0)*100)).sort().join(";");
+ return es+"#"+is}
+function olVchIdentity(v){
+ return [v.date||"",String(v.type||"").trim().toLowerCase(),String(v.number||"").trim().toUpperCase(),
+  String(v.party||"").trim().toLowerCase(),olVchEntriesSig(v),v.cancelled?1:0,v.optional?1:0].join("|")}
+function olFindDuplicates(vouchers){
+ const vs=vouchers||[];const parent=vs.map((_,i)=>i);
+ const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}return i};
+ const union=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[b]=a};
+ const bucket=(keyFn,check)=>{const m=new Map();
+  vs.forEach((v,i)=>{const k=keyFn(v);if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(i)});
+  for(const idxs of m.values())for(let a=0;a<idxs.length;a++)for(let b=a+1;b<idxs.length;b++)
+   if(!check||check(vs[idxs[a]],vs[idxs[b]]))union(idxs[a],idxs[b])};
+ bucket(v=>v.id||"");
+ bucket(v=>v.syncId?String(v.syncId):"");
+ bucket(v=>olVchIdentity(v));
+ bucket(v=>olVchNumKey(v),(a,b)=>(a.syncId&&b.syncId)||olVchEntriesSig(a)===olVchEntriesSig(b));
+ const groupsMap=new Map();
+ vs.forEach((v,i)=>{const r=find(i);if(!groupsMap.has(r))groupsMap.set(r,[]);groupsMap.get(r).push(v)});
+ const score=v=>((olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])?4:0)+(v.syncId?2:0)+
+  Math.min(1,(v.inventory||[]).length)+Math.min(1,(v.entries||[]).length)/2;
+ const groups=[],extras=[];
+ for(const g of groupsMap.values()){if(g.length<2)continue;
+  const sorted=[...g].sort((a,b)=>score(b)-score(a));
+  groups.push({keep:sorted[0],extras:sorted.slice(1)});extras.push(...sorted.slice(1))}
+ groups.sort((a,b)=>String(a.keep.date).localeCompare(String(b.keep.date))||
+  String(a.keep.number||"").localeCompare(String(b.keep.number||""),undefined,{numeric:true}));
+ return{groups,extras,extraIds:new Set(extras.map(v=>v.id))}}
+function olDupScopeVouchers(){const sel=new Set(olSelectedYears());
+ return (S.vouchers||[]).filter(v=>v.syncId||sel.has(olYearOf(v)))}
+function olCashDr(state,excludeIds){let bal=(state.ledgers&&state.ledgers.Cash)?(+state.ledgers.Cash.opening||0):0;
+ for(const v of (state.vouchers||[])){if(v.cancelled||v.optional)continue;
+  if(excludeIds&&excludeIds.has(v.id))continue;
+  for(const e of (v.entries||[]))if(e.ledger==="Cash")bal+=(+e.amount||0)}
+ return Math.round(-bal*100)/100}
+function olDupModal(){
+ const dup=olFindDuplicates(olDupScopeVouchers());
+ if(!dup.extras.length){openModal(`<h2>Duplicate Vouchers</h2>
+  <p>No duplicate vouchers found in the online years. Hisab is clean.</p>
+  <p class="row"><button class="btn2" onclick="olModal()">Back</button></p>`);return}
+ const cashNow=olCashDr(S),cashAfter=olCashDr(S,dup.extraIds);
+ const tNow=olTrial(S),tAfter=olTrial({...S,vouchers:S.vouchers.filter(v=>!dup.extraIds.has(v.id))});
+ const dates=[...new Set(dup.extras.map(v=>v.date))].sort();
+ const rows=dup.groups.slice(0,60).map(g=>{const v=g.keep;
+  const amt=(v.entries||[]).filter(e=>e.amount<0).reduce((t,e)=>t-e.amount,0);
+  return `<tr><td>${esc(v.date)}</td><td>${esc(v.type)}</td><td>${esc(v.number||"")}</td>
+   <td>${esc(v.party||"")}</td><td style="text-align:right">${fmt(amt)}</td>
+   <td>${g.extras.length+1} copies</td></tr>`}).join("");
+ openModal(`<h2>Duplicate Vouchers — Preview</h2><div id="olBody">
+ <p><b>${dup.groups.length.toLocaleString()} voucher(s) are double</b> — ${dup.extras.length.toLocaleString()} extra copy/copies
+ (${esc(dates[0])}${dates.length>1?" to "+esc(dates[dates.length-1]):""}).
+ Only the extra copies will be deleted. One copy of every voucher stays.</p>
+ <p>Cash: <b>${fmt(cashNow)} Dr</b> → after cleanup <b>${fmt(cashAfter)} Dr</b><br>
+ Trial Balance: Dr ${fmt(tNow.dr)} / Cr ${fmt(tNow.cr)} → Dr ${fmt(tAfter.dr)} / Cr ${fmt(tAfter.cr)}</p>
+ <div style="max-height:300px;overflow:auto"><table><tr><th>Date</th><th>Type</th><th>Number</th><th>Party</th><th style="text-align:right">Amount</th><th>Copies</th></tr>${rows}</table></div>
+ ${dup.groups.length>60?`<p class="muted">Showing first 60 of ${dup.groups.length.toLocaleString()}.</p>`:""}
+ <p class="row mt"><button class="btn2" onclick="backupJSON()">Download Backup First</button>
+ <button class="btn" onclick="olDupDelete()">Delete Duplicate Copies Only</button>
+ <button class="btn2" onclick="olModal()">Back</button></p></div>`)}
+async function olDupDelete(){
+ const dup=olFindDuplicates(olDupScopeVouchers());
+ if(!dup.extras.length){toast("No duplicates left");olModal();return}
+ if(!confirm("Delete "+dup.extras.length+" duplicate copy/copies only?\n\nOne copy of every voucher will stay. Cash after cleanup: "+fmt(olCashDr(S,dup.extraIds))+" Dr."))return;
+ const extraEntityIds=new Set(dup.extras.map(v=>"voucher:"+v.id));
+ S.vouchers=S.vouchers.filter(v=>!dup.extraIds.has(v.id));
+ olConflicts=olConflicts.filter(c=>!extraEntityIds.has(c.entity_id));
+ if(olMeta)olMeta.queue=(olMeta.queue||[]).filter(id=>!extraEntityIds.has(id));
+ audit("Duplicate Cleanup",dup.extras.length+" duplicate copies deleted, "+dup.groups.length+" vouchers kept once");
+ olSuppress=true;try{await saveNow()}finally{olSuppress=false}
+ await olSaveMeta();
+ toast("Duplicate copies deleted: "+dup.extras.length+". Cash now "+fmt(olCashDr(S))+" Dr");
+ closeModal();go("daybook");
+ if(olMeta&&olMeta.enabled&&await olEnsureToken())olSyncNow(true)}
+
 function olApplyRow(r){const d=r.data;
  const del=(obj,key)=>{if(obj)delete obj[key]};
  if(r.deleted){const k=r.entity_key;
@@ -7998,7 +8088,12 @@ function olApplyRow(r){const d=r.data;
  else if(r.kind==="stockGroup")S.stockGroups[d.name]=d.parent;
  else if(r.kind==="godown")S.godowns[d.name||r.entity_key]=d;
  else if(r.kind==="unit")S.units[d.name||r.entity_key]=d;
- else if(r.kind==="voucher"){const i=S.vouchers.findIndex(v=>v.id===d.id);if(i>=0)S.vouchers[i]=d;else S.vouchers.push(d)}
+ else if(r.kind==="voucher"){const i=S.vouchers.findIndex(v=>v.id===d.id);
+  if(i>=0)S.vouchers[i]=d;
+  else{const idn=olVchIdentity(d),nk=olVchNumKey(d);
+   const j=S.vouchers.findIndex(v=>!(olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])&&
+    (olVchIdentity(v)===idn||(d.syncId&&v.syncId&&nk&&olVchNumKey(v)===nk)));
+   if(j>=0)S.vouchers[j]=d;else S.vouchers.push(d)}}
  else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.syncPosted=d.syncPosted||[]}}
 async function olUpdateCompanyMeta(prebuilt){const entities=prebuilt||olEntities(S,olMeta.archivedYears);
  const bytes=entities.reduce((t,e)=>t+e.bytes+120,0);
@@ -8133,7 +8228,13 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
   const notDownloaded=st.vouchers.filter(v=>!dlSet.has(olYearOf(v)));
   const onlineIds=new Set(st.vouchers.map(v=>v.id));
   const deletedOnlineIds=new Set(allRows.filter(r=>r.kind==="voucher"&&r.deleted).map(r=>r.entity_key));
-  const preserved=JSON.parse(JSON.stringify((S.vouchers||[]).filter(v=>!onlineIds.has(v.id)&&!deletedOnlineIds.has(v.id))));
+  const onlineIdentity=new Set(st.vouchers.map(olVchIdentity));
+  const onlineSyncNum=new Set(st.vouchers.filter(v=>v.syncId).map(olVchNumKey).filter(Boolean));
+  const onlineNumSig=new Set(st.vouchers.map(v=>olVchNumKey(v)+"|"+olVchEntriesSig(v)));
+  const preserved=JSON.parse(JSON.stringify((S.vouchers||[]).filter(v=>!onlineIds.has(v.id)&&!deletedOnlineIds.has(v.id)&&
+   !onlineIdentity.has(olVchIdentity(v))&&
+   !(v.syncId&&onlineSyncNum.has(olVchNumKey(v)))&&
+   !onlineNumSig.has(olVchNumKey(v)+"|"+olVchEntriesSig(v)))));
   /* opening = online opening + na-nama online year carry - local preserved,
      jate Trial thik thake, double count na hoy */
   const carry=olPreSums({vouchers:notDownloaded},[]); /* sob notDownloaded-i carry */
@@ -8391,8 +8492,11 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <button class="btn" onclick="olLoginUi()">Login</button></p>
  <p class="muted">Sheba Sales Admin email/password. Password is not saved.</p>`}
  <div id="olProg"></div>
+ ${(()=>{try{const dup=olFindDuplicates(olDupScopeVouchers());
+   return dup.extras.length?`<div class="warn"><b>${dup.extras.length.toLocaleString()} duplicate voucher copy/copies found</b> (${dup.groups.length.toLocaleString()} vouchers double). Preview and delete only the extra copies.</div>`:""}catch(e){return""}})()}
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()">Upload ${yrs} to Online</button>
- <button class="btn2" onclick="olSyncNow(false)">Sync Now</button></p>
+ <button class="btn2" onclick="olSyncNow(false)">Sync Now</button>
+ <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
@@ -8428,13 +8532,13 @@ window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=ol
 window.olSyncNow=olSyncNow;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
-window.olNotify=olNotify;window.OL_SQL=OL_SQL;
+window.olNotify=olNotify;window.OL_SQL=OL_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
  olDefaultYears,olSelectedYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
+ olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(async()=>{if(olMeta&&olMeta.enabled&&navigator.onLine!==false){
   if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
   else{olSetStatus("Login needed — queue saved");olScan().catch(()=>{})}}
