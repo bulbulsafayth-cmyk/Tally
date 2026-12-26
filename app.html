@@ -2793,7 +2793,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.59";
+const APP_VERSION="2.8.60";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7476,9 +7476,23 @@ function olTrial(state){const bal={};for(const n in (state.ledgers||{}))bal[n]=+
  for(const v of (state.vouchers||[])){if(v.cancelled||v.optional)continue;for(const e of (v.entries||[]))bal[e.ledger]=(bal[e.ledger]||0)+(+e.amount||0)}
  let dr=0,cr=0;for(const n in bal){if(bal[n]<0)dr+=-bal[n];else cr+=bal[n]}
  return{dr:Math.round(dr*100)/100,cr:Math.round(cr*100)/100}}
-function olPrepare(state){const seen=new Set();let fixed=0;
- for(const v of (state.vouchers||[])){if(!v.id||seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}seen.add(v.id)}
- return fixed}
+const _olPrepCache=new WeakMap();
+function olPrepare(state){const vs=state.vouchers||[];
+ let c=_olPrepCache.get(state);
+ if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set()};_olPrepCache.set(state,c)}
+ let fixed=0;
+ for(let i=c.len;i<vs.length;i++){const v=vs[i];
+  if(!v.id||c.seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}c.seen.add(v.id)}
+ c.len=vs.length;return fixed}
+async function olPrepareAsync(state){const vs=state.vouchers||[];
+ let c=_olPrepCache.get(state);
+ if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set()};_olPrepCache.set(state,c)}
+ let fixed=0;const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
+ let sliceStart=_now();
+ for(let i=c.len;i<vs.length;i++){const v=vs[i];
+  if(!v.id||c.seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}c.seen.add(v.id);
+  if((i&4095)===4095&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
+ c.len=vs.length;return fixed}
 function olCurrentYear(){try{return parseInt(dhakaNow().date.slice(0,4))}catch(e){return new Date().getFullYear()}}
 function olDefaultYears(){const y=olCurrentYear();return[y-1,y]}
 function olNormYears(years){return[...new Set((years||[]).map(y=>parseInt(y)).filter(y=>y>1900&&y<2200))].sort((a,b)=>a-b)}
@@ -7486,15 +7500,24 @@ function olSelectedYears(){const y=olMeta&&olNormYears(olMeta.selectedYears);ret
 function olCutoffYear(){return Math.min(...olSelectedYears())} /* earliest ticked year */
 function olOnlineYears(){return olSelectedYears()}
 function olFmtBytes(bytes){const b=bytes||0;if(b<1024)return b+" B";if(b<1048576)return (b/1024).toFixed(1)+" KB";return olFmtMB(b)}
+let _olYearStatsCache={key:"",val:null};
 function olYearStats(state){
- const counts={},bytes={};let minY=2016,maxY=olCurrentYear();
+ const _k=(typeof _dataVer!=="undefined"?_dataVer:0)+"|"+(state.vouchers||[]).length+"|"+Object.keys(state.ledgers||{}).length;
+ if(state===S&&_olYearStatsCache.key===_k&&_olYearStatsCache.val)return _olYearStatsCache.val;
+ const counts={},sampleBytes={},sampleN={};let minY=2016,maxY=olCurrentYear();
+ /* size estimate: proti year-er prothom 100 voucher sample — sob stringify
+    korle proti save-e 481k voucher-e second-er freeze hoto */
  for(const v of (state.vouchers||[])){const y=olYearOf(v);if(!y)continue;
   if(y<minY)minY=y;if(y>maxY)maxY=y;
-  counts[y]=(counts[y]||0)+1;bytes[y]=(bytes[y]||0)+JSON.stringify(v).length}
- const years=[];for(let y=minY;y<=maxY;y++)years.push({year:y,count:counts[y]||0,
-  bytes:Math.round((bytes[y]||0)*1.15)+(counts[y]||0)*120});
+  counts[y]=(counts[y]||0)+1;
+  if((sampleN[y]||0)<100){sampleN[y]=(sampleN[y]||0)+1;sampleBytes[y]=(sampleBytes[y]||0)+JSON.stringify(v).length}}
+ const years=[];for(let y=minY;y<=maxY;y++){const c=counts[y]||0;
+  const est=sampleN[y]?Math.round(sampleBytes[y]/sampleN[y]*c):0;
+  years.push({year:y,count:c,bytes:Math.round(est*1.15)+c*120})}
  let masters=0;try{masters=Math.round(JSON.stringify({g:state.groups,l:state.ledgers,s:state.stock,sg:state.stockGroups}).length*1.15)}catch(e){}
- return{years,mastersBytes:masters}}
+ const _val={years,mastersBytes:masters};
+ if(state===S)_olYearStatsCache={key:_k,val:_val};
+ return _val}
 function olSelectedEstimate(state,selected){
  const st=olYearStats(state),sel=new Set(olNormYears(selected));
  let count=0,bytes=st.mastersBytes;
@@ -7521,9 +7544,9 @@ function olPreSumsLocal(){return olPreCache||olPreSums(S,olSelectedYears())}
 function olCarryAdjust(){return (olMeta&&olMeta.carryAdjust)||{ledger:{},stockQty:{},stockVal:{}}}
 /* online-e jabe emon scoped state: masters sob, voucher shudhu current+previous,
    ledger/stock opening-e purono balance carry. Local S bodlay na. */
-function olScopedState(state,selectedYears){
+function olScopedState(state,selectedYears,preOverride){
  const years=olNormYears(selectedYears&&selectedYears.length?selectedYears:olSelectedYears());
- const cutoff=Math.min(...years),pre=olPreSums(state,years),carry=olCarryAdjust();
+ const cutoff=Math.min(...years),pre=preOverride||olPreSums(state,years),carry=olCarryAdjust();
  const ledgers={};for(const k in (state.ledgers||{})){const l={...state.ledgers[k]};
   l.opening=Math.round(((+l.opening||0)+(pre.ledger[k]||0)-((carry.ledger||{})[k]||0))*100)/100;ledgers[k]=l}
  for(const k in pre.ledger)if(!ledgers[k])ledgers[k]={name:k,parent:"",opening:Math.round((pre.ledger[k]-((carry.ledger||{})[k]||0))*100)/100};
@@ -7538,9 +7561,32 @@ function olScopedState(state,selectedYears){
  const st={...state,ledgers,stock,
   vouchers:(state.vouchers||[]).filter(v=>sel.has(olYearOf(v)))};
  return{state:st,pre,cutoff,years}}
+/* Speed (v2.8.60): voucher hash cache. Age proti save + proti minute
+   96,701 record JSON.stringify+hash hoto ekbare — app 2-3s freeze.
+   Fingerprint bodlalei kebol notun hash; scan time-sliced (chunked). */
+const _olHashCache=new WeakMap();
+const _OL_FP_KEYS=["date","type","number","party","narration","cancelled","optional","referenceNo","nameOnReceipt","agstRef","newRef","refDays","supplierInvNo","supplierInvDate","originalInvNo","originalInvDate","postDated","reversal","currency","rate","vchTypeCustom","syncId"];
+function olVoucherFp(v){let fp="";
+ for(const k of _OL_FP_KEYS)fp+=(v[k]==null?"":v[k])+"\u0001";
+ for(const e of (v.entries||[])){fp+=e.ledger+"|"+e.amount+"|";
+  for(const b of (e.bills||[]))fp+=b.name+","+b.amount+","+ (b.due||"")+","+(b.refType||"")+";";
+  fp+="\u0002"}
+ for(const i of (v.inventory||[]))fp+=i.item+"|"+i.qty+"|"+i.rate+"|"+i.amount+"|"+(i.disc||"")+"|"+(i.godown||"")+"|"+(i.batch||"")+"\u0003";
+ for(const k in v){if(k==="entries"||k==="inventory"||k==="id"||_OL_FP_KEYS.includes(k))continue;
+  const val=v[k];fp+=k+"="+(val&&typeof val==="object"?JSON.stringify(val):val)+"\u0004"}
+ return fp}
+function olPushEntity(out,kind,key,data,year){
+ if(kind==="voucher"&&data&&typeof data==="object"){
+  const fp=olVoucherFp(data),hit=_olHashCache.get(data);
+  if(hit&&hit.fp===fp){out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:hit.hash,bytes:hit.bytes});return}
+  const json=JSON.stringify(data),hash=olHash(json);
+  _olHashCache.set(data,{fp,hash,bytes:json.length});
+  out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash,bytes:json.length});return}
+ const json=JSON.stringify(data);
+ out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:olHash(json),bytes:json.length})}
 function olEntities(state,archivedYears,selectedYears){
  const sc=olScopedState(state,selectedYears),st=sc.state;const out=[];
- const push=(kind,key,data,year)=>{const json=JSON.stringify(data);out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:olHash(json),bytes:json.length})};
+ const push=(kind,key,data,year)=>olPushEntity(out,kind,key,data,year);
  for(const k in (st.groups||{}))push("group",k,{name:k,parent:st.groups[k]});
  for(const k in (st.ledgers||{}))push("ledger",k,st.ledgers[k]);
  for(const k in (st.stock||{}))push("stock",k,st.stock[k]);
@@ -7548,6 +7594,42 @@ function olEntities(state,archivedYears,selectedYears){
  for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
  for(const k in (st.units||{}))push("unit",k,st.units[k]);
  for(const v of st.vouchers)push("voucher",v.id,v,olYearOf(v)||null);
+ push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],syncPosted:st.syncPosted||[],
+  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
+   yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
+ return out}
+async function olPreSumsAsync(state,selected){
+ const sel=new Set(olNormYears(selected));
+ const ledger={},stockQty={},stockVal={},oldYears=new Set();let oldCount=0,onlineCount=0;
+ const vs=state.vouchers||[];const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
+ let sliceStart=_now();
+ for(let idx=0;idx<vs.length;idx++){const v=vs[idx];const y=olYearOf(v);
+  if(sel.has(y)){onlineCount++}
+  else{oldCount++;if(y)oldYears.add(y);
+   if(!v.cancelled&&!v.optional)for(const e of (v.entries||[]))ledger[e.ledger]=(ledger[e.ledger]||0)+(+e.amount||0);
+   for(const i of (v.inventory||[])){if(!i.item)continue;const sign=olInvDir(v,i);
+    stockQty[i.item]=(stockQty[i.item]||0)+sign*Math.abs(+i.qty||0);
+    stockVal[i.item]=(stockVal[i.item]||0)+sign*(Math.abs(+i.amount||0)||Math.abs(+i.qty||0)*Math.abs(+i.rate||0))}}
+  if((idx&4095)===4095&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
+ return{ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount}}
+async function olEntitiesAsync(state,archivedYears,selectedYears){
+ const years=olNormYears(selectedYears&&selectedYears.length?selectedYears:olSelectedYears());
+ const pre=await olPreSumsAsync(state,years);
+ const sc=olScopedState(state,years,pre),st=sc.state;const out=[];
+ const push=(kind,key,data,year)=>olPushEntity(out,kind,key,data,year);
+ for(const k in (st.groups||{}))push("group",k,{name:k,parent:st.groups[k]});
+ const _lk=Object.keys(st.ledgers||{});
+ for(let i=0;i<_lk.length;i++){push("ledger",_lk[i],st.ledgers[_lk[i]]);
+  if((i&511)===511)await new Promise(r=>setTimeout(r,0))}
+ for(const k in (st.stock||{}))push("stock",k,st.stock[k]);
+ await new Promise(r=>setTimeout(r,0));
+ for(const k in (st.stockGroups||{}))push("stockGroup",k,{name:k,parent:st.stockGroups[k]});
+ for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
+ for(const k in (st.units||{}))push("unit",k,st.units[k]);
+ const vs=st.vouchers||[];const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();let sliceStart=_now();
+ for(let i=0;i<vs.length;i++){const v=vs[i];push("voucher",v.id,v,olYearOf(v)||null);
+  if((i&1023)===1023&&_now()-sliceStart>8){
+   await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
  push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],syncPosted:st.syncPosted||[],
   scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
    yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
@@ -7570,6 +7652,15 @@ function olDiff(entities,baseHashes){
  for(const e of entities)if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
  for(const id in baseHashes)if(!cur.has(id))deleted.push(id);
  return{changed,deleted,cur}}
+async function olDiffAsync(entities,baseHashes){
+ const cur=new Map();const changed=[],deleted=[];
+ const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
+ let sliceStart=_now();
+ for(let i=0;i<entities.length;i++){const e=entities[i];cur.set(e.entity_id,e);
+  if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
+  if((i&8191)===8191&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
+ for(const id in baseHashes)if(!cur.has(id))deleted.push(id);
+ return{changed,deleted,cur}}
 function olArchiveYearsFor(nowYear,yearsPresent){
  return [...new Set((yearsPresent||[]).map(y=>parseInt(y)).filter(y=>y&&y<nowYear-1))].sort((a,b)=>a-b)}
 function olArchiveYearsForSelected(selected,yearsPresent){
@@ -7584,7 +7675,9 @@ async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:fa
  if(!olMeta.partialYears)olMeta.partialYears=[];
  if(!olMeta.carryAdjust)olMeta.carryAdjust={ledger:{},stockQty:{},stockVal:{}};
  olConflicts=olMeta.conflicts||[];return olMeta}
-async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;await idbSet(company+"::online",olMeta)}
+async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;
+ /* _entities (96k record) IDB-te likhle proti save-e second-er freeze */
+ const{_entities,_forceExtra,...rest}=olMeta;await idbSet(company+"::online",rest)}
 function olToken(){try{return syncToken||sessionStorage.getItem("sap-online-token")||""}catch(e){return""}}
 function olSetToken(t,email){try{syncToken=t;sessionStorage.setItem("sap-online-token",t||"")}catch(e){}
  if(email){localStorage.setItem("sap-online-email",email);if(olMeta)olMeta.email=email}}
@@ -7611,9 +7704,13 @@ function olRenderChip(){try{let el=document.getElementById("olChip");const strip
  el.textContent="☁ "+(olMeta&&olMeta.enabled?olStatus:"Online Apex")+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olMeta.lastSync.replace("T"," ").slice(0,16):"");
  el.title="Online Apex (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
-async function olScan(){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
- olPrepare(S);const entities=olEntities(S,olMeta.archivedYears);
- const d=olDiff(entities,olMeta.hashes);
+let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
+async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
+ if(!force&&!olMeta._forceExtra&&_olScanCompany===company&&_olScanVer===_olVer()&&olMeta._entities&&olMeta.queue.length<=2000)
+  return{changed:olMeta._entities.filter(e=>olMeta.queue.includes(e.entity_id)),
+   deleted:olMeta.queue.filter(id=>!olMeta._entities.some(e=>e.entity_id===id))};
+ await olPrepareAsync(S);const entities=await olEntitiesAsync(S,olMeta.archivedYears);
+ const d=await olDiffAsync(entities,olMeta.hashes);
  /* extra (scope) entity shudhu explicit Upload-e jabe; auto sync-e stale
     selected years diye office-er tick expansion ultabe na */
  if(!olMeta._forceExtra)d.changed=d.changed.filter(e=>e.kind!=="extra");
@@ -7621,8 +7718,12 @@ async function olScan(){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]}
   /* partial download: existing master opening-e na-nama year-er carry ache,
      master push korle online double count hobe — shudhu notun master jabe */
   d.changed=d.changed.filter(e=>e.kind==="voucher"||!olMeta.hashes[e.entity_id])}
- olMeta.queue=[...d.changed.map(e=>e.entity_id),...d.deleted];
- olMeta._entities=entities;await olSaveMeta();olRenderChip();return d}
+ const newQueue=[...d.changed.map(e=>e.entity_id),...d.deleted];
+ const queueChanged=newQueue.length!==olMeta.queue.length||newQueue.some((id,i)=>id!==olMeta.queue[i]);
+ olMeta.queue=newQueue;olMeta._entities=entities;
+ _olScanVer=_olVer();_olScanCompany=company;
+ if(queueChanged)await olSaveMeta();
+ olRenderChip();return d}
 function olScheduleScan(){if(!olMeta||!olMeta.enabled)return;clearTimeout(olScanT);
  olScanT=setTimeout(async()=>{try{await olScan();if(olMeta.queue.length&&olToken()&&navigator.onLine!==false)await olSyncNow(true)}catch(e){olSetStatus("Offline — queue saved")}},4000)}
 /* ---- push / pull ---- */
@@ -7633,6 +7734,7 @@ async function olRemoteHeads(ids){const heads={};
   for(const r of rows)heads[r.entity_id]=r}
  return heads}
 async function olPush(entities,deletedIds,force){
+ _olScanVer=-1; /* hashes bodlabe, porer scan notun kore hisab korbe */
  const total=entities.length+deletedIds.length;let done=0;const pushed=[];
  const ids=[...entities.map(e=>e.entity_id),...deletedIds];
  let heads={};
@@ -7676,7 +7778,8 @@ async function olPull(full){
  for(;;){let path="apex_online_entities?company=eq."+encodeURIComponent(company)+"&order=updated_at.asc,entity_id.asc&limit=1000&select=entity_id,kind,entity_key,year,data,hash,version,deleted,updated_at";
   if(cursor)path+="&updated_at=gt."+encodeURIComponent(cursor);
   const rows=await olApi(path);if(!rows.length)break;
-  const localEntities=olEntities(S,olMeta.archivedYears);const localMap=new Map(localEntities.map(e=>[e.entity_id,e]));
+  const localEntities=(olMeta._entities&&_olScanVer===_olVer())?olMeta._entities:await olEntitiesAsync(S,olMeta.archivedYears);
+  const localMap=new Map(localEntities.map(e=>[e.entity_id,e]));
   let dirty=false;
   for(const r of rows){if(r.updated_at>maxSeen)maxSeen=r.updated_at;
    const base=olMeta.hashes[r.entity_id];const local=localMap.get(r.entity_id);
@@ -7715,7 +7818,7 @@ function olApplyRow(r){const d=r.data;
  else if(r.kind==="unit")S.units[d.name||r.entity_key]=d;
  else if(r.kind==="voucher"){const i=S.vouchers.findIndex(v=>v.id===d.id);if(i>=0)S.vouchers[i]=d;else S.vouchers.push(d)}
  else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.syncPosted=d.syncPosted||[]}}
-async function olUpdateCompanyMeta(){const entities=olEntities(S,olMeta.archivedYears);
+async function olUpdateCompanyMeta(prebuilt){const entities=prebuilt||olEntities(S,olMeta.archivedYears);
  const bytes=entities.reduce((t,e)=>t+e.bytes+120,0);
  const sc=olScopedState(S);const t=olTrial(sc.state); /* scoped trial = full trial (opening carry) */
  olMeta.storageBytes=bytes;olMeta.archivedYears=sc.pre.oldYears;
@@ -7755,14 +7858,14 @@ function olReadTicks(cls){
  try{const els=[...document.querySelectorAll("."+cls)];
   if(!els.length)return null;
   return olNormYears(els.filter(e=>e.checked).map(e=>e.value))}catch(e){return null}}
-async function olSyncNow(quiet){if(olBusy)return;if(!olToken()){if(!quiet)olModal();return}
+async function olSyncNow(quiet,opts){if(olBusy)return;if(!olToken()){if(!quiet)olModal();return}
  olBusy=true;olSetStatus("Syncing…");
- try{await olScan();const d=olDiff(olMeta._entities||olEntities(S,olMeta.archivedYears),olMeta.hashes);
+ try{const d=await olScan(!(opts&&opts.poll));
   const g=await olGuardScopeDeletes(d.deleted);
   await olPush(d.changed,g.deletedIds,false);
   const applied=await olPull(false);
-  await olScan();
-  if(olMeta.enabled)await olUpdateCompanyMeta();
+  if(applied||olMeta.queue.length)await olScan(true);
+  if(olMeta.enabled)await olUpdateCompanyMeta(olMeta._entities);
   await olRefreshStorage();
   olMeta.lastSync=olNow();await olSaveMeta();
   olSetStatus(olConflicts.length?"Conflict — check Online Apex":"Online");
@@ -7898,7 +8001,7 @@ async function olAutoSync(reason){
    olSetStatus("Auto downloading…");olRenderChip();
    await olDownloadFull(desired,{auto:true,reason:reason||""});
    return true}
-  await olSyncNow(true);return true;
+  await olSyncNow(true,{poll:reason==="interval"});return true;
  }catch(e){olSetStatus("Offline — queue saved");return false}}
 /* ---- Drive full archive + old-year cleanup (400 MB rule safety) ---- */
 /* Pura hisab (sob year) encrypted Drive archive-e verified rekhe tobei
@@ -8131,7 +8234,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
  olDefaultYears,olSelectedYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
- olPrepare,olScan,olPush,olPull,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,
+ olPrepare,olScan,olPush,olPull,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
  getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>olRenderChip())}catch(e){}
 })();
