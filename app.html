@@ -2748,7 +2748,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.49";
+const APP_VERSION="2.8.50";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7322,5 +7322,90 @@ window.apexPriceListModal=function(){_plModal49();
   <td style="text-align:right">${r.mrp?fmt(r.mrp):""}</td></tr>`}).join("")}</tbody></table></div>`;
  const ta=modal.querySelector("#plText");
  if(ta)ta.parentNode.insertBefore(div,ta);else modal.appendChild(div)};
+})();
+</script>
+
+<script>
+/* ===== v2.8.50 Next item row full size + Cancel/back buttons alive (Afia 26 Dec) =====
+   1) Sales/Purchase-e ekta item diye Enter dile porer item ghor chikon
+      (2px) hoye jeto: blank row demo-blank class-e height:2px !important
+      chilo, focus-within rule-e !important chilo na bole focus peleo
+      ghor boro hoto na, lekha dekha jeto na. Ekhon porer item row ager
+      item ghorer soman width/height-e sob somoy dekhabe.
+   2) Purchase majhpothe back/cancel dile button kaj korto na: native
+      confirm() dialog Windows Electron-e keyboard focus kere ney.
+      Ekhon Quit/Cancel-e native confirm nai - notun draft soja ber hobe,
+      purono voucher dirty thakle in-app Yes/No box asbe, No dile entry-te
+      cursor fire asbe. Ber howar somoy list panel/calendar/modal sob
+      porishkar, Gateway-te keyboard focus thakbe. */
+(function(){
+const st=document.createElement('style');st.textContent=`
+.demo-item-line{grid-template-columns:260px 76px 116px 42px 76px 126px!important}
+@media(max-width:900px){.demo-item-line{grid-template-columns:minmax(150px,1fr) 64px 96px 36px 64px 104px!important}}
+tr.demo-blank:focus-within{opacity:1!important}
+tr.demo-blank:focus-within td{padding-top:3px!important;padding-bottom:3px!important;font-size:13px!important;line-height:normal!important}
+tr.demo-blank:focus-within .inp{min-height:28px!important;height:auto!important;padding-top:3px!important;padding-bottom:3px!important;border-color:#8fb3cc!important}
+tr.demo-next-item{opacity:1!important}
+tr.demo-next-item td{padding-top:3px!important;padding-bottom:3px!important;font-size:13px!important;line-height:normal!important}
+tr.demo-next-item .inp{min-height:28px!important;height:auto!important;padding-top:3px!important;padding-bottom:3px!important;border-color:#8fb3cc!important}
+`;document.head.appendChild(st);
+/* porer blank item row kokhono chikon na: demo-blank soriye full size */
+const _render50=renderVoucherForm;
+renderVoucherForm=function(){_render50();
+ document.querySelectorAll('.demo-tbl tr.demo-blank').forEach(tr=>{
+  if(tr.querySelector('[data-target^="item-"]')){
+   tr.classList.remove('demo-blank');tr.classList.add('demo-next-item')}})};
+function cleanup50(){
+ vfPickState=null;
+ const p=document.getElementById('selPanel');
+ if(p){p.classList.remove('open');p.innerHTML=''}
+ document.querySelectorAll('.apex-calendar').forEach(e=>e.remove());
+ closeModal();
+ if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+ document.body.focus&&document.body.focus()}
+function focusEntry50(){
+ const s=!vf?null:vf.type==='Receipt'||vf.type==='Payment'?'[data-target="part-0"]'
+  :vf.type==='Contra'?'[data-target="toAcc"]'
+  :vf.type==='Journal'?'[data-target="line-0"]':'.vch-body .vf-field';
+ const el=s&&document.querySelector(s);
+ if(el){el.focus();if(el.select)try{el.select()}catch(e){}}}
+window.vfQuitNo50=function(){closeModal();focusEntry50()};
+window.vfQuitYes50=function(){if(vf)vf.dirty=false;closeModal();vfQuit()};
+const _quit50=vfQuit;
+vfQuit=function(){
+ if(view!=='voucher'||!vf){_quit50();return}
+ if(!vf.id){
+  /* notun draft: native confirm charai soja back, jekhan theke esheche sekhane */
+  if(typeof stkReturn!=='undefined'&&stkReturn){
+   stkReturn=false;vf=null;cleanup50();view='stock';stkRender();return}
+  if(typeof cbReturn!=='undefined'&&cbReturn){
+   cbReturn=false;vf=null;cleanup50();cbVouchers(cb.ledger,cb.from,cb.to);return}
+  _quit50();cleanup50();return}
+ if(vf.dirty){
+  openModal('<h3>Quit?</h3><p>Unsaved changes will be lost.</p>'
+   +'<p><button class="btn" onclick="vfQuitYes50()">Yes, Quit</button> '
+   +'<button class="btn2" onclick="vfQuitNo50()">No, Stay</button></p>');
+  const b=document.querySelector('.modal .btn2');if(b)b.focus();
+  return}
+ _quit50();cleanup50()};
+/* Cancel Vch (purono voucher) - native confirm-er bodle in-app box */
+window.vfCancelYes50=function(){
+ if(!vf||!vf.id){closeModal();return}
+ const v=findVoucher(vf.id);closeModal();if(!v)return;
+ v.cancelled=!v.cancelled;
+ audit(v.cancelled?'Cancel Voucher':'Restore Voucher',v.type+' '+(v.number||''));
+ save();voucherForm(v.type,v.id)};
+const _cancelVch50=vfCancelVoucher;
+vfCancelVoucher=function(){
+ if(vf&&!vf.id){vfCancelDraft();cleanup50();return}
+ if(!vf||!vf.id)return;
+ const v=findVoucher(vf.id);if(!v)return;
+ openModal('<h3>'+(v.cancelled?'Restore':'Cancel')+' this voucher?</h3>'
+  +'<p><button class="btn" onclick="vfCancelYes50()">Yes</button> '
+  +'<button class="btn2" onclick="vfQuitNo50()">No</button></p>');
+ const b=document.querySelector('.modal .btn2');if(b)b.focus()};
+/* X Cancel (notun draft) ber howar por panel/modal porishkar + focus */
+const _cancelDraft50=window.vfCancelDraft;
+window.vfCancelDraft=function(){_cancelDraft50();cleanup50()};
 })();
 </script>
