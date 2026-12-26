@@ -458,6 +458,7 @@ function dataMenu(){openModal(`<h2>Data (Y)</h2>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();backupJSON()">Backup Company Data</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();scheduledBackupModal()">Scheduled Backup</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();driveBackupModal()">Google Drive Backup</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();olModal()">Online Apex (Supabase)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();apexPriceListModal()">Price List (Sheba Sales RP)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();splitYearModal()">Split Data by Year (Export Year)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('verify')">Verify Data</button></p>
@@ -2366,7 +2367,7 @@ async function driveRunBackup(manual){
    if(window.shebaDrive&&cfg.folder){const r=await window.shebaDrive.writeFile(cfg.folder,fname,content);
     if(!r||!r.ok)throw new Error((r&&r.error)||"Could not write backup file.")}
    else download(fname,content,"application/json");
-   written.push(fname);
+   written.push({name:fname,size:content.length});
   }
   if(!written.length)throw new Error("No company data found to back up.");
   let pruned=0;
@@ -2375,12 +2376,18 @@ async function driveRunBackup(manual){
    if(list&&list.ok)for(const n of drivePruneList(list.files,today())){
     const r=await window.shebaDrive.remove(cfg.folder,n);if(r&&r.ok)pruned++}
   }
-  driveSaveCfg({last:new Date().toISOString(),lastAutoDate:dhakaNow().date,lastStatus:"Successful",lastError:""});
-  audit("Google Drive Backup",written.join(", ")+(pruned?" • old backups removed: "+pruned:""));save();
-  toast("Backup Successful — "+written.length+" file(s) saved"+(cfg.folder?" to Drive folder. Google Drive will upload it.":"."));
+  const totalSize=written.reduce((t,w)=>t+w.size,0);
+  const when=new Date().toLocaleString("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  driveSaveCfg({last:new Date().toISOString(),lastAutoDate:dhakaNow().date,lastStatus:"Successful",lastError:"",lastSize:totalSize,lastFiles:written.map(w=>w.name)});
+  audit("Google Drive Backup",written.map(w=>w.name).join(", ")+(pruned?" • old backups removed: "+pruned:""));save();
+  toast("Backup Successful — "+when+" • "+written.length+" file(s) • "+(totalSize/1048576).toFixed(1)+" MB"+(cfg.folder?" • saved to Drive folder, Google Drive will upload it.":"."),8000);
+  if(window.olNotify)olNotify("Google Drive Backup Successful",when+" • "+written.length+" file(s) • "+(totalSize/1048576).toFixed(1)+" MB — "+written.map(w=>w.name).join(", "));
   return true;
  }catch(e){
-  driveSaveCfg({lastStatus:"Failed",lastError:String(e&&e.message||e)});
+  const whenF=new Date().toLocaleString("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  driveSaveCfg({lastStatus:"Failed",lastError:String(e&&e.message||e),lastFailAt:new Date().toISOString()});
+  toast("Backup Failed — "+whenF+" • "+(e&&e.message||e),8000);
+  if(window.olNotify)olNotify("Google Drive Backup Failed",whenF+" • "+(e&&e.message||e));
   if(manual)alert("Backup Failed: "+(e&&e.message||e));
   return false;
  }}
@@ -2417,7 +2424,7 @@ function driveBackupModal(){const cfg=driveCfg();const hasBridge=!!(window.sheba
  <p class="row mt"><button class="btn2" onclick="driveSetPassword()">Set Backup Password</button></p>
  <p class="muted">If you forget this password, the backup cannot be restored. Write it in a safe place.</p>
  <label style="display:flex;gap:8px;align-items:center"><input id="drvAuto" type="checkbox" ${cfg.enabled?"checked":""} onchange="driveSaveCfg({enabled:this.checked});toast(this.checked?'Auto backup ON — daily 10:00 PM':'Auto backup OFF')"> Auto backup daily at 10:00 PM (when software is open; missed backup runs next time you open)</label>
- <p class="muted mt">Last backup: ${cfg.last?esc(cfg.last.replace("T"," ").slice(0,16)):"never"} • Status: <b>${esc(cfg.lastStatus||"—")}</b>${cfg.lastError?" • "+esc(cfg.lastError):""}<br>
+ <p class="muted mt">Last backup: ${cfg.last?esc(cfg.last.replace("T"," ").slice(0,16)):"never"}${cfg.lastSize?" • Size: "+(cfg.lastSize/1048576).toFixed(1)+" MB":""} • Status: <b>${esc(cfg.lastStatus||"—")}</b>${cfg.lastError?" • "+esc(cfg.lastError):""}<br>
  Separate file for each company (Sheba Distribution / Lohagara Office). Backups older than 30 days are removed from the Drive folder.</p>
  <p class="row mt"><button class="btn" onclick="driveRunBackup(true).then(ok=>{if(ok)driveBackupModal()})">Backup Now</button>
  <button class="btn2" onclick="document.getElementById('driveRestoreFile').click()">Restore from Drive Backup</button>
@@ -2748,7 +2755,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.50";
+const APP_VERSION="2.8.51";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7408,4 +7415,378 @@ vfCancelVoucher=function(){
 const _cancelDraft50=window.vfCancelDraft;
 window.vfCancelDraft=function(){_cancelDraft50();cleanup50()};
 })();
+</script>
+<script>
+/*ONLINE-BLOCK-START*/
+/* ===== v2.8.51 Online Apex (Supabase Tally project) + Drive backup notification =====
+   Pura hisab online: full company chunked upload, incremental changed-only sync,
+   offline queue, conflict warning, tombstone delete, storage meter.
+   400 MB cross hole old years (current+previous year bade) encrypted Google
+   Drive archive-e jabe, verify kore tobei Supabase theke old year uthbe.
+   Ekhon archive hobe na — threshold cross na korle kichui sorbe na. */
+(function(){
+const OL_LIMIT_MB=500, OL_ARCHIVE_MB=400, OL_WARN_MB=350;
+const OL_SQL="-- Sheba Apex Online setup \u2014 run ONCE in the Tally Supabase project\n-- (Supabase Dashboard -> Tally project -> SQL Editor -> New query -> paste -> Run)\n-- Creates online hisab tables. Login (authenticated) only; no anon access.\n\ncreate table if not exists public.apex_online_companies (\n  company text primary key,\n  voucher_count bigint not null default 0,\n  ledger_count bigint not null default 0,\n  trial_dr numeric not null default 0,\n  trial_cr numeric not null default 0,\n  storage_bytes bigint not null default 0,\n  archived_years jsonb not null default '[]'::jsonb,\n  updated_by text,\n  updated_at timestamptz not null default now()\n);\n\ncreate table if not exists public.apex_online_entities (\n  company text not null,\n  entity_id text not null,\n  kind text not null,\n  entity_key text not null default '',\n  year int,\n  data jsonb,\n  hash text not null default '',\n  version bigint not null default 1,\n  deleted boolean not null default false,\n  updated_by text,\n  updated_at timestamptz not null default now(),\n  primary key (company, entity_id)\n);\n\ncreate index if not exists apex_online_entities_company_kind\n  on public.apex_online_entities (company, kind);\ncreate index if not exists apex_online_entities_company_year\n  on public.apex_online_entities (company, year);\ncreate index if not exists apex_online_entities_company_updated\n  on public.apex_online_entities (company, updated_at);\n\nalter table public.apex_online_companies enable row level security;\nalter table public.apex_online_entities enable row level security;\n\ndrop policy if exists apex_online_companies_auth on public.apex_online_companies;\ncreate policy apex_online_companies_auth on public.apex_online_companies\n  for all to authenticated using (true) with check (true);\n\ndrop policy if exists apex_online_entities_auth on public.apex_online_entities;\ncreate policy apex_online_entities_auth on public.apex_online_entities\n  for all to authenticated using (true) with check (true);\n\nrevoke all on public.apex_online_companies from anon;\nrevoke all on public.apex_online_entities from anon;\ngrant select, insert, update, delete on public.apex_online_companies to authenticated;\ngrant select, insert, update, delete on public.apex_online_entities to authenticated;\n\n-- Real database size for the storage meter (400 MB archive rule).\ncreate or replace function public.apex_online_db_size()\nreturns bigint\nlanguage sql\nsecurity definer\nset search_path = public\nas $$ select pg_database_size(current_database()) $$;\n\nrevoke all on function public.apex_online_db_size() from anon;\ngrant execute on function public.apex_online_db_size() to authenticated;\n";
+let olMeta=null, olBusy=false, olStatus="Offline", olConflicts=[], olScanT=null, olSuppress=false, olStorage=null, olProgress="";
+function olNow(){return new Date().toISOString()}
+function olHash(str){let h1=0x811c9dc5,h2=0x01000193;for(let i=0;i<str.length;i++){const c=str.charCodeAt(i);h1=Math.imul(h1^c,0x01000193);h2=Math.imul(h2+c,0x85ebca6b)^h1}return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"-"+str.length}
+function olMB(bytes){return (bytes||0)/1048576}
+function olFmtMB(bytes){const m=olMB(bytes);return (m>=100?m.toFixed(0):m.toFixed(1))+" MB"}
+function olTrial(state){const bal={};for(const n in (state.ledgers||{}))bal[n]=+state.ledgers[n].opening||0;
+ for(const v of (state.vouchers||[])){if(v.cancelled||v.optional)continue;for(const e of (v.entries||[]))bal[e.ledger]=(bal[e.ledger]||0)+(+e.amount||0)}
+ let dr=0,cr=0;for(const n in bal){if(bal[n]<0)dr+=-bal[n];else cr+=bal[n]}
+ return{dr:Math.round(dr*100)/100,cr:Math.round(cr*100)/100}}
+function olPrepare(state){const seen=new Set();let fixed=0;
+ for(const v of (state.vouchers||[])){if(!v.id||seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}seen.add(v.id)}
+ return fixed}
+function olEntities(state,archivedYears){
+ const arch=new Set((archivedYears||[]).map(String));const out=[];
+ const push=(kind,key,data,year)=>{const json=JSON.stringify(data);out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:olHash(json),bytes:json.length})};
+ for(const k in (state.groups||{}))push("group",k,{name:k,parent:state.groups[k]});
+ for(const k in (state.ledgers||{}))push("ledger",k,state.ledgers[k]);
+ for(const k in (state.stock||{}))push("stock",k,state.stock[k]);
+ for(const k in (state.stockGroups||{}))push("stockGroup",k,{name:k,parent:state.stockGroups[k]});
+ for(const k in (state.godowns||{}))push("godown",k,state.godowns[k]);
+ for(const k in (state.units||{}))push("unit",k,state.units[k]);
+ for(const v of (state.vouchers||[])){const y=String(v.date||"").slice(0,4);if(arch.has(y))continue;push("voucher",v.id,v,parseInt(y)||null)}
+ push("extra","company",{seq:state.seq||1,demo:!!state.demo,settings:state.settings||null,modules:state.modules||{},bankLines:state.bankLines||[],syncPosted:state.syncPosted||[]});
+ return out}
+function olStateFromEntities(rows){
+ const st=blankState();
+ for(const r of rows){if(r.deleted||!r.data)continue;const d=r.data;
+  if(r.kind==="group")st.groups[d.name]=d.parent;
+  else if(r.kind==="ledger")st.ledgers[d.name||r.entity_key]=d;
+  else if(r.kind==="stock")st.stock[d.name||r.entity_key]=d;
+  else if(r.kind==="stockGroup")st.stockGroups[d.name]=d.parent;
+  else if(r.kind==="godown")st.godowns[d.name||r.entity_key]=d;
+  else if(r.kind==="unit")st.units[d.name||r.entity_key]=d;
+  else if(r.kind==="voucher")st.vouchers.push(d);
+  else if(r.kind==="extra"){st.seq=d.seq||1;st.demo=!!d.demo;st.settings=d.settings;st.modules=d.modules||{};st.bankLines=d.bankLines||[];st.syncPosted=d.syncPosted||[]}}
+ st.vouchers.sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.number||"").localeCompare(String(b.number||""),undefined,{numeric:true}));
+ return st}
+function olDiff(entities,baseHashes){
+ const cur=new Map(entities.map(e=>[e.entity_id,e]));const changed=[],deleted=[];
+ for(const e of entities)if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
+ for(const id in baseHashes)if(!cur.has(id))deleted.push(id);
+ return{changed,deleted,cur}}
+function olArchiveYearsFor(nowYear,yearsPresent){
+ return [...new Set((yearsPresent||[]).map(y=>parseInt(y)).filter(y=>y&&y<nowYear-1))].sort((a,b)=>a-b)}
+function olShouldArchive(totalBytes,thresholdMB){return olMB(totalBytes)>(thresholdMB||OL_ARCHIVE_MB)}
+/* ---- meta (per company, IndexedDB: hashes can be large) ---- */
+async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:false,hashes:{},versions:{},queue:[],lastSync:"",lastPull:"",archivedYears:[],storageBytes:0,email:localStorage.getItem("sap-online-email")||""};
+ if(!olMeta.hashes)olMeta.hashes={};if(!olMeta.versions)olMeta.versions={};if(!olMeta.queue)olMeta.queue=[];
+ if(!olMeta.archivedYears)olMeta.archivedYears=[];olConflicts=olMeta.conflicts||[];return olMeta}
+async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;await idbSet(company+"::online",olMeta)}
+function olToken(){try{return syncToken||sessionStorage.getItem("sap-online-token")||""}catch(e){return""}}
+function olSetToken(t,email){try{syncToken=t;sessionStorage.setItem("sap-online-token",t||"")}catch(e){}
+ if(email){localStorage.setItem("sap-online-email",email);if(olMeta)olMeta.email=email}}
+async function olApi(path,opts){opts=opts||{};const r=await fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",
+  headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),"Content-Type":"application/json",...(opts.headers||{})},
+  body:opts.body?JSON.stringify(opts.body):undefined});
+ const text=await r.text();let j=null;try{j=text?JSON.parse(text):null}catch(e){}
+ if(!r.ok){const msg=(j&&(j.message||j.hint))||text||("HTTP "+r.status);
+  if(/apex_online|schema cache|Could not find the table/i.test(msg))throw new Error("Online tables are not created yet. Run the Setup SQL once in the Tally Supabase project (SQL is in the Online Apex screen).");
+  throw new Error(msg)}
+ return j}
+async function olLogin(email,pass){const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=password",{method:"POST",
+  headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:pass})});
+ const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||"Login failed");
+ olSetToken(j.access_token,email);return true}
+function olSetStatus(s){olStatus=s;olRenderChip()}
+function olRenderChip(){try{let el=document.getElementById("olChip");const strip=document.querySelector(".gwstrip");
+ if(!strip)return;if(!el){el=document.createElement("span");el.id="olChip";el.className="upd";el.style.display="";el.onclick=()=>olModal();strip.insertBefore(el,strip.querySelector(".x"))}
+ const q=olMeta?olMeta.queue.length:0;
+ el.textContent="☁ "+(olMeta&&olMeta.enabled?olStatus:"Online Apex")+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olMeta.lastSync.replace("T"," ").slice(0,16):"");
+ el.title="Online Apex (Supabase) — click for status"}catch(e){}}
+/* ---- scan local changes into queue ---- */
+async function olScan(){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
+ olPrepare(S);const entities=olEntities(S,olMeta.archivedYears);
+ const d=olDiff(entities,olMeta.hashes);
+ olMeta.queue=[...d.changed.map(e=>e.entity_id),...d.deleted];
+ olMeta._entities=entities;await olSaveMeta();olRenderChip();return d}
+function olScheduleScan(){if(!olMeta||!olMeta.enabled)return;clearTimeout(olScanT);
+ olScanT=setTimeout(async()=>{try{await olScan();if(olMeta.queue.length&&olToken()&&navigator.onLine!==false)await olSyncNow(true)}catch(e){olSetStatus("Offline — queue saved")}},4000)}
+/* ---- push / pull ---- */
+async function olRemoteHeads(ids){const heads={};
+ for(let i=0;i<ids.length;i+=100){const chunk=ids.slice(i,i+100);
+  const q=chunk.map(id=>'"'+String(id).replace(/"/g,'\\"')+'"').join(",");
+  const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,hash,version,deleted");
+  for(const r of rows)heads[r.entity_id]=r}
+ return heads}
+async function olPush(entities,deletedIds,force){
+ const total=entities.length+deletedIds.length;let done=0;const pushed=[];
+ const ids=[...entities.map(e=>e.entity_id),...deletedIds];
+ let heads={};if(!force&&ids.length)heads=await olRemoteHeads(ids);
+ const okEntities=[],okDeleted=[];
+ for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
+  if(h&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
+  okEntities.push(e)}
+ for(const id of deletedIds){const h=heads[id];const base=olMeta.hashes[id];
+  if(h&&!h.deleted&&h.hash!==base){olAddConflict(id,null,h);continue}
+  okDeleted.push(id)}
+ const rows=[...okEntities.map(e=>({company,entity_id:e.entity_id,kind:e.kind,entity_key:e.entity_key,year:e.year,data:e.data,hash:e.hash,
+   version:(olMeta.versions[e.entity_id]||0)+1,deleted:false,updated_by:olMeta.email||"",updated_at:olNow()})),
+  ...okDeleted.map(id=>({company,entity_id:id,kind:id.split(":")[0],entity_key:id.slice(id.indexOf(":")+1),year:null,data:null,hash:"deleted",
+   version:(olMeta.versions[id]||0)+1,deleted:true,updated_by:olMeta.email||"",updated_at:olNow()}))];
+ for(let i=0;i<rows.length;i+=200){const batch=rows.slice(i,i+200);
+  await olApi("apex_online_entities?on_conflict=company,entity_id",{method:"POST",body:batch,headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+  for(const r of batch){if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash}
+   olMeta.versions[r.entity_id]=r.version;pushed.push(r.entity_id)}
+  done+=batch.length;olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString();olRenderProgress();
+  await olSaveMeta() /* resume-safe: base updated per batch */}
+ return pushed}
+function olAddConflict(entityId,localEntity,remoteHead){
+ if(olConflicts.some(c=>c.entity_id===entityId))return;
+ olConflicts.push({entity_id:entityId,localHash:localEntity?localEntity.hash:"deleted",remoteHash:remoteHead.hash,remoteVersion:remoteHead.version,at:olNow()})}
+async function olPull(full){
+ let cursor=full?"":(olMeta.lastPull||"");let applied=0,maxSeen=cursor;
+ for(;;){let path="apex_online_entities?company=eq."+encodeURIComponent(company)+"&order=updated_at.asc,entity_id.asc&limit=1000&select=entity_id,kind,entity_key,year,data,hash,version,deleted,updated_at";
+  if(cursor)path+="&updated_at=gt."+encodeURIComponent(cursor);
+  const rows=await olApi(path);if(!rows.length)break;
+  const localEntities=olEntities(S,olMeta.archivedYears);const localMap=new Map(localEntities.map(e=>[e.entity_id,e]));
+  let dirty=false;
+  for(const r of rows){if(r.updated_at>maxSeen)maxSeen=r.updated_at;
+   const base=olMeta.hashes[r.entity_id];const local=localMap.get(r.entity_id);
+   const localHash=local?local.hash:(base?"deleted":null);
+   if(r.hash===base&&!r.deleted){olMeta.versions[r.entity_id]=r.version;continue}
+   if(r.deleted&&!base)continue;
+   if(localHash===r.hash){if(r.deleted)delete olMeta.hashes[r.entity_id];else olMeta.hashes[r.entity_id]=r.hash;olMeta.versions[r.entity_id]=r.version;continue}
+   if(localHash!==base&&localHash!==null){olAddConflict(r.entity_id,local,{hash:r.hash,version:r.version});continue}
+   olApplyRow(r);dirty=true;applied++;
+   if(r.deleted)delete olMeta.hashes[r.entity_id];else olMeta.hashes[r.entity_id]=r.hash;
+   olMeta.versions[r.entity_id]=r.version}
+  if(dirty){olSuppress=true;try{await saveNow()}finally{olSuppress=false}}
+  await olSaveMeta();
+  if(rows.length<1000)break;cursor=maxSeen}
+ olMeta.lastPull=maxSeen||olMeta.lastPull;await olSaveMeta();return applied}
+function olApplyRow(r){const d=r.data;
+ const del=(obj,key)=>{if(obj)delete obj[key]};
+ if(r.deleted){const k=r.entity_key;
+  if(r.kind==="group")del(S.groups,k);else if(r.kind==="ledger")del(S.ledgers,k);
+  else if(r.kind==="stock")del(S.stock,k);else if(r.kind==="stockGroup")del(S.stockGroups,k);
+  else if(r.kind==="godown")del(S.godowns,k);else if(r.kind==="unit")del(S.units,k);
+  else if(r.kind==="voucher")S.vouchers=S.vouchers.filter(v=>v.id!==k);
+  return}
+ if(r.kind==="group")S.groups[d.name]=d.parent;
+ else if(r.kind==="ledger")S.ledgers[d.name||r.entity_key]=d;
+ else if(r.kind==="stock")S.stock[d.name||r.entity_key]=d;
+ else if(r.kind==="stockGroup")S.stockGroups[d.name]=d.parent;
+ else if(r.kind==="godown")S.godowns[d.name||r.entity_key]=d;
+ else if(r.kind==="unit")S.units[d.name||r.entity_key]=d;
+ else if(r.kind==="voucher"){const i=S.vouchers.findIndex(v=>v.id===d.id);if(i>=0)S.vouchers[i]=d;else S.vouchers.push(d)}
+ else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.syncPosted=d.syncPosted||[]}}
+async function olUpdateCompanyMeta(){const entities=olEntities(S,olMeta.archivedYears);
+ const bytes=entities.reduce((t,e)=>t+e.bytes+120,0);const t=olTrial(S);
+ olMeta.storageBytes=bytes;
+ await olApi("apex_online_companies?on_conflict=company",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},
+  body:[{company,voucher_count:S.vouchers.length,ledger_count:Object.keys(S.ledgers).length,trial_dr:t.dr,trial_cr:t.cr,
+   storage_bytes:bytes,archived_years:olMeta.archivedYears,updated_by:olMeta.email||"",updated_at:olNow()}]});
+ await olSaveMeta();return{t,bytes}}
+async function olRefreshStorage(){let total=null,companies=[];
+ try{companies=await olApi("apex_online_companies?select=company,storage_bytes,voucher_count,archived_years,updated_at")}catch(e){}
+ try{const r=await olApi("rpc/apex_online_db_size",{method:"POST",body:{}});if(typeof r==="number")total=r}catch(e){}
+ if(total===null)total=companies.reduce((t,c)=>t+(+c.storage_bytes||0),0);
+ olStorage={totalBytes:total,companies,at:olNow()};
+ const mine=companies.find(c=>c.company===company);
+ if(mine&&Array.isArray(mine.archived_years)&&mine.archived_years.length){
+  const merged=[...new Set([...olMeta.archivedYears,...mine.archived_years])];
+  if(merged.length!==olMeta.archivedYears.length){olMeta.archivedYears=merged;await olSaveMeta()}}
+ return olStorage}
+async function olSyncNow(quiet){if(olBusy)return;if(!olToken()){if(!quiet)olModal();return}
+ olBusy=true;olSetStatus("Syncing…");
+ try{await olScan();const d=olDiff(olMeta._entities||olEntities(S,olMeta.archivedYears),olMeta.hashes);
+  await olPush(d.changed,d.deleted,false);
+  const applied=await olPull(false);
+  await olScan();
+  if(olMeta.enabled)await olUpdateCompanyMeta();
+  await olRefreshStorage();
+  olMeta.lastSync=olNow();await olSaveMeta();
+  olSetStatus(olConflicts.length?"Conflict — check Online Apex":"Online");
+  if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
+  await olMaybeArchive();
+ }catch(e){olSetStatus("Offline — queue saved");if(!quiet)alert("Online sync failed: "+e.message+"\nYour hisab is safe on this PC and queued changes will sync later.")}
+ finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+async function olUploadFull(){if(olBusy)return;if(!olToken())return olModal();
+ if(!confirm("Upload full "+company+" hisab to Supabase (Tally project)?\n\n"+S.vouchers.length.toLocaleString()+" vouchers, "+Object.keys(S.ledgers).length.toLocaleString()+" ledgers. It uploads chunk by chunk; if it stops midway, press Upload again and it continues from where it stopped."))return;
+ olBusy=true;olSetStatus("Uploading…");
+ try{olPrepare(S);await saveNow();await olScan();
+  const d=olDiff(olMeta._entities,olMeta.hashes);
+  olProgress="Uploading 0 / "+(d.changed.length+d.deleted.length).toLocaleString();olRenderProgress();
+  await olPush(d.changed,d.deleted,false);
+  olMeta.enabled=true;const{t,bytes}=await olUpdateCompanyMeta();
+  await olRefreshStorage();await olScan();
+  olMeta.lastSync=olNow();olMeta.lastPull=olMeta.lastPull||olNow();await olSaveMeta();
+  olSetStatus(olConflicts.length?"Conflict — check Online Apex":"Online");
+  audit("Online Upload",company+" "+S.vouchers.length+" vouchers, Trial Dr "+t.dr+" Cr "+t.cr);save();
+  alert("Upload complete — "+company+"\nVouchers: "+S.vouchers.length.toLocaleString()+"\nTrial Balance Dr: "+fmt(t.dr)+"\nTrial Balance Cr: "+fmt(t.cr)+"\nOnline size (approx): "+olFmtMB(bytes)+"\nPending: "+olMeta.queue.length+(olConflicts.length?"\nConflicts: "+olConflicts.length+" — choose in the Online Apex screen.":""));
+  await olMaybeArchive();
+ }catch(e){olSetStatus("Offline — queue saved");alert("Upload failed: "+e.message+"\nPress Upload again to continue from where it stopped (no duplicates).")}
+ finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+async function olDownloadFull(){if(olBusy)return;if(!olToken())return olModal();
+ if(S.vouchers.length&&!confirm("Download "+company+" from Online and REPLACE this PC's "+company+" data?\n\nThis PC now has "+S.vouchers.length.toLocaleString()+" vouchers. It will be replaced with the online copy. Other companies will not change."))return;
+ olBusy=true;olSetStatus("Downloading…");
+ try{const rows=[];let offset=0;
+  for(;;){const page=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&deleted=eq.false&order=entity_id.asc&limit=1000&offset="+offset+"&select=entity_id,kind,entity_key,year,data,hash,version,deleted,updated_at");
+   rows.push(...page);olProgress="Downloading "+rows.length.toLocaleString()+" records…";olRenderProgress();
+   if(page.length<1000)break;offset+=1000}
+  if(!rows.length)throw new Error("No online data for "+company+". Upload from the office PC first.");
+  const metaRows=await olApi("apex_online_companies?company=eq."+encodeURIComponent(company)+"&select=*");
+  const st=olStateFromEntities(rows);const t=olTrial(st);
+  const m=metaRows[0];
+  if(m&&(Math.abs(t.dr-(+m.trial_dr))>0.01||Math.abs(t.cr-(+m.trial_cr))>0.01))
+   throw new Error("Trial Balance does not match — download stopped. Online Dr "+fmt(m.trial_dr)+" Cr "+fmt(m.trial_cr)+", download Dr "+fmt(t.dr)+" Cr "+fmt(t.cr));
+  S=Object.assign(blankState(),st);ensureSettings();
+  olMeta.hashes={};olMeta.versions={};
+  for(const r of rows){olMeta.hashes[r.entity_id]=r.hash;olMeta.versions[r.entity_id]=r.version}
+  olMeta.enabled=true;olMeta.queue=[];olMeta.archivedYears=(m&&m.archived_years)||[];
+  olMeta.lastSync=olNow();olMeta.lastPull=rows.reduce((x,r)=>r.updated_at>x?r.updated_at:x,"");
+  olSuppress=true;try{await saveNow()}finally{olSuppress=false}
+  await olSaveMeta();await olRefreshStorage();
+  olSetStatus("Online");audit("Online Download",company+" "+S.vouchers.length+" vouchers, Trial Dr "+t.dr+" Cr "+t.cr);save();go("gateway");
+  alert("Download complete — "+company+"\nVouchers: "+S.vouchers.length.toLocaleString()+"\nTrial Balance Dr: "+fmt(t.dr)+"\nTrial Balance Cr: "+fmt(t.cr)+"\nTrial Balance matches online ✓");
+ }catch(e){olSetStatus("Offline");alert("Download failed: "+e.message)}
+ finally{olBusy=false;olProgress="";olRenderChip()}}
+/* ---- 400 MB archive rule ---- */
+async function olMaybeArchive(){try{if(!olMeta||!olMeta.enabled||!olStorage)return false;
+ if(!olShouldArchive(olStorage.totalBytes))return false; /* ekhon na — 400MB cross na korle kichu sorbe na */
+ return await olArchiveOldYears(false)}catch(e){return false}}
+async function olArchiveOldYears(manual){
+ const nowYear=parseInt(dhakaNow().date.slice(0,4));
+ const years=olArchiveYearsFor(nowYear,S.vouchers.map(v=>String(v.date||"").slice(0,4)));
+ const keep=[nowYear-1,nowYear];
+ if(!years.length){if(manual)alert("Archive korar moto purono year nai. Online has no data for "+keep.join(" + ")+" thakbe.");return false}
+ const cfg=driveCfg();
+ if(!(window.shebaDrive&&cfg.folder&&cfg.keyB64)){
+  alert("Online storage crossed 400 MB. To move old years ("+years.join(", ")+") to Google Drive archive, Drive Backup setup is needed (folder + password). Without setup, nothing will be deleted from Supabase.");
+  return false}
+ const subset=JSON.parse(JSON.stringify(S));
+ subset.vouchers=S.vouchers.filter(v=>years.includes(parseInt(String(v.date||"").slice(0,4))));
+ const content=await driveEncryptBackup(company+" Archive "+years[0]+"-"+years[years.length-1],subset,unb64(cfg.keyB64),cfg.salt);
+ /* verify before delete: decrypt + count */
+ /* verify with stored backup key (no password prompt needed) */
+ let verified=false;
+ try{const head=JSON.parse(content);
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(head.iv)},await driveKeyObj(unb64(cfg.keyB64)),unb64(head.data));
+  const plain=new TextDecoder().decode(pt);
+  verified=(!head.checksum||await sha256Hex(plain)===head.checksum)&&JSON.parse(plain).state.vouchers.length===subset.vouchers.length;
+ }catch(e){verified=false}
+ if(!verified)throw new Error("Archive verify failed — nothing was deleted from Supabase.");
+ const fname="Apex-Archive-"+company.replace(/[^A-Za-z0-9]+/g,"-")+"-"+years[0]+"-"+years[years.length-1]+"-"+today()+".apexbackup";
+ const w=await window.shebaDrive.writeFile(cfg.folder,fname,content);
+ if(!w||!w.ok)throw new Error((w&&w.error)||"Archive file could not be written to the Drive folder — nothing was deleted from Supabase.");
+ const list=await window.shebaDrive.list(cfg.folder);
+ if(!list||!list.ok||!list.files.includes(fname))throw new Error("Archive file not found in the Drive folder — nothing was deleted from Supabase.");
+ /* verified: now remove old years from Supabase ONLY (local hisab thakbe) */
+ await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&kind=eq.voucher&year=lt."+(nowYear-1),{method:"DELETE",headers:{Prefer:"return=minimal"}});
+ olMeta.archivedYears=[...new Set([...olMeta.archivedYears,...years])];
+ for(const id in olMeta.hashes){/* archived voucher base bhule jao, jate re-upload na hoy */}
+ const archSet=new Set(years.map(String));
+ for(const v of S.vouchers)if(archSet.has(String(v.date||"").slice(0,4)))delete olMeta.hashes["voucher:"+v.id];
+ await olUpdateCompanyMeta();await olRefreshStorage();await olSaveMeta();
+ audit("Online Archive",years.join(",")+" -> "+fname);save();
+ olNotify("Online Archive Complete","Old years "+years.join(", ")+" moved to Google Drive archive ("+fname+"). Online now keeps "+keep.join(" + ")+". This PC data is unchanged.");
+ toast("Archive complete — online keeps "+keep.join(" + ")+", old years are in Drive.");
+ return true}
+async function olRestoreArchivePick(input){const f=input.files[0];input.value="";if(!f)return;
+ const text=await f.text();let head;try{head=JSON.parse(text)}catch(e){return alert("This is not an Apex archive file.")}
+ if(head.format!=="apex-encrypted-backup")return alert("This is not an Apex archive file.");
+ openModal(`<h2>Restore Archive Year</h2><p>${esc(head.company||"")} • ${(head.voucherCount||0).toLocaleString()} vouchers</p>
+ <label>Backup password<input id="olResPw" type="password" class="inp"></label>
+ <label style="display:flex;gap:8px;align-items:center"><input id="olResOnline" type="checkbox"> Ei year abar Online has no data for tulbo (400 MB rule abar lagbe)</label>
+ <p class="row mt"><button class="btn" onclick="olRestoreArchiveApply()">Restore (merge)</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
+ window._olArchiveRestore={text,head}}
+async function olRestoreArchiveApply(){const r=window._olArchiveRestore;if(!r)return;
+ try{const{data}=await driveDecryptBackup(r.text,document.getElementById("olResPw").value);
+  const st=data.state;let added=0;const have=new Set(S.vouchers.map(v=>v.id));
+  for(const v of (st.vouchers||[]))if(!have.has(v.id)){S.vouchers.push(v);added++}
+  for(const k in (st.ledgers||{}))if(!S.ledgers[k])S.ledgers[k]=st.ledgers[k];
+  for(const k in (st.stock||{}))if(!S.stock[k])S.stock[k]=st.stock[k];
+  for(const k in (st.groups||{}))if(!(k in S.groups))S.groups[k]=st.groups[k];
+  if(document.getElementById("olResOnline").checked){
+   const yrs=[...new Set((st.vouchers||[]).map(v=>parseInt(String(v.date||"").slice(0,4))))];
+   olMeta.archivedYears=olMeta.archivedYears.filter(y=>!yrs.includes(y));await olSaveMeta()}
+  audit("Restore Archive",added+" vouchers merged");await saveNow();closeModal();go("gateway");
+  alert("Archive restore complete — "+added.toLocaleString()+" vouchers merged. Other data unchanged.");
+ }catch(e){alert(e.message)}}
+/* ---- conflict resolution ---- */
+async function olResolveConflict(entityId,keepMine){
+ const c=olConflicts.find(x=>x.entity_id===entityId);if(!c)return;
+ try{if(keepMine){olMeta.hashes[entityId]=c.remoteHash; /* base = remote, tarpor local push */
+   const entities=olEntities(S,olMeta.archivedYears);const local=entities.find(e=>e.entity_id===entityId);
+   await olPush(local?[local]:[],local?[]:[entityId],true)}
+  else{const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=eq."+encodeURIComponent(entityId)+"&select=*");
+   if(rows.length){olApplyRow(rows[0]);if(rows[0].deleted)delete olMeta.hashes[entityId];else olMeta.hashes[entityId]=rows[0].hash;olMeta.versions[entityId]=rows[0].version}
+   olSuppress=true;try{await saveNow()}finally{olSuppress=false}}
+  olConflicts=olConflicts.filter(x=>x.entity_id!==entityId);await olSaveMeta();await olScan();
+  toast("Conflict resolved — "+entityId);olModal();go(view==="gateway"?"gateway":view);
+ }catch(e){alert("Conflict resolve failed: "+e.message)}}
+/* ---- notification (Windows PC + in-app) ---- */
+function olNotify(title,body){
+ try{if(window.shebaNotify&&window.shebaNotify.show){window.shebaNotify.show(title,body);return}}catch(e){}
+ try{if(window.Notification){if(Notification.permission==="granted")new Notification(title,{body});
+  else if(Notification.permission!=="denied")Notification.requestPermission().then(p=>{if(p==="granted")new Notification(title,{body})})}}catch(e){}}
+/* ---- UI ---- */
+function olRenderProgress(){const el=document.getElementById("olProg");if(el)el.innerHTML=olProgress?'<p><b>'+esc(olProgress)+'</b></p><progress style="width:100%"></progress>':""}
+async function olModal(){if(!olMeta)await olLoadMeta();
+ const t=olTrial(S);const total=olStorage?olStorage.totalBytes:0;const pct=Math.min(100,olMB(total)/OL_LIMIT_MB*100);
+ const meterColor=olMB(total)>OL_ARCHIVE_MB?"#b91c1c":olMB(total)>OL_WARN_MB?"#b45309":"#0e7c86";
+ openModal(`<h2>Online Apex (Supabase)</h2><div id="olBody">
+ <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
+ ${olMeta.lastSync?" • Last synced: "+esc(olMeta.lastSync.replace("T"," ").slice(0,16)):""}
+ • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
+ <p class="muted">Full hisab stays in the Tally Supabase project. Office changes come to the home PC automatically. Lohagara is a separate company. Without internet, entry continues and syncs later.</p>
+ <p><b>Storage:</b> ${olStorage?olFmtMB(total)+" / "+OL_LIMIT_MB+" MB":"Login and Sync to see size"}
+ ${olMB(total)>OL_WARN_MB?' <span style="color:#b45309"><b>Warning: crossed 350 MB.</b></span>':""}</p>
+ <div style="background:#e5eef5;border-radius:8px;height:14px;overflow:hidden"><div style="width:${pct}%;height:14px;background:${meterColor}"></div></div>
+ <p class="muted">After crossing 400 MB, old years (except current + previous year) move automatically to encrypted Google Drive archive, verified before removal from Supabase. Not now — nothing moves before the threshold.
+ ${olMeta.archivedYears.length?"<br>Archived years: <b>"+esc(olMeta.archivedYears.join(", "))+"</b> (in Drive archive and on this PC)":""}</p>
+ <p class="muted">This PC: ${S.vouchers.length.toLocaleString()} vouchers • Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)}</p>
+ ${olToken()?"":`<p class="row"><input id="olEmail" class="inp" placeholder="Admin email" value="${esc(olMeta.email||"")}" style="flex:1">
+ <input id="olPass" type="password" class="inp" placeholder="Password" style="flex:1">
+ <button class="btn" onclick="olLoginUi()">Login</button></p>
+ <p class="muted">Sheba Sales Admin email/password. Password is not saved.</p>`}
+ <div id="olProg"></div>
+ <p class="row mt"><button class="btn" onclick="olUploadFull()">Upload Full Company</button>
+ <button class="btn2" onclick="olDownloadFull()">Download from Online</button>
+ <button class="btn2" onclick="olSyncNow(false)">Sync Now</button></p>
+ <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Archive Old Years Now</button>
+ <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
+ <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>
+ <input type="file" id="olArchiveFile" accept=".apexbackup" hidden onchange="olRestoreArchivePick(this)">
+ ${olConflicts.length?`<div class="warn"><b>${olConflicts.length} conflict(s):</b> the same record changed on two PCs. Choose which one stays.
+ ${olConflicts.map(c=>`<p>${esc(c.entity_id)}<br>
+ <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',true)">Keep this PC version</button>
+ <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',false)">Take online version</button></p>`).join("")}</div>`:""}
+ </div>`);olRenderProgress()}
+async function olLoginUi(){try{await olLogin(document.getElementById("olEmail").value.trim(),document.getElementById("olPass").value);
+ toast("Login successful");await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
+function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
+ <p class="muted">Supabase Dashboard → <b>Tally</b> project → SQL Editor → New query → paste the SQL below and press <b>Run</b>. One time only. Then Upload Full Company from the office PC.</p>
+ <textarea id="olSqlText" class="inp" style="width:100%;height:300px;font-family:monospace;font-size:11px">${esc(OL_SQL)}</textarea>
+ <p class="row mt"><button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('olSqlText').value);toast('SQL copied')">Copy SQL</button>
+ <button class="btn2" onclick="download('apex-online-setup.sql',OL_SQL,'text/plain')">Download .sql</button>
+ <button class="btn2" onclick="olModal()">Back</button></p>`)}
+/* ---- hooks ---- */
+const _olSave=save;save=function(){_olSave();olScheduleScan()};
+const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();olScheduleScan();return r};
+const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
+ olSetStatus(olMeta.enabled?(navigator.onLine===false?"Offline — queue saved":"Online"):"Offline");
+ if(olMeta.enabled){await olScan();if(olToken())olSyncNow(true)}}catch(e){}};
+window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled){olSetStatus("Online");if(olToken())olSyncNow(true)}});
+window.addEventListener("offline",()=>olSetStatus("Offline — queue saved"));
+setInterval(()=>{if(olMeta&&olMeta.enabled&&olToken()&&navigator.onLine!==false&&!olBusy)olSyncNow(true)},60000);
+window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
+window.olSyncNow=olSyncNow;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.olArchiveOldYears=olArchiveOldYears;window.olRestoreArchivePick=olRestoreArchivePick;
+window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
+window.olNotify=olNotify;window.OL_SQL=OL_SQL;
+window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
+ olPrepare,olScan,olPush,olPull,olSyncNow,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,
+ getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
+try{olLoadMeta().then(()=>olRenderChip())}catch(e){}
+})();
+/*ONLINE-BLOCK-END*/
+
 </script>
