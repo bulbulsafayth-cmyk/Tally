@@ -1519,7 +1519,7 @@ function syncLedgerName(name){const raw=String(name||'').trim();if(!raw)return r
  return target}
 function syncUnmapped(name){const raw=String(name||'').trim();
  return SYNC_UNMAPPED.has(raw.toLowerCase())&&!Object.keys(S.ledgers).some(n=>n.toLowerCase()===raw.toLowerCase())?raw:null}
-function syncPlan(x){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||0;
+function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||0;
  const retail=v.ledger||((v.retailer||'')+(v.brand?' '+v.brand:''));
  const parents={};
  const plan=(label,type,party,amount,entries,narration)=>{
@@ -1545,14 +1545,29 @@ function syncPlan(x){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||0;
      cash + due already equals gross. Old payload: Dr Retailer = due only and
      cash + due + TPP equals gross, so keep the Discount Allowed line.
      Detect by which equation balances — never post TPP twice. */
-  const tppInDue=tpp>0&&(v.tpp_journal||v.tpp_in_due||
-   (Math.abs(cashDr+dueDr-gross)<=0.01&&Math.abs(cashDr+dueDr+tpp-gross)>0.01));
+  /* Real 24 Dec payload: due = NET due, cash = gross - due - TPP, and a
+     separate JN Journal Dr brand Trade Promotion / Cr Retailer follows.
+     So with a TPP Journal, Dr Retailer must be due + TPP (= gross - cash)
+     and NO Discount Allowed line, else TPP posts twice (found 26 Dec:
+     Cash 18600 + Discount 300 vs Sales 18900, due 0, Journal also present).
+     Journal presence: payload flag, narration, or a matching JN row in
+     the same Fetch batch. Old payload without any Journal keeps Discount. */
+  const batchJournal=tpp>0&&Array.isArray(allRows)&&allRows.some(y=>{const w=y.voucher||{};
+   return y!==x&&y.voucher_date===x.voucher_date&&
+    (syncKind(w)==='Journal'||w.apex_type==='Journal'||/JN\d/i.test(String(w.voucher_no||y.voucher_no||'')))&&
+    Math.abs((+w.amount||+w.tpp||0)-tpp)<=0.01&&
+    String(w.ledger||w.credit_ledger||'').toLowerCase()===String(retail).toLowerCase()});
+  const tppJournal=tpp>0&&(v.tpp_journal||v.tpp_in_due||batchJournal||
+   /separate journal/i.test(String(v.narration||'')));
+  const dueInclTpp=Math.abs(cashDr+dueDr-gross)<=0.01&&Math.abs(cashDr+dueDr+tpp-gross)>0.01;
+  const tppInDue=tppJournal||dueInclTpp;
+  const retailDr=tppJournal&&!dueInclTpp?Math.max(0,gross-cashDr):dueDr;
   return plan('Sales','Sales',retail,gross,[
    dr('Cash',cashDr,'Cash-in-hand'),
-   dr(retail,dueDr,'Sundry Debtors'),
+   dr(retail,retailDr,'Sundry Debtors'),
    dr('Discount Allowed',tppInDue?0:tpp,'Indirect Expenses'),
    cr(sales.trim(),gross,'Sales Accounts')],
-   (v.narration||'Day-end sales')+' ('+lineCount+' entries, cash ৳ '+fmt(cashDr)+(cheque>0?' incl. cheque ৳ '+fmt(cheque)+' counted as cash':'')+', due ৳ '+fmt(dueDr)+(tppInDue&&tpp>0?', TPP ৳ '+fmt(tpp)+' via separate Journal':'')+')')}
+   (v.narration||'Day-end sales')+' ('+lineCount+' entries, cash ৳ '+fmt(cashDr)+(cheque>0?' incl. cheque ৳ '+fmt(cheque)+' counted as cash':'')+', due ৳ '+fmt(retailDr)+(tppInDue&&tpp>0?', TPP ৳ '+fmt(tpp)+' via separate Journal':'')+')')}
  if(k==='Bank Deposit'){const bank=v.bank||v.debit_ledger||v.ledger;
   return plan(k,'Contra',bank,amt,[dr(bank,amt,'Bank Accounts'),cr('Cash',amt,'Cash-in-hand')],v.narration)}
  if(k==='Bank Withdrawal'){const bank=v.bank||v.credit_ledger||v.ledger;
@@ -1640,7 +1655,7 @@ async function syncFetch(){const m=$("syncMsg");m.innerHTML='<p class="muted">Fe
    {headers:{apikey:SYNC_KEY,Authorization:'Bearer '+syncToken}});
   const j=await r.json();if(!r.ok)throw new Error(j.message||'Fetch failed');
   syncRows=j;const posted=new Set([...(S.syncPosted||[]),...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
-  const plans=syncRows.map(x=>syncPlan(x));
+  const plans=syncRows.map(x=>syncPlan(x,syncRows));
   const newLed=[...new Set(plans.flatMap(p=>p.flags||[]))];
   m.innerHTML=syncRows.length?`<p><b>${syncRows.length} pending vouchers</b> • Total ৳ ${fmt(plans.reduce((t,p)=>t+p.amount,0))}</p>
    ${newLed.length?'<p style="color:#b45309"><b>Check:</b> no Tally ledger matched for '+esc(newLed.join(', '))+' — a new ledger will be created on post.</p>':''}
@@ -1656,7 +1671,7 @@ async function syncAccept(){if(!syncRows.length)return;
  S.syncPosted=S.syncPosted||[];const done=new Set([...S.syncPosted,...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
  let n=0,skip=0;const ids=[];
  for(const x of syncRows){if(done.has(x.id)){skip++;ids.push(x.id);continue}
-  const p=syncPlan(x);
+  const p=syncPlan(x,syncRows);
   if(!p.entries.length&&p.amount===0){ids.push(x.id);S.syncPosted.push(x.id);continue}
   if(!p.entries.length||Math.abs(p.entries.reduce((t,e)=>t+e.amount,0))>0.01){skip++;continue}
   for(const e of p.entries)if(!S.ledgers[e.ledger])S.ledgers[e.ledger]={name:e.ledger,parent:syncParent(e.ledger,p),opening:0};
@@ -1814,22 +1829,56 @@ async function restoreJSON(input){const f=input.files[0];if(!f)return;
   S=Object.assign(blankState(),data.state);ensureSettings();audit("Restore",f.name);save();go("gateway");alert("Restore complete.")}
  catch(e){alert("Could not restore: "+e.message)}input.value=""}
 function xmlEsc(s){return esc(s)}
+/* Tally ERP9 import: mirror Tally's own export shape (checked against real
+   2026 Day Book XML): SVCURRENTCOMPANY, GUID/REMOTEID, EFFECTIVEDATE,
+   ISINVOICE No, ISPARTYLEDGER, 2dp amounts, inventory allocations inside
+   the Sales/Purchase ledger entry. Narration made ASCII-safe: ERP9 silently
+   ignored the whole file when narration carried the ৳ sign in UTF-8
+   (24 Dec D:\24.xml, same as Cafe 21 Dec trial). */
+function xmlAscii(s){return String(s??'').replace(/৳\s*/g,'Tk ').replace(/[^\x09\x0A\x0D\x20-\x7E]/g,'')}
+function xmlGuid(v){const src=String(v.id||'')+'|'+v.date+'|'+v.type+'|'+(v.number||'');
+ let h1=0x811c9dc5,h2=0x01000193;const hex=[];
+ for(let r=0;r<4;r++){let h=h1^r;for(let i=0;i<src.length;i++){h^=src.charCodeAt(i)+r;h=Math.imul(h,h2)>>>0}
+  hex.push(h.toString(16).padStart(8,'0'))}
+ const g=hex.join('');return g.slice(0,8)+'-'+g.slice(8,12)+'-4'+g.slice(13,16)+'-a'+g.slice(17,20)+'-'+g.slice(20,32)}
+function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-/g,"");
+ const inv=v.inventory||[];
+ const allocFor=e=>{if(!inv.length)return'';
+  const isSalesLedger=v.type==='Sales'&&e.amount>0&&/^Sales/i.test(e.ledger);
+  const isPurchaseLedger=v.type==='Purchase'&&e.amount<0&&/^Purchase/i.test(e.ledger);
+  if(!isSalesLedger&&!isPurchaseLedger)return'';
+  return inv.map(i=>{const qty=Math.abs(+i.qty||0),rate=Math.abs(+i.rate||0);
+   const amt=isPurchaseLedger?-Math.abs(+i.amount||qty*rate):Math.abs(+i.amount||qty*rate);
+   const unit=(S.stock[i.item]&&S.stock[i.item].unit)||'pcs';
+   return `<INVENTORYALLOCATIONS.LIST><STOCKITEMNAME>${xmlEsc(xmlAscii(i.item))}</STOCKITEMNAME>
+<ISDEEMEDPOSITIVE>${isPurchaseLedger?'Yes':'No'}</ISDEEMEDPOSITIVE><ISAUTONEGATE>No</ISAUTONEGATE>
+<RATE>${rate.toFixed(2)}/${xmlEsc(unit)}</RATE><AMOUNT>${amt.toFixed(2)}</AMOUNT>
+<ACTUALQTY> ${qty} ${xmlEsc(unit)}</ACTUALQTY><BILLEDQTY> ${qty} ${xmlEsc(unit)}</BILLEDQTY>
+<BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME>
+<DESTINATIONGODOWNNAME>Main Location</DESTINATIONGODOWNNAME><AMOUNT>${amt.toFixed(2)}</AMOUNT>
+<ACTUALQTY> ${qty} ${xmlEsc(unit)}</ACTUALQTY><BILLEDQTY> ${qty} ${xmlEsc(unit)}</BILLEDQTY>
+</BATCHALLOCATIONS.LIST></INVENTORYALLOCATIONS.LIST>`}).join("\n")};
+ return `<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="${guid}" VCHTYPE="${xmlEsc(v.type)}" ACTION="Create">
+<DATE>${date}</DATE><GUID>${guid}</GUID><VOUCHERTYPENAME>${xmlEsc(v.type)}</VOUCHERTYPENAME>
+<VOUCHERNUMBER>${xmlEsc(xmlAscii(v.number||""))}</VOUCHERNUMBER><PARTYLEDGERNAME>${xmlEsc(xmlAscii(v.party||""))}</PARTYLEDGERNAME>
+<NARRATION>${xmlEsc(xmlAscii(v.narration||""))}</NARRATION>
+<EFFECTIVEDATE>${date}</EFFECTIVEDATE><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>
+<ISPOSTDATED>No</ISPOSTDATED><ISINVOICE>No</ISINVOICE><ISDELETED>No</ISDELETED>
+${v.entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(xmlAscii(e.ledger))}</LEDGERNAME>
+<ISDEEMEDPOSITIVE>${e.amount<0?"Yes":"No"}</ISDEEMEDPOSITIVE><LEDGERFROMITEM>No</LEDGERFROMITEM>
+<REMOVEZEROENTRIES>No</REMOVEZEROENTRIES><ISPARTYLEDGER>${e.ledger===v.party?"Yes":"No"}</ISPARTYLEDGER>
+<AMOUNT>${(+e.amount).toFixed(2)}</AMOUNT>
+${(e.bills||[]).map(b=>`<BILLALLOCATIONS.LIST><NAME>${xmlEsc(xmlAscii(b.name))}</NAME><BILLTYPE>${b.amount<0?'New Ref':'Agst Ref'}</BILLTYPE><AMOUNT>${(+b.amount).toFixed(2)}</AMOUNT></BILLALLOCATIONS.LIST>`).join("\n")}
+${allocFor(e)}
+</ALLLEDGERENTRIES.LIST>`).join("\n")}
+</VOUCHER></TALLYMESSAGE>`}
 function exportXML(){const list=S.vouchers.filter(v=>v.date>=period.from&&v.date<=period.to);
- const body=list.map(v=>`<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${xmlEsc(v.type)}" ACTION="Create">
-<DATE>${v.date.replace(/-/g,"")}</DATE><VOUCHERTYPENAME>${xmlEsc(v.type)}</VOUCHERTYPENAME>
-<VOUCHERNUMBER>${xmlEsc(v.number||"")}</VOUCHERNUMBER><PARTYLEDGERNAME>${xmlEsc(v.party||"")}</PARTYLEDGERNAME>
-<NARRATION>${xmlEsc(v.narration||"")}</NARRATION>
-${v.entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(e.ledger)}</LEDGERNAME>
-<ISDEEMEDPOSITIVE>${e.amount<0?"Yes":"No"}</ISDEEMEDPOSITIVE><AMOUNT>${e.amount}</AMOUNT>
-${(e.bills||[]).map(b=>`<BILLALLOCATIONS.LIST><NAME>${xmlEsc(b.name)}</NAME><AMOUNT>${b.amount}</AMOUNT></BILLALLOCATIONS.LIST>`).join("")}
-</ALLLEDGERENTRIES.LIST>`).join("")}
-${(v.inventory||[]).map(i=>`<INVENTORYENTRIES.LIST><STOCKITEMNAME>${xmlEsc(i.item)}</STOCKITEMNAME>
-<ACTUALQTY>${i.qty}</ACTUALQTY><BILLEDQTY>${i.qty}</BILLEDQTY><RATE>${i.rate}</RATE><AMOUNT>${i.amount}</AMOUNT></INVENTORYENTRIES.LIST>`).join("")}
-</VOUCHER></TALLYMESSAGE>`).join("\n");
+ const bad=list.filter(v=>Math.abs(v.entries.reduce((t,e)=>t+e.amount,0))>0.01);
+ if(bad.length&&!confirm(bad.length+' voucher(s) do not balance and Tally will reject them. Export anyway?'))return;
+ const body=list.map(tallyVoucherXML).join("\n");
  download(company.replace(/\s+/g,"-")+"-Vouchers-"+period.from+"-"+period.to+".xml",
- `<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
-<BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA>\n${body}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`,
- "application/xml");audit("Export Tally XML",list.length+" vouchers");save()}
+  `<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>\n<BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${xmlEsc(xmlAscii(company))}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>\n${body}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`,
+  "application/xml");audit("Export Tally XML",list.length+" vouchers");save()}
 function loadDemo(){if(S.vouchers.length&&!confirm("Load demo data? Current data will be replaced. Take a backup first if needed."))return;
  S=blankState();S.demo=true;
  const L=(name,parent,opening)=>S.ledgers[name]={name,parent,opening};
@@ -2561,7 +2610,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.37";
+const APP_VERSION="2.8.38";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
