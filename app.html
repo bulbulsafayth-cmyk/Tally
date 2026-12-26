@@ -367,7 +367,7 @@ function viewGateway(){const sel=gwSelectable();if(!sel.includes(gwSel))gwSel=se
   <p class="row mt"><button class="btn" onclick="go('import')">Import Tally XML</button><button class="btn2" onclick="loadDemo()">Load Demo Data</button></p>`:""}
   ${tryNowTile()}
   <p class="muted" style="margin-top:10px">${backupStatusText()}</p>
-  <p class="muted noprint" style="margin-top:14px">Keyboard: <b>D-A-L</b> Ledger • <b>D-I-M-I</b> Stock Item Analysis • <b>I-I-A</b> Stock Item Alter • <b>A-G-A</b> Group Alter • <b>A-L-A</b> Ledger Alter • <b>↑↓ + Enter</b> menu • <b>Alt+F</b> Find • <b>Alt+G</b> Go To</p>
+  <p class="muted noprint" style="margin-top:14px">Keyboard: <b>D-A-L</b> Ledger • <b>D-I-M-I</b> Stock Item Analysis • <b>A-L-C</b> Ledger Creation • <b>I-I-C</b> Stock Item Creation • <b>I-I-A</b> Stock Item Alter • <b>A-G-A</b> Group Alter • <b>A-L-A</b> Ledger Alter • <b>Alt+C</b> Create in entry • <b>↑↓ + Enter</b> menu • <b>Alt+F</b> Find • <b>Alt+G</b> Go To</p>
  </div>
  <div class="gwpanel"><div class="gwh">Gateway of Sheba Apex</div><div class="gwbody">
  ${GW_ITEMS.map((it,i)=>it.sec?`<div class="sec">${it.sec}</div>`:`<div class="gwitem${i===gwSel?" sel":""}" data-i="${i}" onmouseenter="gwSel=${i};renderGwSel()" onclick="gwActivate(${i})">${it.label}${it.hk?`<span class="hk">${it.hk}</span>`:""}</div>`).join("")}
@@ -443,7 +443,7 @@ function shareMenu(){openModal(`<h2>Share (M)</h2>
 function helpModal(){openModal(`<h2>Help — Shortcuts (F1)</h2>
  <table><tr><th>Key</th><th>Action</th></tr>
  ${[["F2","Period / Date"],["F3","Company"],["F4–F9","Contra / Payment / Receipt / Journal / Sales / Purchase"],
- ["D-A-L","Ledger (Chart of Accounts)"],["D-A-C","Cash/Bank Book"],["D-I-M-I","Stock Item Analysis"],["I-I-A","Stock Item Alter"],
+ ["D-A-L","Ledger (Chart of Accounts)"],["D-A-C","Cash/Bank Book"],["D-I-M-I","Stock Item Analysis"],["A-L-C","Ledger Creation"],["I-I-C","Stock Item Creation"],["I-I-A","Stock Item Alter"],
  ["A-G-A","Accounts Group Alter"],["A-L-A","Accounts Ledger Alter"],["D-T / D-B / D-P / D-S / D-D","Trial Balance / Balance Sheet / Profit & Loss / Stock / Day Book"],
  ["Alt+F","Find in masters and transactions"],["Alt+G","Go To"],["Alt+K/Y/Z/O/E/M/P","Company / Data / Exchange / Import / Export / Share / Print"],
  ["↑ ↓ + Enter","Gateway menu navigation"],["Esc","Back / Gateway"]]
@@ -2707,7 +2707,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.45";
+const APP_VERSION="2.8.46";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -6912,5 +6912,144 @@ renderVoucherForm=function(){
     vf.accountLedger=(want&&S.ledgers[want])?want:"";
     vf._accAutoVal=vf.accountLedger}}}
  _render45();if(isInv45())syncAccBox45()};
+})();
+</script>
+<script>
+/* ===== v2.8.46 Shortcuts + in-entry creation (Afia 26 Dec) =====
+   A-L-C Ledger Creation, I-I-C Inventory (Stock Item) Creation,
+   I-I-A Inventory Alter. Inside voucher entry Alt+C follows the cursor:
+   Name of Item -> item creation, ledger field -> ledger creation; after
+   Accept the same entry returns with the field filled, work continues.
+   Esc cancels creation and returns to the same entry/screen, typed
+   values preserved. Duplicate names (any case) are blocked. */
+(function(){
+let cm46=null; /* {kind:'ledger'|'item',target,fromEntry} */
+const BRANDS46=["Vivo","Oppo","Samsung","Nokia","ZTE","Xtra","Realme","Honor","HTC","Infinix","Tecno","Xiaomi","Accessories","Live Demo"];
+function dup46(kind,name){
+ const names=kind==="item"?Object.keys(S.stock||{}):Object.keys(S.ledgers||{});
+ return names.find(n=>n.trim().toLowerCase()===name.trim().toLowerCase())||""}
+function focus46(sel){setTimeout(()=>{const el=document.querySelector(sel);
+ if(el){el.focus();el.select&&el.select()}},60)}
+function defaultGroup46(target){
+ if(target==="party")return (vf&&vf.type==="Purchase")?"Sundry Creditors":"Sundry Debtors";
+ if(["accountLedger","fromAcc","toAcc"].includes(target))return "Bank Accounts";
+ if(/^add-/.test(target||""))return "Indirect Expenses";
+ return "Sundry Debtors"}
+function openCreate46(kind,opts){
+ opts=opts||{};
+ cm46={kind,target:opts.target||"",fromEntry:!!opts.fromEntry};
+ const _sp=$("selPanel");if(_sp){_sp.classList.remove("open");_sp.innerHTML=""}
+ const pre=opts.prefill||"";
+ if(kind==="item"){
+  const groups=[...new Set([...Object.values(S.stock||{}).map(x=>x.parent).filter(Boolean),...BRANDS46])].sort();
+  openModal(`<h2>Stock Item Creation</h2>
+  <label>Name<input id="cm46Name" class="inp cm46f" value="${esc(pre)}" autocomplete="off"></label>
+  <div class="row mt">
+   <label style="flex:1">Under Group<input id="cm46Group" class="inp cm46f" list="cm46Groups" autocomplete="off">
+   <datalist id="cm46Groups">${groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist></label>
+   <label style="flex:1">Brand<input id="cm46Brand" class="inp cm46f" list="cm46Brands" autocomplete="off">
+   <datalist id="cm46Brands">${BRANDS46.map(g=>`<option value="${esc(g)}">`).join("")}</datalist></label>
+  </div>
+  <div class="row mt">
+   <label style="flex:1">Unit<input id="cm46Unit" class="inp cm46f" value="pcs"></label>
+   <label style="flex:1">Opening Qty<input id="cm46Qty" type="number" step="any" class="inp cm46f" value="0"></label>
+   <label style="flex:1">Opening Rate<input id="cm46Rate" type="number" step="any" class="inp cm46f" value="0"></label>
+  </div>
+  <p class="row mt"><button class="btn" onclick="cm46Accept()">Accept (Ctrl+A)</button>
+  <button class="btn2" onclick="cm46Cancel()">Cancel (Esc)</button></p>`);
+ }else{
+  const groups=[...new Set([...Object.keys(BUILTIN_GROUPS),...Object.keys(S.groups||{})])]
+   .filter(g=>g!=="Primary").sort();
+  const dg=opts.group||defaultGroup46(cm46.target);
+  openModal(`<h2>Ledger Creation</h2>
+  <label>Name<input id="cm46Name" class="inp cm46f" value="${esc(pre)}" autocomplete="off"></label>
+  <label class="mt" style="display:block">Under Group<select id="cm46Group" class="inp cm46f">
+  ${groups.map(g=>`<option ${g===dg?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
+  <div class="row mt">
+   <label style="flex:1">Opening Balance<input id="cm46Open" type="number" step="any" class="inp cm46f" value="0"></label>
+   <label>Dr / Cr<select id="cm46DC" class="inp cm46f"><option>Dr</option><option>Cr</option></select></label>
+  </div>
+  <p class="row mt"><button class="btn" onclick="cm46Accept()">Accept (Ctrl+A)</button>
+  <button class="btn2" onclick="cm46Cancel()">Cancel (Esc)</button></p>`);
+ }
+ focus46("#cm46Name")}
+window.cm46Cancel=function(){
+ const ctx=cm46;cm46=null;closeModal();
+ if(ctx&&ctx.fromEntry&&ctx.target)focus46(`[data-target="${ctx.target}"]`)};
+window.cm46Accept=function(){
+ if(!cm46)return;
+ const name=($("cm46Name").value||"").trim();
+ if(!name){alert("Name is required.");focus46("#cm46Name");return}
+ const dup=dup46(cm46.kind,name);
+ if(dup){alert((cm46.kind==="item"?"A stock item":"A ledger")+" named \""+dup+"\" already exists.");
+  focus46("#cm46Name");return}
+ if(cm46.kind==="item"){
+  const brand=($("cm46Brand").value||"").trim();
+  const group=($("cm46Group").value||"").trim()||brand;
+  const qty=+$("cm46Qty").value||0,rate=+$("cm46Rate").value||0;
+  S.stock[name]={name,parent:group,brand,unit:($("cm46Unit").value||"").trim()||"pcs",
+   openingQty:qty,openingRate:rate,openingValue:-(qty*rate)};
+  audit("Create Stock Item",name);
+ }else{
+  const open=($("cm46DC").value==="Dr"?-1:1)*(+$("cm46Open").value||0);
+  S.ledgers[name]={name,parent:$("cm46Group").value,opening:open};
+  audit("Create Ledger",name);
+ }
+ save();
+ const ctx=cm46;cm46=null;closeModal();
+ toast((ctx.kind==="item"?"Stock item":"Ledger")+" created: "+name);
+ if(ctx.fromEntry&&ctx.target&&vf){
+  if(/^split-\d+$/.test(ctx.target)){
+   const ix=+ctx.target.slice(6);
+   if(vf.splitLines&&vf.splitLines[ix])vf.splitLines[ix].ledger=name;
+   vfDirty();
+  }else vfSetPick(ctx.target,name);
+  vfPickState=null;
+  const p=$("selPanel");if(p){p.classList.remove("open");p.innerHTML=""}
+  renderVoucherForm();
+  focus46(`[data-target="${ctx.target}"]`);
+ }};
+/* Alt+C inside entry: cursor decides item vs ledger */
+vfCreateMaster=function(){
+ if(view!=="voucher"||!vf){openCreate46("ledger",{});return}
+ let el=document.activeElement;
+ if(!el||!el.dataset||!el.dataset.target){
+  if(vfPickState&&vfPickState.target)
+   el=document.querySelector(`[data-target="${vfPickState.target}"]`);
+ }
+ const target=(el&&el.dataset&&el.dataset.target)||"party";
+ const kind=/^item-\d+$/.test(target)||(el&&el.dataset&&el.dataset.kind==="item")
+  ?"item":"ledger";
+ const prefill=el&&el.value!==undefined?el.value:(vfPickState?vfPickState.q:"");
+ openCreate46(kind,{target,fromEntry:true,prefill})};
+/* Gateway sequences */
+SEQ_ACTIONS["ALC"]=()=>openCreate46("ledger",{});
+SEQ_ACTIONS["IIC"]=()=>openCreate46("item",{});
+SEQ_ACTIONS["IIA"]=()=>{go("stockalter");focus46("#stockAlterQ")};
+SEQ_HINTS["A"]="<b>Accounts Info</b> › press <b>G</b> Group &nbsp;•&nbsp; <b>L</b> Ledger &nbsp;•&nbsp; Esc cancel";
+SEQ_HINTS["AL"]="<b>Accounts Info › Ledger</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel";
+SEQ_HINTS["I"]="<b>Inventory Info</b> › press <b>I</b> Stock Item &nbsp;•&nbsp; Esc cancel";
+SEQ_HINTS["II"]="<b>Inventory Info › Stock Item</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel";
+/* Create menu shows the shortcuts */
+const _createMenu46=createMenu;
+createMenu=function(){openModal(`<h2>Create</h2>
+ ${[["Ledger (A-L-C)","openCreate46('ledger',{})"],["Group","groupForm()"],
+    ["Stock Item (I-I-C)","openCreate46('item',{})"],["Voucher (F4–F9)","openVoucherDirect()"]]
+ .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)};
+window.openCreate46=openCreate46;
+/* Creation modal keys: Esc cancel-return, Ctrl+A accept, Enter next/accept.
+   Capture phase so voucher Ctrl+A/Esc never fire behind the modal. */
+document.addEventListener("keydown",e=>{
+ if(!cm46||!$("cm46Name"))return;
+ if(e.key==="Escape"){e.preventDefault();e.stopPropagation();cm46Cancel();return}
+ if(e.ctrlKey&&e.key.toLowerCase()==="a"){e.preventDefault();e.stopPropagation();cm46Accept();return}
+ if(e.key==="Enter"&&e.target&&e.target.classList&&e.target.classList.contains("cm46f")){
+  e.preventDefault();e.stopPropagation();
+  const fields=[...document.querySelectorAll(".cm46f")];
+  const ix=fields.indexOf(e.target);
+  if(ix>=0&&ix<fields.length-1){fields[ix+1].focus();fields[ix+1].select&&fields[ix+1].select()}
+  else cm46Accept();
+ }
+},true);
 })();
 </script>
