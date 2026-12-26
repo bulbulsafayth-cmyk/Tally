@@ -2847,7 +2847,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.63";
+const APP_VERSION="2.8.64";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8106,8 +8106,8 @@ async function olAutoSync(reason){
 /* Pura hisab (sob year) encrypted Drive archive-e verified rekhe tobei
    Supabase theke purono year sorbe. Local hisab kokhonoi muchbe na. */
 function olArchiveSlug(){return company.replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")}
-function olYearArchiveName(year){return "Apex-Archive-"+olArchiveSlug()+"-"+year+".apexarchive"}
-function olFullArchiveName(stamp){return "Apex-Full-Archive-"+olArchiveSlug()+"-"+(stamp||today())+".apexbackup"}
+function olYearArchiveName(year){return "Apex-Archive-"+olArchiveSlug()+"-"+year+"-01-01.apexbackup"}
+function olFullArchiveName(stamp){return "Apex-Archive-"+olArchiveSlug()+"-Full-"+(stamp||today())+".apexbackup"}
 function olArchiveYearsPresent(state){return[...new Set((state.vouchers||[]).map(v=>olYearOf(v)).filter(y=>y>1900&&y<2200))].sort((a,b)=>a-b)}
 /* ek bochorer archive state: masters sob + shudhu oi bochorer voucher,
    opening-e ager bochor-gulor balance carry (olScopedState). */
@@ -8195,7 +8195,7 @@ async function olArchiveOldYears(manual){
 async function olRestoreArchivePick(input){const f=input.files[0];input.value="";if(!f)return;
  const text=await f.text();let head;try{head=JSON.parse(text)}catch(e){return alert("This is not an Apex archive file.")}
  if(head.format!=="apex-encrypted-backup")return alert("This is not an Apex archive file.");
- const ym=/-(\d{4})\.apexarchive$/.exec(f.name||"");
+ const ym=/-(\d{4})(?:-01-01\.apexbackup|\.apexarchive)$/.exec(f.name||"");
  openModal(`<h2>Restore Archive Year</h2><p>${esc(head.company||"")} • ${(head.voucherCount||0).toLocaleString()} vouchers${ym?" • Year <b>"+ym[1]+"</b>":""}</p>
  <p class="muted">${esc(f.name||"")}</p>
  <label>Backup password<input id="olResPw" type="password" class="inp"></label>
@@ -8286,7 +8286,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p><b>Storage:</b> ${olStorage?olFmtMB(total)+" / "+OL_LIMIT_MB+" MB":"Login and Sync to see size"}
  ${olMB(total)>OL_WARN_MB?' <span style="color:#b45309"><b>Warning: crossed 350 MB.</b></span>':""}</p>
  <div style="background:#e5eef5;border-radius:8px;height:14px;overflow:hidden"><div style="width:${pct}%;height:14px;background:${meterColor}"></div></div>
- <p class="muted">Drive archive: one encrypted file per year (Apex-Archive-${esc(company.replace(/[^A-Za-z0-9]+/g,"-"))}-YYYY.apexarchive) + full archive. Safety rule: after crossing 400 MB, unticked years are removed from Supabase only after the Drive year files + full archive are verified. This PC data is never deleted.
+ <p class="muted">Drive archive: one encrypted file per year (Apex-Archive-${esc(company.replace(/[^A-Za-z0-9]+/g,"-"))}-YYYY-01-01.apexbackup) + full archive. Safety rule: after crossing 400 MB, unticked years are removed from Supabase only after the Drive year files + full archive are verified. This PC data is never deleted.
  ${olMeta.lastYearArchives&&olMeta.lastYearArchives.yearFiles?'<br>Last Drive archive: <b>'+esc([olMeta.lastYearArchives.fullFile,...olMeta.lastYearArchives.yearFiles].join(", "))+'</b>':""}
  <span id="olDriveOnly"></span></p>
  <p class="muted">This PC: ${S.vouchers.length.toLocaleString()} vouchers • Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)}</p>
@@ -8352,4 +8352,288 @@ try{olLoadMeta().then(async()=>{if(olMeta&&olMeta.enabled&&navigator.onLine!==fa
 try{localStorage.removeItem("sap-lock")}catch(e){}
 /*LOCK-BLOCK-END*/
 
+</script>
+<script>
+/* ===== v2.8.64 Voucher close focus permanent fix (Afia 26 Dec) =====
+   Root cause: Gateway Quit dialog state (_quitOpen) stayed true when
+   the modal was cleared by opening a voucher (closeModal in the
+   voucherForm wrapper). Its capture key handler then swallowed
+   Enter / Esc / Y / N in every later voucher until app restart —
+   "majkhan theke close dile ar kono voucher kaj kore na".
+   Fix: quit state always syncs with the modal, Esc in a voucher is
+   consumed by the voucher only (never falls through to Gateway
+   Quit), every close/open path cleans panel/calendar/modal/quit
+   state, and a focus watchdog returns the cursor to the entry. */
+(function(){
+function clearOverlays64(){
+ try{_quitOpen=false}catch(e){}
+ vfPickState=null;
+ const p=document.getElementById("selPanel");
+ if(p){p.classList.remove("open");p.innerHTML=""}
+ document.querySelectorAll(".apex-calendar").forEach(e=>e.remove());
+ if(window.apexCloseCalendar)try{apexCloseCalendar()}catch(e){}
+ const m=document.getElementById("modal");if(m)m.innerHTML="";
+ if(typeof setSeq==="function")try{setSeq("")}catch(e){}
+}
+window.apexClearOverlays64=clearOverlays64;
+/* closeModal anywhere also clears quit state — never stale again */
+const _closeModal64=closeModal;
+closeModal=function(){try{_quitOpen=false}catch(e){}_closeModal64()};
+/* Quit dialog only on Gateway, never over a voucher/other screen */
+const _quitDialog64=quitDialog;
+quitDialog=function(){
+ if(Date.now()-(window._voucherExit64||0)<700)return;
+ if(view!=="gateway"){try{_quitOpen=false}catch(e){}return}
+ if(document.getElementById("modal").innerHTML)return;
+ _quitDialog64()};
+/* Opening any voucher starts from a clean slate */
+const _form64=voucherForm;
+voucherForm=function(type,id){
+ clearOverlays64();
+ _form64(type,id);
+ clearOverlays64();
+ focusWatch64()};
+function firstField64(){
+ if(!vf)return null;
+ const s=vf.type==="Receipt"||vf.type==="Payment"?'[data-target="part-0"]'
+  :vf.type==="Contra"?'[data-target="toAcc"]'
+  :vf.type==="Journal"?'[data-target="line-0"]'
+  :vf.type==="Sales"||vf.type==="Purchase"?'[data-target="party"]'
+  :".vch-body .vf-field";
+ return document.querySelector(s)||document.querySelector(".vch-body .vf-field")}
+function focusFirst64(){
+ const el=firstField64();if(!el)return false;
+ el.focus();if(el.select)try{el.select()}catch(e){}
+ return document.activeElement===el}
+function focusLost64(){
+ const a=document.activeElement;
+ return !(a&&a.closest&&a.closest(".vch-body,.vch-datebox"))}
+function focusWatch64(){
+ const mine=vf;
+ [0,50,150,400,900,1600].forEach(ms=>setTimeout(()=>{
+  if(!mine||vf!==mine||view!=="voucher")return;
+  if(document.getElementById("modal").innerHTML)return;
+  if(focusLost64())focusFirst64()},ms))}
+window.addEventListener("focus",()=>{
+ if(view==="voucher"&&vf&&!document.getElementById("modal").innerHTML
+    &&focusLost64())setTimeout(focusFirst64,30)});
+/* Esc inside a voucher: consumed here, one action only.
+   Calendar / Alt+C creation capture handlers run before this one
+   (registered earlier) and stopPropagation when they handle Esc. */
+document.addEventListener("keydown",e=>{
+ if(e.key!=="Escape"||e.repeat)return;
+ if(view==="voucher"&&vf){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  if(document.getElementById("modal").innerHTML){
+   clearOverlays64();focusWatch64();return}
+  vfQuit();
+  if(view!=="voucher")clearOverlays64();
+  return}
+ if(view==="gateway"){
+  /* stale quit state with no dialog visible: heal, do not swallow */
+  try{if(_quitOpen&&!document.querySelector(".quit-overlay"))_quitOpen=false}catch(err){}
+ }
+},true);
+/* Every voucher close path cleans overlays + quit state */
+const _quit64=vfQuit;
+vfQuit=function(){
+ const wasVoucher=view==="voucher";
+ _quit64();
+ if(wasVoucher&&view!=="voucher"){
+  window._voucherExit64=Date.now();
+  clearOverlays64();
+  if(document.activeElement&&document.activeElement.blur)
+   document.activeElement.blur();
+  if(document.body.focus)document.body.focus()}};
+const _cancelDraft64=window.vfCancelDraft;
+window.vfCancelDraft=function(){
+ _cancelDraft64();
+ if(view!=="voucher")clearOverlays64()};
+/* Delete voucher: in-app confirm, no native dialog focus loss */
+window.vfDeleteYes64=function(){
+ if(!vf||!vf.id){clearOverlays64();return}
+ const id=vf.id;clearOverlays64();vf=null;
+ const v=findVoucher(id);
+ if(v){S.vouchers=S.vouchers.filter(x=>x.id!==id);
+  audit("Delete Voucher",v.type+" "+(v.number||""));save();
+  toast(v.type+" voucher deleted")}
+ go("gateway");clearOverlays64()};
+vfDelete=function(){
+ if(!vf||!vf.id)return;
+ const v=findVoucher(vf.id);if(!v)return;
+ openModal("<h3>Delete this "+esc(v.type)+" voucher?</h3>"
+  +"<p>This cannot be undone.</p>"
+  +'<p><button class="btn" onclick="vfDeleteYes64()">Yes, Delete</button> '
+  +'<button class="btn2" onclick="closeModal();apexFocusEntry64()">No, Stay</button></p>');
+ const b=document.querySelector(".modal .btn2");if(b)b.focus()};
+window.apexFocusEntry64=function(){clearOverlays64();focusWatch64()};
+/* Gateway after close: keyboard + mouse alive, selection visible */
+const _go64=go;
+go=function(v,arg){
+ if(v==="gateway")clearOverlays64();
+ _go64(v,arg);
+ if(v==="gateway"){
+  clearOverlays64();
+  if(document.body.focus)document.body.focus();
+  if(typeof renderGwSel==="function")try{renderGwSel()}catch(e){}}};
+/* Typing/F-keys with focus lost in a voucher: cursor back first.
+   F4-F9 switch type cleanly even mid-entry. */
+document.addEventListener("keydown",e=>{
+ if(view!=="voucher"||!vf)return;
+ if(document.getElementById("modal").innerHTML)return;
+ if(/^F[4-9]$/.test(e.key)){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  clearOverlays64();
+  voucherForm({F4:"Contra",F5:"Payment",F6:"Receipt",F7:"Journal",
+   F8:"Sales",F9:"Purchase"}[e.key]);
+  return}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ if(e.key&&e.key.length===1&&focusLost64())focusFirst64();
+},true);
+})();
+</script>
+<script>
+/* ===== v2.8.64 Contra Enter flow logical (Afia 26 Dec) =====
+   Cr ledger (Brac Bank) likhe Enter dile cursor Credit amount-e
+   jabe, taka likhe Enter dile Dr ledger, Dr ledger Enter dile
+   Debit amount (auto same taka), Enter dile Narration.
+   Receipt-o: Cr Particulars -> Credit amount -> Dr Account ->
+   Narration. Payment/Journal/Sales/Purchase ledger->amount flow
+   age thekei thik, ekhane guard rakha holo. */
+(function(){
+function focus64(sel){setTimeout(()=>{const n=document.querySelector(sel);
+ if(n){n.focus();if(n.select)try{n.select()}catch(e){}}},50)}
+function closePanel64(){vfPickState=null;
+ const p=document.getElementById("selPanel");
+ if(p){p.classList.remove("open");p.innerHTML=""}}
+function resolve64(kind,typed){
+ if(window.vfResolveName){
+  const r=vfResolveName(kind,typed);if(r)return r;
+  if(kind==="cashbank")return ""}
+ const names=Object.keys(S.ledgers||{});
+ const q=String(typed||"").trim().toLowerCase();if(!q)return "";
+ return names.find(n=>n.toLowerCase()===q)
+  ||names.find(n=>n.toLowerCase().startsWith(q))
+  ||names.find(n=>n.toLowerCase().includes(q))||""}
+function isContra64(){return vf&&vf.type==="Contra"&&vf.mode==="single"&&!vf.contraLegacyMulti}
+/* Credit amount box editable: derived box-i taka lekha jabe */
+const _render64c=renderVoucherForm;
+renderVoucherForm=function(){_render64c();if(!isContra64())return;
+ const el=document.querySelector('[data-derived="account"]');
+ if(!el)return;
+ el.readOnly=false;el.tabIndex=0;
+ el.classList.add("vf-field");el.dataset.contraCredit="1";
+ el.title="Credit amount";el.setAttribute("aria-label","Credit amount");
+ el.setAttribute("onkeydown","vfFieldKey(event,this)");
+ el.onchange=function(){
+  const v=parseFloat(String(el.value).replace(/,/g,""))||0;
+  if(!vf.parts.length)vf.parts=[{ledger:"",amount:""}];
+  vf.parts[0].amount=v||"";vfDirty();
+  const d=document.querySelector('[data-amt="partamt-0"]');
+  if(d)d.value=v?fmt(v):"";
+  if(window.vfUpdateDemoEntry)vfUpdateDemoEntry();
+  if(window.vfUpdateProjBal)vfUpdateProjBal()}};
+const _key64c=vfFieldKey;
+vfFieldKey=function(e,el){
+ if(e.key==="Enter"&&vf&&el&&el.dataset){
+  /* Contra: Cr ledger -> Credit amount */
+  if(isContra64()&&el.dataset.target==="toAcc"&&el.value.trim()){
+   e.preventDefault();e.stopPropagation();
+   let resolved="";
+   if(vfPickState&&vfPickState.target==="toAcc"
+      &&(vfPickState.list||[]).length&&vfPickState.sel>0)
+    resolved=vfPickState.list[vfPickState.sel];
+   if(!resolved)resolved=resolve64("cashbank",el.value);
+   if(!resolved){alert("Contra is only for Cash / Bank transfer. Please select Cash or a Bank ledger.");
+    el.focus();el.select&&el.select();return}
+   vfSetPick("toAcc",resolved);closePanel64();renderVoucherForm();
+   focus64('[data-derived="account"]');return}
+  /* Contra: Credit amount -> Dr ledger (taka Dr-te auto same) */
+  if(isContra64()&&el.dataset.contraCredit){
+   e.preventDefault();e.stopPropagation();
+   const v=parseFloat(String(el.value).replace(/,/g,""))||0;
+   if(!vf.parts.length)vf.parts=[{ledger:"",amount:""}];
+   vf.parts[0].amount=v||"";vfDirty();renderVoucherForm();
+   focus64('[data-target="part-0"]');return}
+  /* Contra: Dr ledger -> Debit amount */
+  if(isContra64()&&/^part-\d+$/.test(el.dataset.target||"")&&el.value.trim()){
+   e.preventDefault();e.stopPropagation();
+   const ix=+el.dataset.target.slice(5);
+   let resolved="";
+   if(vfPickState&&vfPickState.target===el.dataset.target
+      &&(vfPickState.list||[]).length&&vfPickState.sel>0)
+    resolved=vfPickState.list[vfPickState.sel];
+   if(!resolved)resolved=resolve64("cashbank",el.value);
+   if(!resolved){alert("Contra is only for Cash / Bank transfer. Please select Cash or a Bank ledger.");
+    el.focus();el.select&&el.select();return}
+   vfSetPick(el.dataset.target,resolved);closePanel64();
+   renderVoucherForm();
+   focus64('[data-amt="partamt-'+ix+'"]');return}
+  /* Contra: Debit amount -> Narration (single Dr line) */
+  if(isContra64()&&/^partamt-\d+$/.test(el.dataset.amt||"")){
+   const ix=+el.dataset.amt.slice(8);
+   const filled=(vf.parts||[]).filter(p=>p.ledger).length;
+   if(filled<=1||ix>=(vf.parts||[]).length-1){
+    e.preventDefault();e.stopPropagation();
+    const v=parseFloat(String(el.value).replace(/,/g,""))||0;
+    if(vf.parts[ix])vf.parts[ix].amount=v||"";
+    vfDirty();renderVoucherForm();focus64("[data-narr]");return}}
+  /* Receipt: Credit amount -> Dr Account -> Narration (single line) */
+  if(vf.type==="Receipt"&&vf.mode==="single"
+     &&/^partamt-\d+$/.test(el.dataset.amt||"")
+     &&(vf.parts||[]).filter(p=>p.ledger).length<=1){
+   e.preventDefault();e.stopPropagation();
+   const ix=+el.dataset.amt.slice(8);
+   const v=parseFloat(String(el.value).replace(/,/g,""))||0;
+   if(vf.parts[ix])vf.parts[ix].amount=v||"";
+   vfDirty();renderVoucherForm();
+   focus64('[data-target="accountLedger"]');return}
+  if(vf.type==="Receipt"&&vf.mode==="single"
+     &&el.dataset.target==="accountLedger"&&el.value.trim()){
+   e.preventDefault();e.stopPropagation();
+   const resolved=resolve64("cashbank",el.value);
+   if(!resolved){alert("Account must be Cash or Bank. Please select Cash or a Bank ledger.");
+    el.focus();el.select&&el.select();return}
+   vfSetPick("accountLedger",resolved);closePanel64();
+   renderVoucherForm();focus64("[data-narr]");return}
+ }
+ _key64c(e,el)};
+})();
+</script>
+<script>
+/* v2.8.64 native alert() removed: Windows Electron native dialog
+   steals keyboard focus and blocks the renderer. In-app box instead,
+   OK/Esc/Enter closes and cursor returns to the entry. */
+(function(){
+window.alert=function(msg){
+ const text=String(msg==null?"":msg);
+ if(document.getElementById("modal").innerHTML){
+  if(typeof toast==="function")toast(text,6000);return}
+ openModal("<p style=\"white-space:pre-line\">"+esc(text)+"</p>"
+  +'<p><button class="btn" onclick="closeModal();apexFocusEntry64()">OK</button></p>');
+ const b=document.querySelector(".modal .btn");if(b)b.focus()};
+})();
+</script>
+<script>
+/* v2.8.64 Q in a voucher = Quit that voucher only. Without this the
+   same Q also reached the Gateway handler and opened the app Quit
+   dialog on top of the Gateway (stale _quitOpen). */
+document.addEventListener("keydown",function(e){
+ if(view!=="voucher"&&(e.key||"").toLowerCase()==="q"
+   &&Date.now()-(window._qQuit64||0)<700){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return}
+ if(view!=="voucher"||!vf)return;
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ if((e.key||"").toLowerCase()!=="q")return;
+ const t=e.target,tag=t&&t.tagName?t.tagName.toLowerCase():"";
+ if(tag==="input"||tag==="textarea"||tag==="select")return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ window._qQuit64=Date.now();
+ vfQuit();
+ if(view!=="voucher")clearOverlays64();
+},true);
+document.addEventListener("keypress",function(e){
+ if((e.key||"").toLowerCase()==="q"&&Date.now()-(window._qQuit64||0)<700){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation()}
+},true);
 </script>
