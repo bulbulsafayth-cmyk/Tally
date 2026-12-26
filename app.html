@@ -2707,7 +2707,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.44";
+const APP_VERSION="2.8.45";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -6832,5 +6832,85 @@ document.addEventListener("input",e=>{
  if(view!=="voucher"||!vf)return;
  if(e.target.matches&&e.target.matches("[data-amt],[data-narr]"))
   setTimeout(updateDemo,0)},true);
+})();
+</script>
+
+<script>
+/* ===== v2.8.45 Sob entry blank (Afia 26 Dec) =====
+   F8 khullei Cr ghore "Sale Live Demo Honor" age theke boshe chilo.
+   Afia: sob jaigai ache, sob blank kore den. Thik niyom: notun
+   voucher-e sob ledger/amount/item ghor faka, Cash/Bank-o preset
+   na, shudhu Date/No. thakbe. Sales/Purchase-e party/item theke
+   brand bojha gele-i exact brand ledger auto boshbe. */
+(function(){
+const INV45=["Sales","Purchase","Credit Note","Debit Note"];
+function isInv45(){return vf&&INV45.includes(vf.type)&&vf.mode==="item"}
+function saleSide45(){return ["Sales","Debit Note"].includes(vf.type)}
+function brandFromText45(text){
+ const t=" "+String(text||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
+ const brands=["vivo accessories","honor accessories","one plus","live demo",
+  "e money","oppo","vivo","nokia","samsung","sam","zte","xtra","realme",
+  "honor","htc","accessories","infinix","xiaomi","tecno","techno","nothing",
+  "asus","iphone","apple","huawei","lenovo","motorola","tcl","coolpad",
+  "dizo","softalogy"];
+ for(const b of brands)if(t.includes(" "+b+" "))
+  return b==="e money"?"E-Money":b==="sam"?"Samsung":b;
+ return ""}
+function deriveBrand45(){
+ let b=brandFromText45(vf.party);if(b)return b;
+ for(const i of (vf.items||[]))if(i.item){b=brandFromText45(i.item);if(b)return b}
+ return ""}
+function syncAccBox45(){
+ const el=document.querySelector('[data-target="accountLedger"]');
+ if(el&&el.value!==(vf.accountLedger||""))el.value=vf.accountLedger||""}
+function autoLedger45(){
+ if(!isInv45()||vf.id)return;
+ if(vf._accManual)return; /* nije bechhe nile seta-i thakbe */
+ const brand=deriveBrand45();
+ if(!brand){vf.accountLedger="";syncAccBox45();return}
+ const want=brandLedgerName(brand,saleSide45()?"Sales":"Purchase");
+ vf.accountLedger=(want&&S.ledgers[want])?want:"";
+ vf._accAutoVal=vf.accountLedger;syncAccBox45()}
+const _form45=voucherForm;
+voucherForm=function(type,id){
+ _form45(type,id);if(!vf||id)return;
+ /* sob blank: ledger, amount, item, narration, ref — Date/No. thakbe */
+ vf.party="";vf.accountLedger="";vf.fromAcc="";vf.toAcc="";
+ vf.narration="";vf.referenceNo="";vf.agstRef="";vf.nameOnReceipt="";
+ vf.newRef="";vf.refDays="";vf.supplierInvNo="";vf.supplierInvDate="";
+ vf.originalInvNo="";vf.originalInvDate="";vf.dispatch={};vf.bills=[];
+ vf.items=[{item:"",qty:"",rate:"",disc:""}];
+ vf.addLines=[{ledger:"",amount:"",percent:""}];
+ vf.parts=[{ledger:"",amount:""}];
+ vf.lines=[{ledger:"",dr:"",cr:"",dc:"By"},{ledger:"",dr:"",cr:"",dc:"To"}];
+ vf.splitLines=[];vf._accManual=false;vf._accAutoVal="";vf.dirty=false;
+ if(INV45.includes(vf.type))vf.mode="item";
+ else if(["Receipt","Payment","Contra"].includes(vf.type))vf.mode="single";
+ else if(vf.type==="Journal")vf.mode="voucher";
+ renderVoucherForm();syncAccBox45();
+ const first=vf.type==="Contra"?'[data-target="toAcc"]'
+  :["Receipt","Payment"].includes(vf.type)?'[data-target="part-0"]'
+  :vf.type==="Journal"?'[data-target="line-0"]':'[data-target="party"]';
+ setTimeout(()=>{const el=document.querySelector(first);
+  if(el){el.focus();el.select&&el.select()}},60)};
+const _setPick45=vfSetPick;
+vfSetPick=function(target,value){
+ const out=_setPick45(target,value);
+ if(isInv45()&&!vf.id){
+  if(target==="accountLedger"){
+   vf._accManual=!!(value||"").trim();
+   if(!vf._accManual)autoLedger45()}
+  else if(target==="party"||/^item-\d+$/.test(target))autoLedger45()}
+ return out};
+const _render45=renderVoucherForm;
+renderVoucherForm=function(){
+ if(isInv45()&&!vf.id&&!vf._accManual){
+  if(vf.accountLedger&&vf.accountLedger!==vf._accAutoVal)vf._accManual=true;
+  else{const brand=deriveBrand45();
+   if(!brand){vf.accountLedger="";vf._accAutoVal=""}
+   else{const want=brandLedgerName(brand,saleSide45()?"Sales":"Purchase");
+    vf.accountLedger=(want&&S.ledgers[want])?want:"";
+    vf._accAutoVal=vf.accountLedger}}}
+ _render45();if(isInv45())syncAccBox45()};
 })();
 </script>
