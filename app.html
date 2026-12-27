@@ -2067,10 +2067,26 @@ function blocks(chunk,name){const out=[];const re=new RegExp("<"+name.replace(".
  let m;while((m=re.exec(chunk)))out.push(m[1]);return out}
 function voucherKey(v){const dr=v.entries.filter(e=>e.amount<0).reduce((s,e)=>s-e.amount,0);
  return[v.date,v.type,v.number,v.party,Math.round(dr*100)].join("|")}
+/* v2.8.77: Tally XML import vs Day-End Sync duplicate guard.
+   Sync number (20261224-001/BD01/DC01) ar Tally number alada, tai
+   number-soho key mile na, eki hisab double dhuke Cash 53,20,810
+   hoyechilo (thik 48,30,150). Ekhon sync voucher-er sathe date+type+
+   entries (ledger+amount) ba date+type+party+total+cash mille import
+   duplicate skip; preview-teo cross-source duplicate dhora pore. */
+function vchEntriesOnlySig(v){return (v.entries||[]).map(e=>String(e.ledger||"").trim().toLowerCase()+"|"+Math.round((+e.amount||0)*100)).sort().join(";")}
+function vchDebitTotal(v){return Math.round((v.entries||[]).filter(e=>e.amount<0).reduce((t,e)=>t-e.amount,0)*100)}
+function vchCashAmt(v){return Math.round((v.entries||[]).filter(e=>e.ledger==="Cash").reduce((t,e)=>t+(+e.amount||0),0)*100)}
+function vchSyncSigKey(v){return [v.date||"",String(v.type||"").trim().toLowerCase(),vchEntriesOnlySig(v)].join("|")}
+function vchSyncPartyKey(v){const p=String(v.party||"").trim().toLowerCase();if(!p)return"";
+ return [v.date||"",String(v.type||"").trim().toLowerCase(),p,vchDebitTotal(v),vchCashAmt(v)].join("|")}
 async function startImport(){const files=[...$("impFiles").files];
  if(!files.length)return alert("Select XML file(s) first.");
  const total={ledgers:0,groups:0,stock:0,stockGroups:0,vouchers:0,duplicates:0,skipped:0,errors:0,backfilled:0,invHealed:0};
  const existing=new Map(S.vouchers.map(v=>[voucherKey(v),v]));
+ existing._syncSig=new Map();existing._syncParty=new Map();
+ for(const v of S.vouchers){if(!v.syncId)continue;
+  if(!existing._syncSig.has(vchSyncSigKey(v)))existing._syncSig.set(vchSyncSigKey(v),v);
+  const pk=vchSyncPartyKey(v);if(pk&&!existing._syncParty.has(pk))existing._syncParty.set(pk,v)}
  for(const f of files){
   $("impProg").innerHTML=`<p>Reading <b>${esc(f.name)}</b> (${(f.size/1048576).toFixed(1)} MB)…</p><progress id="impBar" max="100" value="0"></progress>`;
   await new Promise(r=>setTimeout(r,30));
@@ -2125,8 +2141,10 @@ function importChunk(c,total,existing){
    type:tag(c,"VOUCHERTYPENAME")||attr(c,"VCHTYPE")||"Journal",number:tag(c,"VOUCHERNUMBER"),
    party:tag(c,"PARTYLEDGERNAME"),narration:tag(c,"NARRATION"),entries,inventory};
   const k=voucherKey(v);
-  if(existing.has(k)){total.duplicates++;
-   const prev=existing.get(k);
+  const syncPrev=!existing.has(k)&&existing._syncSig?
+   (existing._syncSig.get(vchSyncSigKey(v))||existing._syncParty.get(vchSyncPartyKey(v))):null;
+  if(existing.has(k)||syncPrev){total.duplicates++;
+   const prev=existing.get(k)||syncPrev;
    if(prev&&inventory.length){const sig=a=>(a||[]).map(i=>i.item+"|"+i.qty+"|"+i.amount).sort().join(";");
    if(sig(prev.inventory)!==sig(inventory)){prev.inventory=inventory;total.invHealed=(total.invHealed||0)+1}} /* heal stock on re-import */
    if(prev){const seen={};for(const e of prev.entries){const kk=e.ledger+"|"+Math.round(e.amount*100);seen[kk]=(seen[kk]||0)+1}
@@ -2954,7 +2972,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.76";
+const APP_VERSION="2.8.77";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8160,9 +8178,15 @@ function olFindDuplicates(vouchers){
  bucket(v=>v.syncId?String(v.syncId):"");
  bucket(v=>olVchIdentity(v));
  bucket(v=>olVchNumKey(v),(a,b)=>(a.syncId&&b.syncId)||olVchEntriesSig(a)===olVchEntriesSig(b));
+ /* v2.8.77 imported (Tally XML) vs sync: number alada holeo eki hisab.
+    Shudhu cross-source (ekta syncId, onnota na) — legit eki amount-er
+    duto alada entry ek source-e thakle duplicate dhora hobe na. */
+ const cross=(a,b)=>!!a.syncId!==!!b.syncId;
+ bucket(v=>[v.date||"",String(v.type||"").trim().toLowerCase(),vchEntriesOnlySig(v)].join("|"),cross);
+ bucket(v=>vchSyncPartyKey(v),cross);
  const groupsMap=new Map();
  vs.forEach((v,i)=>{const r=find(i);if(!groupsMap.has(r))groupsMap.set(r,[]);groupsMap.get(r).push(v)});
- const score=v=>((olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])?4:0)+(v.syncId?2:0)+
+ const score=v=>((olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])?4:0)+(v.syncId?10:0)+
   Math.min(1,(v.inventory||[]).length)+Math.min(1,(v.entries||[]).length)/2;
  const groups=[],extras=[];
  for(const g of groupsMap.values()){if(g.length<2)continue;
