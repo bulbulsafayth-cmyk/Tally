@@ -2078,7 +2078,10 @@ function vchDebitTotal(v){return Math.round((v.entries||[]).filter(e=>e.amount<0
 function vchCashAmt(v){return Math.round((v.entries||[]).filter(e=>e.ledger==="Cash").reduce((t,e)=>t+(+e.amount||0),0)*100)}
 function vchSyncSigKey(v){return [v.date||"",String(v.type||"").trim().toLowerCase(),vchEntriesOnlySig(v)].join("|")}
 function vchSyncPartyKey(v){const p=String(v.party||"").trim().toLowerCase();if(!p)return"";
- return [v.date||"",String(v.type||"").trim().toLowerCase(),p,vchDebitTotal(v),vchCashAmt(v)].join("|")}
+ const cr=Math.round((v.entries||[]).filter(e=>e.amount>0).reduce((t,e)=>t+e.amount,0)*100);
+ /* total = max(Dr,Cr): sync Sales Dr Party due+TPP, Tally Dr due only,
+    kintu Cr Sales gross duijaygay eki */
+ return [v.date||"",String(v.type||"").trim().toLowerCase(),p,Math.max(vchDebitTotal(v),cr),vchCashAmt(v)].join("|")}
 async function startImport(){const files=[...$("impFiles").files];
  if(!files.length)return alert("Select XML file(s) first.");
  const total={ledgers:0,groups:0,stock:0,stockGroups:0,vouchers:0,duplicates:0,skipped:0,errors:0,backfilled:0,invHealed:0};
@@ -2972,7 +2975,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.77";
+const APP_VERSION="2.8.78";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
