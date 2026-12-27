@@ -3057,7 +3057,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.85";
+const APP_VERSION="2.8.86";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7759,9 +7759,18 @@ function olHash(str){let h1=0x811c9dc5,h2=0x01000193;for(let i=0;i<str.length;i+
    download-er por ek-i voucher/stock-er JSON.stringify hash bodle giye
    92,832 false pending hoto. Hash ekhon canonical (sorted keys) —
    key order jemon-i hok, ek-i data = ek-i hash. */
-function olStable(v){if(v===null||typeof v!=="object")return JSON.stringify(v);
- if(Array.isArray(v))return "["+v.map(olStable).join(",")+"]";
- return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+olStable(v[k])).join(",")+"}"}
+/* v2.8.86: hash JSON/jsonb semantics-e — undefined field jsonb-te thake
+   na, NaN/Infinity null hoy, -0 = 0. Age local voucher-e undefined
+   thakle canonical hash online data-r hash-er sathe milto na, home PC-te
+   91,534 false pending dekhato. Ekhon ek-i hisab = ek-i hash. */
+function olStable(v){if(v===undefined||typeof v==="function")return undefined;
+ if(v===null||typeof v!=="object"){
+  if(typeof v==="number"&&!isFinite(v))return "null";
+  if(Object.is(v,-0))return "0";
+  return JSON.stringify(v)}
+ if(Array.isArray(v))return "["+v.map(x=>{const r=olStable(x);return r===undefined?"null":r}).join(",")+"]";
+ return "{"+Object.keys(v).sort().filter(k=>olStable(v[k])!==undefined)
+  .map(k=>JSON.stringify(k)+":"+olStable(v[k])).join(",")+"}"}
 function olDataHash(data){return olHash(olStable(data))}
 function olMB(bytes){return (bytes||0)/1048576}
 function olFmtMB(bytes){const m=olMB(bytes);return (m>=100?m.toFixed(0):m.toFixed(1))+" MB"}
@@ -7978,6 +7987,10 @@ async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:fa
  olMeta.selectedYears=olMeta.uploadedYears.length?olMeta.uploadedYears:olNormYears(olMeta.selectedYears);
  if(!olMeta.partialYears)olMeta.partialYears=[];
  if(!olMeta.carryAdjust)olMeta.carryAdjust={ledger:{},stockQty:{},stockVal:{}};
+ /* v2.8.86 manual-only: purono false pending queue (91,534) display
+    theke sorbe. Genuine change harabe na — base hash diff diye manual
+    Sync Now-e abar dhora porbe. */
+ if(!olMeta.manualOnlyV286){olMeta.manualOnlyV286=true;olMeta.queue=[]}
  olConflicts=olMeta.conflicts||[];return olMeta}
 async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;
  /* _entities (96k record) IDB-te likhle proti save-e second-er freeze */
@@ -8061,7 +8074,8 @@ async function olHeadBatch(ids,want,onDone){const same=new Set(),verify=[];let i
   checked+=chunk.length;onDone(checked,0);await new Promise(r=>setTimeout(r,0))}};
  await Promise.all([worker(),worker(),worker(),worker()]);return{same,verify}}
 async function olReconcile(changed){
- if(changed.length<=200||!olToken()||navigator.onLine===false)return changed;
+ if(changed.length<=200||navigator.onLine===false)return changed;
+ if(!olToken()&&!(await olEnsureToken()))return changed;
  /* v2.8.67: age puro online table page-by-page (data soho) scan hoto,
     progress 0 / 19,000-e atke thakto. Ekhon shudhu changed id-gulor
     head (hash/version, data na) 100 kore batch-e check hoy, progress
@@ -8074,15 +8088,17 @@ async function olReconcile(changed){
  olSetStatus("Checking online records…");show("Checking online records",0,ids.length);
  const hb=await olHeadBatch(ids,want,(checked,attempt)=>show("Checking online records",checked,ids.length,attempt?"retry "+attempt+" …":""));
  const same=hb.same,verify=hb.verify;
- if(verify.length){let vchecked=0;show("Verifying online records",0,verify.length);
-  for(let i=0;i<verify.length;i+=50){if(_olCancel)throw new Error("Sync cancelled");
-   const chunk=verify.slice(i,i+50);
-   const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(inQ(chunk))+")&select=entity_id,data,hash,version,deleted",{},
+ if(verify.length){let vchecked=0,vidx=0;show("Verifying online records",0,verify.length);
+  const vworker=async()=>{while(vidx<verify.length){if(_olCancel)throw new Error("Sync cancelled");
+   const chunk=verify.slice(vidx,vidx+=50);
+   const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(inQ(chunk))+")&select=entity_id,data,hash,version,deleted",{timeout:30000},
     attempt=>show("Verifying online records",vchecked,verify.length,"retry "+attempt+" …"));
    for(const r of rows){const e=want.get(r.entity_id);if(!e)continue;
     if(!r.deleted&&r.data&&olDataHash(r.data)===e.hash){same.add(r.entity_id);
      olMeta.hashes[r.entity_id]=e.hash;olMeta.versions[r.entity_id]=r.version}}
-   vchecked+=chunk.length;show("Verifying online records",vchecked,verify.length)}}
+   vchecked+=chunk.length;show("Verifying online records",vchecked,verify.length);
+   await new Promise(r=>setTimeout(r,0))}};
+  await Promise.all([vworker(),vworker(),vworker(),vworker()])}
  if(same.size)await olSaveMeta();
  return changed.filter(e=>!same.has(e.entity_id))}
 async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
@@ -8112,11 +8128,9 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
  _olScanVer=_olVer();_olScanCompany=company;
  if(queueChanged)await olSaveMeta();
  olRenderChip();return d}
-function olScheduleScan(){if(!olMeta||!olMeta.enabled||olSuppress||_olApplying||olBusy)return;clearTimeout(olScanT);
- olScanT=setTimeout(async()=>{try{await olScan();
-  if(olMeta.queue.length&&navigator.onLine!==false){
-   if(await olEnsureToken())await olSyncNow(true);
-   else olSetStatus("Login needed — queue saved")}}catch(e){olSetStatus("Offline — queue saved")}},4000)}
+/* v2.8.86 (Afia): auto sync OFF — save/open/interval-e sync hobe na.
+   Shudhu manual Sync Now button-e sync hobe. */
+function olScheduleScan(){return}
 /* ---- push / pull ---- */
 async function olRemoteHeads(ids,onProgress){const heads={};let idx=0,checked=0;
  const worker=async()=>{while(idx<ids.length){if(_olCancel)throw new Error("Sync cancelled");
@@ -8377,7 +8391,7 @@ async function olDupDelete(){
  await olSaveMeta();
  toast("Duplicate copies deleted: "+dup.extras.length+". Cash now "+fmt(olCashDr(S))+" Dr");
  closeModal();go("daybook");
- if(olMeta&&olMeta.enabled&&await olEnsureToken())olSyncNow(true)}
+ if(olMeta&&olMeta.enabled)olSetStatus("Manual sync — press Sync Now")}
 
 /* ---- Delete Vouchers by Date (v2.8.82) ----
    Karon tombstone sweep imported local copy miss korechilo: Tally XML
@@ -8447,8 +8461,7 @@ async function deleteVouchersByDateConfirm(date){
  await olSaveMeta();_olScanVer=-1;
  toast(pv.list.length+" voucher(s) of "+date+" deleted. Cash now "+fmt(olCashDr(S))+" Dr");
  closeModal();go("daybook");
- if(olMeta.enabled&&await olEnsureToken())olSyncNow(true);
- else if(olMeta.enabled)olSetStatus("Login needed — queue saved")}
+ if(olMeta.enabled)olSetStatus("Manual sync — press Sync Now")}
 
 function olApplyRow(r){const d=r.data;
  const del=(obj,key)=>{if(obj)delete obj[key]};
@@ -8539,11 +8552,11 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
- if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years sync automatically — no tick or re-upload is needed.");return}
+ if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years need no tick or re-upload — press Sync Now for changes.");return}
  await olRefreshOnlineYears();
  const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
  const newYears=ticked.filter(y=>!uploadedSet.has(y));
- if(!newYears.length){alert("Year "+ticked.join(", ")+" is already uploaded. Re-upload is blocked to prevent duplicate vouchers.\nUse Sync Now for changes; auto-sync also runs without any tick.");return}
+ if(!newYears.length){alert("Year "+ticked.join(", ")+" is already uploaded. Re-upload is blocked to prevent duplicate vouchers.\nUse Sync Now for changes.");return}
  const partialBlock=(olMeta.partialYears||[]).filter(y=>newYears.includes(y));
  if(partialBlock.length){alert("Year "+partialBlock.join(", ")+" was not downloaded to this PC (opening carry only).\nDownload those years first, then upload — otherwise online vouchers could be lost.");return}
  const finalYears=olNormYears([...olSyncYears().filter(y=>uploadedSet.has(y)||olMeta.enabled),...newYears]);
@@ -8664,31 +8677,9 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
  }catch(e){olSetStatus("Offline");if(opts.auto)toast("Online auto-download failed: "+e.message);else alert("Download failed: "+e.message)}
  finally{olBusy=false;olProgress="";olRenderChip();if(opts.auto&&document.getElementById("olBody"))olModal()}}
 /* ---- auto download/sync: login/open-e manual Download lagbe na ---- */
-async function olAutoSync(reason){
- if(olBusy||navigator.onLine===false)return false;
- if(!(await olEnsureToken())){if(olMeta&&olMeta.enabled)olSetStatus("Login needed — queue saved");return false}
- try{
-  if(!olMeta)await olLoadMeta();
-  await olRefreshOnlineYears();
-  const onlineYears=olOnlineInfo&&olOnlineInfo.years.length?olOnlineInfo.years:null;
-  if(!onlineYears){if(olMeta.enabled)await olSyncNow(true);return false}
-  const partial=new Set(olMeta.partialYears||[]);
-  const desired=olMeta.enabled?onlineYears.filter(y=>!partial.has(y)):onlineYears;
-  const localCounts={};for(const v of (S.vouchers||[]))localCounts[olYearOf(v)]=(localCounts[olYearOf(v)]||0)+1;
-  const counts=(olOnlineInfo&&olOnlineInfo.yearCounts)||{};
-  const missingYears=desired.filter(y=>!olSelectedYears().includes(y)||
-   (!olMeta.enabled&&counts[y]!=null&&localCounts[y]!==counts[y]&&!olMeta.lastPull));
-  const needFull=!olMeta.enabled||missingYears.length>0;
-  if(needFull){
-   /* age sync kora local edit thakle overwrite na kore sync/conflict path */
-   await olScan();
-   const dirtySynced=(olMeta._entities||[]).filter(e=>e.kind!=="extra"&&olMeta.hashes[e.entity_id]&&olMeta.hashes[e.entity_id]!==e.hash);
-   if(olMeta.enabled&&dirtySynced.length){await olSyncNow(true);return true}
-   olSetStatus("Auto downloading…");olRenderChip();
-   await olDownloadFull(desired,{auto:true,reason:reason||""});
-   return true}
-  await olSyncNow(true,{poll:reason==="interval"});return true;
- }catch(e){olSetStatus("Offline — queue saved");return false}}
+/* v2.8.86 (Afia): auto sync/download OFF entirely — login/open/online/
+   interval-e kichu hobe na. Manual Sync Now / Upload-i ekmatro path. */
+async function olAutoSync(reason){return false}
 /* ---- Drive full archive + old-year cleanup (400 MB rule safety) ---- */
 /* Pura hisab (sob year) encrypted Drive archive-e verified rekhe tobei
    Supabase theke purono year sorbe. Local hisab kokhonoi muchbe na. */
@@ -8839,7 +8830,7 @@ function olYearTickChanged(){
  const est=olSelectedEstimate(S,finalYears.length?finalYears:ticked);
  const sum=document.getElementById("olYearSummary");
  if(sum)sum.innerHTML=!ticked.length?
-  "<b>No year ticked.</b> Upload is off. "+(uploaded.length?"Already uploaded: <b>"+esc(uploaded.join(" + "))+"</b> — auto-download/sync works without a tick. Tick only a new year to add it online.":"Tick a year only when you want to upload it for the first time.")
+  "<b>No year ticked.</b> Upload is off. "+(uploaded.length?"Already uploaded: <b>"+esc(uploaded.join(" + "))+"</b> — press Sync Now to sync without a tick. Tick only a new year to add it online.":"Tick a year only when you want to upload it for the first time.")
   :!newYears.length?
   '<span style="color:#b91c1c"><b>Already uploaded: '+esc(ticked.join(" + "))+'.</b> Re-upload is blocked to prevent duplicates. Use Sync Now for changes.</span>'
   :"<b>New year to add: "+esc(newYears.join(" + "))+"</b> — online years will be "+esc(finalYears.join(" + "))+", "+est.count.toLocaleString()+" vouchers, estimated "+olFmtBytes(est.bytes)+" (with masters). Opening balance carry from before "+Math.min(...finalYears)+"."+
@@ -8868,7 +8859,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
- <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> auto-download and sync without a tick; re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues and syncs later.</p>
+ <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> sync only when you press <b>Sync Now</b> (auto sync is off); re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues on this PC; press Sync Now when internet returns.</p>
  <p class="row"><b>Upload years:</b>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;max-height:230px;overflow:auto;padding:2px">${yearRows}</div>
@@ -8901,8 +8892,8 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',false)">Take online version</button></p>`).join("")}</div>`:""}
  </div>`);olRenderProgress();olYearTickChanged()}
 async function olLoginUi(){try{await olLogin(document.getElementById("olEmail").value.trim(),document.getElementById("olPass").value);
- toast("Login successful — online records are auto-downloading");
- await olAutoSync("login");await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
+ toast("Login successful — press Sync Now to sync");
+ await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
 function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
  <p class="muted">Supabase Dashboard → <b>Tally</b> project → SQL Editor → New query → paste the SQL below and press <b>Run</b>. One time only. Then tick only the year(s) to add and Upload from the office PC.</p>
  <textarea id="olSqlText" class="inp" style="width:100%;height:300px;font-family:monospace;font-size:11px">${esc(OL_SQL)}</textarea>
@@ -8913,14 +8904,9 @@ function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
 const _olSave=save;save=function(){_olSave();if(!_olApplying&&!olSuppress)olScheduleScan()};
 const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!_olApplying&&!olSuppress)olScheduleScan();return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- if(!olMeta.enabled){olSetStatus("Offline");return}
- if(navigator.onLine===false){olSetStatus("Offline — queue saved");await olScan();return}
- if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
- else{olSetStatus("Login needed — queue saved");await olScan()}}catch(e){}};
-window.addEventListener("online",async()=>{if(await olEnsureToken()){olSetStatus("Online");olAutoSync("online")}
- else if(olMeta&&olMeta.enabled)olSetStatus("Login needed — queue saved")});
-window.addEventListener("offline",()=>olSetStatus("Offline — queue saved"));
-setInterval(()=>{if(navigator.onLine!==false&&!olBusy&&olMeta&&olMeta.enabled&&(_olVer()!==_olLastDataVer||olMeta.queue.length))olAutoSync("interval")},60000);
+ olSetStatus(olMeta.enabled?"Manual sync — press Sync Now":"Offline")}catch(e){}};
+window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled)olSetStatus("Manual sync — press Sync Now")});
+window.addEventListener("offline",()=>olSetStatus("Offline — manual sync only"));
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olSyncNow=olSyncNow;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
@@ -8934,10 +8920,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
  olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
-try{olLoadMeta().then(async()=>{if(olMeta&&olMeta.enabled&&navigator.onLine!==false){
-  if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
-  else{olSetStatus("Login needed — queue saved");olScan().catch(()=>{})}}
- else olRenderChip()})}catch(e){}
+try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Manual sync — press Sync Now":"Offline")})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
 
