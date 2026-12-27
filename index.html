@@ -444,14 +444,24 @@ let saveT=null,_dataVer=0;
 /* v2.8.88 Online View Only (Afia): home/anywhere shudhu Supabase-er
    2025+2026 hisab dekhbe. Local purono hisab IDB-te alada thakbe,
    merge hobe na, entry/edit off. View snapshot alada key-te cache. */
-function onlineViewOnly(){try{return localStorage.getItem("sap-online-view-only")==="1"}catch(e){return false}}
+/* v2.8.97 (Afia): 3 mode — Local (office default, entry+manual sync),
+   Online View (home, Supabase 2025+2026 read-only), Drive View (Google
+   Drive backup hisab read-only). Selected mode-er hisab-i dekhabe,
+   prottekta alada cache, merge hobe na. Mode ei PC-te save thake. */
+function hisabMode(){try{const m=localStorage.getItem("sap-hisab-mode");
+ if(m==="local"||m==="online"||m==="drive")return m;
+ if(localStorage.getItem("sap-online-view-only")==="1")return "online";
+ return "local"}catch(e){return "local"}}
+function onlineViewOnly(){return hisabMode()!=="local"}
 function onlineViewBlock(){if(!onlineViewOnly())return false;
- alert("Online View Only mode is ON — entry/edit is off here.\n\nThis PC only shows the Supabase online hisab (2025 + 2026). Press Y: Data → Online Sanguine → Sync Now to refresh the view. To enter data, turn Online View Only off in the same screen (office PC).");return true}
+ const m=hisabMode();
+ alert((m==="drive"?"Drive View":"Online View")+" mode is ON — entry/edit is off here.\n\nThis PC only shows the "+(m==="drive"?"Google Drive backup":"Supabase online (2025 + 2026)")+" hisab. To enter data, select Local mode in Y: Data → Online Sanguine (office PC).");return true}
 function save(){_dataVer++;if(onlineViewOnly())return;clearTimeout(saveT);saveT=setTimeout(()=>idbSet(company,S),250)}
 async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;const ok=await idbSet(company,S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
-async function loadCompany(){if(onlineViewOnly()){S=await idbGet(company+"::online-view")||blankState();
+async function loadCompany(){const _mode=hisabMode();
+ if(_mode!=="local"){S=await idbGet(company+(_mode==="drive"?"::drive-view":"::online-view"))||blankState();
   for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
-  ensureSettings();$("compSub").textContent=company+"  •  Online View Only (2025 + 2026)";go("gateway");return}
+  ensureSettings();$("compSub").textContent=company+"  •  "+(_mode==="drive"?"Drive View (read-only)":"Online View Only (2025 + 2026)");go("gateway");return}
  S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
  ensureSettings();try{healSyncLedgerNames()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
 
@@ -3085,7 +3095,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.8.96";
+const APP_VERSION="2.8.97";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -7856,20 +7866,30 @@ function olTrial(state){const bal={};for(const n in (state.ledgers||{}))bal[n]=+
  let dr=0,cr=0;for(const n in bal){if(bal[n]<0)dr+=-bal[n];else cr+=bal[n]}
  return{dr:Math.round(dr*100)/100,cr:Math.round(cr*100)/100}}
 const _olPrepCache=new WeakMap();
+/* v2.8.97 double-upload guard: id na thakle/duplicated hole content theke
+   deterministic id — eki voucher jekono PC theke upload hole eki
+   entity_id, Supabase PK upsert-e ek row-i thakbe, double hobe na.
+   Existing valid id bodlay na. */
+function olDetId(v,c){const copy={...v};delete copy.id;
+ const base="v-"+olHash(olStable(copy));
+ if(!c.hashCounts)c.hashCounts=new Map();
+ let occ=(c.hashCounts.get(base)||0)+1;let id=base+"-"+occ;
+ while(c.seen.has(id)){occ++;id=base+"-"+occ}
+ c.hashCounts.set(base,occ);return id}
 function olPrepare(state){const vs=state.vouchers||[];
  let c=_olPrepCache.get(state);
- if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set()};_olPrepCache.set(state,c)}
+ if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set(),hashCounts:new Map()};_olPrepCache.set(state,c)}
  let fixed=0;
  for(let i=c.len;i<vs.length;i++){const v=vs[i];
-  if(!v.id||c.seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}c.seen.add(v.id)}
+  if(!v.id||c.seen.has(v.id)){v.id=olDetId(v,c);fixed++}c.seen.add(v.id)}
  c.len=vs.length;return fixed}
 async function olPrepareAsync(state){const vs=state.vouchers||[];
  let c=_olPrepCache.get(state);
- if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set()};_olPrepCache.set(state,c)}
+ if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set(),hashCounts:new Map()};_olPrepCache.set(state,c)}
  let fixed=0;const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
  let sliceStart=_now();
  for(let i=c.len;i<vs.length;i++){const v=vs[i];
-  if(!v.id||c.seen.has(v.id)){v.id="v-"+olHash(JSON.stringify(v))+"-"+(++fixed)}c.seen.add(v.id);
+  if(!v.id||c.seen.has(v.id)){v.id=olDetId(v,c);fixed++}c.seen.add(v.id);
   if((i&4095)===4095&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
  c.len=vs.length;return fixed}
 function olCurrentYear(){try{return parseInt(dhakaNow().date.slice(0,4))}catch(e){return new Date().getFullYear()}}
@@ -8037,7 +8057,7 @@ function olStateFromEntities(rows){
 function olDiff(entities,baseHashes){
  const cur=new Map(entities.map(e=>[e.entity_id,e]));const changed=[],deleted=[];
  for(const e of entities)if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
- for(const id in baseHashes)if(!cur.has(id))deleted.push(id);
+ for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock")deleted.push(id);
  return{changed,deleted,cur}}
 async function olDiffAsync(entities,baseHashes){
  const cur=new Map();const changed=[],deleted=[];
@@ -8046,7 +8066,7 @@ async function olDiffAsync(entities,baseHashes){
  for(let i=0;i<entities.length;i++){const e=entities[i];cur.set(e.entity_id,e);
   if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
   if((i&8191)===8191&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
- for(const id in baseHashes)if(!cur.has(id))deleted.push(id);
+ for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock")deleted.push(id);
  return{changed,deleted,cur}}
 function olArchiveYearsFor(nowYear,yearsPresent){
  return [...new Set((yearsPresent||[]).map(y=>parseInt(y)).filter(y=>y&&y<nowYear-1))].sort((a,b)=>a-b)}
@@ -8133,7 +8153,7 @@ function olSetStatus(s){olStatus=s;olRenderChip()}
 function olRenderChip(){try{let el=document.getElementById("olChip");const strip=document.querySelector(".gwstrip");
  if(!strip)return;if(!el){el=document.createElement("span");el.id="olChip";el.className="upd";el.style.display="";el.onclick=()=>olModal();strip.insertBefore(el,strip.querySelector(".x"))}
  const q=olViewOnly()?0:(olMeta?olMeta.queue.length:0);
- el.textContent="☁ "+(olViewOnly()?"Online View Only (2025 + 2026)":(olMeta&&olMeta.enabled?olStatus:"Online Sanguine"))+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olFmtSyncTime(olMeta.lastSync):"");
+ el.textContent="☁ "+(olMode()==="drive"?"Drive View (read-only)":olMode()==="online"?"Online View Only (2025 + 2026)":(olMeta&&olMeta.enabled?olStatus:"Online Sanguine"))+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online Sanguine (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
 let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
@@ -8231,6 +8251,7 @@ async function olPush(entities,deletedIds,force){
    heads=await olRemoteHeads(checkIds,(n,total,attempt)=>{olProgress="Checking online records "+n.toLocaleString()+" / "+total.toLocaleString()+(attempt?" — retry "+attempt+" …":" …");olRenderProgress()})}}
  const okEntities=[],okDeleted=[];
  for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
+  if(h&&!h.deleted&&h.hash===e.hash){olMeta.hashes[e.entity_id]=e.hash;olMeta.versions[e.entity_id]=h.version;pushed.push(e.entity_id);continue}
   if(h&&h.deleted&&e.hash===base){delete olMeta.hashes[e.entity_id];continue}
   if(h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
   okEntities.push(e)}
@@ -8315,7 +8336,8 @@ async function olPull(full,sweepDeleted){
    seen+=rows.length;
    olProgress="Downloading online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…";olRenderProgress();
    const need=[];
-   for(const r of rows){if(r.updated_at>maxSeen)maxSeen=r.updated_at;
+   for(const r of rows){if(r.kind==="lock")continue; /* upload lock hisab na, cursor-o egobe na */
+    if(r.updated_at>maxSeen)maxSeen=r.updated_at;
     const base=olMeta.hashes[r.entity_id];const local=localMap.get(r.entity_id);
     const localHash=local?local.hash:(base?"deleted":null);
     if(r.hash===base&&!r.deleted){olMeta.versions[r.entity_id]=r.version;continue}
@@ -8649,15 +8671,57 @@ function olReadTicks(cls){
 /* v2.8.88 Online View Only: Sync Now = Supabase theke 2025+2026
    download kore view REPLACE. Local purono voucher merge hoy na,
    push/conflict/pending kichui na. Entry off (main script guard). */
-function olViewOnly(){try{return localStorage.getItem("sap-online-view-only")==="1"}catch(e){return false}}
-async function olSetViewOnly(on){
- try{if(on)localStorage.setItem("sap-online-view-only","1");else localStorage.removeItem("sap-online-view-only")}catch(e){}
+function olMode(){try{const m=localStorage.getItem("sap-hisab-mode");
+ if(m==="local"||m==="online"||m==="drive")return m;
+ if(localStorage.getItem("sap-online-view-only")==="1")return "online";
+ return "local"}catch(e){return "local"}}
+function olViewOnly(){return olMode()!=="local"}
+async function olSetMode(mode){
+ if(mode!=="local"&&mode!=="online"&&mode!=="drive")mode="local";
+ try{localStorage.setItem("sap-hisab-mode",mode);
+  if(mode==="online")localStorage.setItem("sap-online-view-only","1");
+  else localStorage.removeItem("sap-online-view-only")}catch(e){}
  if(!olMeta)await olLoadMeta();
  olConflicts=[];if(olMeta){olMeta.queue=[];olMeta.conflicts=[];await olSaveMeta()}
  closeModal();await loadCompany();
- olSetStatus(on?"Online View Only (2025 + 2026)":"Manual sync — press Sync Now");
- toast(on?"Online View Only ON — press Sync Now to download the online hisab (2025 + 2026). Entry is off on this PC."
-        :"Online View Only OFF — this PC local hisab is back.")}
+ olSetStatus(mode==="online"?"Online View Only (2025 + 2026)":mode==="drive"?"Drive View (read-only)":"Manual sync — press Sync Now");
+ toast(mode==="online"?"Online View mode — press Sync Now to download the Supabase hisab (2025 + 2026). Entry is off on this PC."
+  :mode==="drive"?"Drive View mode — open the latest Drive backup file to see that hisab. Entry is off on this PC."
+  :"Local mode — this PC hisab is back. Entry and manual Sync Now are on (office PC).");
+ if(mode==="drive")olDriveViewPick()}
+async function olSetViewOnly(on){return olSetMode(on?"online":"local")}
+/* Drive View: Drive backup/archive file khule snapshot cache-e rekhe
+   read-only dekhay. Local/online hisab bodlay na. */
+function olDriveViewPick(){
+ let inp=document.getElementById("olDriveViewFile");
+ if(!inp){inp=document.createElement("input");inp.type="file";inp.id="olDriveViewFile";
+  inp.accept=".apexbackup,.apexarchive";inp.style.display="none";
+  inp.onchange=()=>olDriveViewOpen(inp);document.body.appendChild(inp)}
+ inp.click()}
+async function olDriveViewOpen(input){const f=input.files[0];input.value="";if(!f)return;
+ const text=await f.text();let head;
+ try{head=JSON.parse(text)}catch(e){return alert("This is not a Sanguine Accounting Drive backup file.")}
+ if(head.format!=="apex-encrypted-backup")return alert("This is not a Sanguine Accounting Drive backup file.");
+ window._olDriveView={name:f.name,text,head};
+ openModal(`<h2>Drive View</h2>
+ <p>Company: <b>${esc(head.company||"")}</b><br>Backup date: ${esc(head.date||"")}<br>
+ Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
+ <p class="muted">This hisab will show read-only in Drive View mode. Local and Online hisab will not change.</p>
+ <label>Backup password<input id="olDriveViewPw" type="password" class="inp" autocomplete="current-password"></label>
+ <p class="row mt"><button class="btn" onclick="olDriveViewApply()">Show Drive Hisab</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
+async function olDriveViewApply(){const r=window._olDriveView;if(!r)return;
+ try{const{head,data}=await driveDecryptBackup(r.text,document.getElementById("olDriveViewPw").value);
+  const target=head.company||data.company||company;
+  const st=Object.assign(blankState(),data.state);
+  await idbSet(target+"::drive-view",st);
+  try{localStorage.setItem("sap-drive-view-meta",JSON.stringify(
+   {company:target,date:head.date||"",file:r.name,vouchers:(st.vouchers||[]).length,at:olNow()}))}catch(e){}
+  window._olDriveView=null;closeModal();
+  if(target!==company){company=target;try{localStorage.setItem("sap-company",target)}catch(e){}}
+  await loadCompany();olSetStatus("Drive View (read-only)");
+  toast("Drive View — "+target+" backup "+(head.date||"")+", "+(st.vouchers||[]).length.toLocaleString()+" vouchers. Read-only.");
+ }catch(e){alert(e.message)}}
 async function olViewDownload(){
  if(!(await olEnsureToken())){olSetStatus("Login needed");olModal();return}
  olBusy=true;_olCancel=false;olSetStatus("Downloading online view…");olProgress="Downloading online view…";olRenderProgress();
@@ -8683,6 +8747,7 @@ async function olViewDownload(){
   alert("Online view download failed: "+e.message+"\nThe previous online view (if any) is still shown. Nothing local was changed.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olSyncNow(quiet,opts){if(olBusy)return;
+ if(olMode()==="drive"){if(!quiet)olDriveViewPick();return}
  if(olViewOnly())return olViewDownload();
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
@@ -8729,6 +8794,83 @@ async function olPartScopeYears(){
  if(online.length)return online;
  const ticked=olReadTicks("ol-year-check")||[];
  return ticked.length?ticked:olSyncYears()}
+
+/* ===== v2.8.97 double-upload guard (Afia: Supabase-e double upload
+   hole atke jabe) =====
+   1) Server lock: apex_online_entities-e kind=lock row. Ek PC upload
+      korle onno PC upload shuru korte parbe na (15 min stale hole
+      purono lock venge notun nebe). Heartbeat-e lock fresh thake.
+   2) Server duplicate check: tick kora year-e online-e age thekei
+      voucher thakle ar ei PC-r hash-e ta na thakle (onno PC upload
+      koreche / partial upload) year upload BLOCK — Sync/Download
+      korte hobe. Nijer partial upload resume hobe (hash ache).
+   3) Deterministic voucher id (olDetId) + PK upsert = idempotent. */
+const OL_LOCK_ID="extra:upload-lock",OL_LOCK_STALE_MS=15*60*1000;
+let _olLockHeld=null,_olLockTimer=null;
+function olPcId(){try{let id=localStorage.getItem("sap-pc-id");
+ if(!id){id="pc-"+olHash(String(Date.now())+Math.random())+"-"+Math.floor(Math.random()*1e6);
+  localStorage.setItem("sap-pc-id",id)}return id}catch(e){return "pc-unknown"}}
+function olLockRow(label){const now=olNow();
+ return{company,entity_id:OL_LOCK_ID,kind:"lock",entity_key:"upload-lock",year:null,
+  data:{pc:olPcId(),by:(olMeta&&olMeta.email)||"",label:label||"Upload",at:now},
+  hash:"lock",version:1,deleted:false,updated_by:(olMeta&&olMeta.email)||"",updated_at:now}}
+async function olAcquireUploadLock(label){
+ if(_olLockHeld)return true;
+ const row=olLockRow(label);
+ const ins=await olApi("apex_online_entities?on_conflict=company,entity_id",
+  {method:"POST",body:[row],headers:{Prefer:"resolution=ignore-duplicates,return=representation"}});
+ if(Array.isArray(ins)&&ins.length&&ins[0].data&&ins[0].data.pc===row.data.pc){
+  _olLockHeld={at:row.updated_at,label};olLockHeartbeat();return true}
+ const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+
+  "&entity_id=eq."+encodeURIComponent(OL_LOCK_ID)+"&select=data,deleted,updated_at");
+ const cur=rows&&rows[0];
+ if(!cur)throw new Error("Upload lock check failed — try again.");
+ const age=Date.now()-Date.parse(cur.updated_at||0);
+ const mine=cur.data&&cur.data.pc===olPcId();
+ if(cur.deleted||mine||!(age>=0)||age>OL_LOCK_STALE_MS){
+  const upd=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+
+   "&entity_id=eq."+encodeURIComponent(OL_LOCK_ID)+
+   "&updated_at=eq."+encodeURIComponent(cur.updated_at),
+   {method:"PATCH",body:row,headers:{Prefer:"return=representation"}});
+  if(Array.isArray(upd)&&upd.length){_olLockHeld={at:row.updated_at,label};olLockHeartbeat();return true}}
+ const who=(cur.data&&(cur.data.by||cur.data.label))||"another PC";
+ throw new Error("Upload is already running from "+who+" ("+String(cur.updated_at||"").replace("T"," ").slice(0,16)+").\nDouble upload is blocked — wait for that upload to finish, then press Sync Now here. Do not upload the same year from two PCs.")}
+function olLockHeartbeat(){clearInterval(_olLockTimer);
+ _olLockTimer=setInterval(async()=>{if(!_olLockHeld)return;
+  try{const now=olNow();
+   const upd=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+
+    "&entity_id=eq."+encodeURIComponent(OL_LOCK_ID)+
+    "&updated_at=eq."+encodeURIComponent(_olLockHeld.at),
+    {method:"PATCH",body:{updated_at:now},headers:{Prefer:"return=representation"}});
+   if(Array.isArray(upd)&&upd.length)_olLockHeld.at=now;
+  }catch(e){}},60000)}
+async function olReleaseUploadLock(){clearInterval(_olLockTimer);_olLockTimer=null;
+ const held=_olLockHeld;_olLockHeld=null;if(!held)return;
+ try{await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+
+  "&entity_id=eq."+encodeURIComponent(OL_LOCK_ID)+
+  "&updated_at=eq."+encodeURIComponent(held.at),
+  {method:"PATCH",body:{deleted:true,data:null,hash:"deleted",updated_at:olNow()},
+   headers:{Prefer:"return=minimal"}})}catch(e){}}
+async function olCountOnlineVouchers(year){
+ const r=await fetch(SYNC_URL+"/rest/v1/apex_online_entities?company=eq."+
+  encodeURIComponent(company)+"&kind=eq.voucher&deleted=eq.false&year=eq."+year+
+  "&select=entity_id&limit=1",
+  {headers:{apikey:SYNC_KEY,Authorization:"Bearer "+olToken(),Prefer:"count=exact"}});
+ if(!r.ok)throw new Error("Online duplicate check failed (HTTP "+r.status+") — upload stopped, nothing was uploaded.");
+ const cr=r.headers.get("content-range")||"";
+ const total=parseInt(cr.split("/")[1]);
+ if(!isFinite(total))throw new Error("Online duplicate check failed — upload stopped, nothing was uploaded.");
+ return total}
+async function olServerYearGuard(newYears){
+ const blocked=[];
+ for(const y of newYears){
+  const online=await olCountOnlineVouchers(y);
+  if(!online)continue;
+  let hashed=0;
+  for(const v of (S.vouchers||[]))
+   if(olYearOf(v)===y&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])hashed++;
+  if(online>hashed)blocked.push({year:y,online,hashed})}
+ return blocked}
 async function olUploadPart(part){
  const label=part==="masters"?"Masters":"Items";
  if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC. Sync Now only downloads the online view.");
@@ -8743,7 +8885,8 @@ async function olUploadPart(part){
  const detail=Object.keys(counts).map(k=>counts[k].toLocaleString()+" "+k).join(", ");
  if(!confirm("Upload "+label+" only for "+company+"?\n\n"+detail+"\nOpening balance carry scope: "+years.join(" + ")+".\n\nNo vouchers will be uploaded. Online "+label.toLowerCase()+" will be updated from this PC."))return;
  olBusy=true;_olCancel=false;olSetStatus("Uploading "+label+"…");
- try{olProgress="Uploading "+label+" 0 / "+entities.length.toLocaleString();olRenderProgress();
+ try{await olAcquireUploadLock(label+" upload");
+  olProgress="Uploading "+label+" 0 / "+entities.length.toLocaleString();olRenderProgress();
   const pushed=await olPush(entities,[],true);
   const pushedSet=new Set(pushed);
   olMeta.queue=(olMeta.queue||[]).filter(id=>!pushedSet.has(id));
@@ -8755,7 +8898,7 @@ async function olUploadPart(part){
  }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
   if(_olCancel)toast(label+" upload cancelled — press Upload "+label+" Only again to continue (no duplicates).");
   else alert(label+" upload failed: "+e.message+"\nPress Upload "+label+" Only again to continue (no duplicates).")}
- finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+ finally{await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 function olRpUuid(key){
  const h=(olHash(key).split("-")[0]+olHash(key+"#rp").split("-")[0]).padEnd(32,"0").slice(0,32);
  return h.slice(0,8)+"-"+h.slice(8,12)+"-4"+h.slice(13,16)+"-a"+h.slice(17,20)+"-"+h.slice(20,32)}
@@ -8778,7 +8921,7 @@ async function olUploadRp(){
  if(!rows.length)return alert("No RP price rows on this PC yet.\nOpen Price List (Sheba Sales RP) and Fetch first, then Upload RP.");
  if(!confirm("Upload RP Price List only?\n\n"+rows.length.toLocaleString()+" price rows will go to the online RP list.\nNo masters, items or vouchers will be uploaded."))return;
  olBusy=true;_olCancel=false;olSetStatus("Uploading RP…");
- try{let done=0;
+ try{await olAcquireUploadLock("RP upload");let done=0;
   for(let i=0;i<rows.length;i+=100){
    if(_olCancel)throw new Error("Upload cancelled");
    const batch=rows.slice(i,i+100);
@@ -8793,7 +8936,7 @@ async function olUploadRp(){
  }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
   if(_olCancel)toast("RP upload cancelled — press Upload RP Only again to continue (no duplicates).");
   else alert("RP upload failed: "+e.message+"\nPress Upload RP Only again to continue (no duplicates).")}
- finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+ finally{await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC. Sync Now only downloads the online view.");if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
  if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years need no tick or re-upload — press Sync Now for changes.");return}
@@ -8804,6 +8947,11 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
  if(!S.vouchers||!S.vouchers.length){alert("This PC has 0 vouchers — year upload is blocked here.\nUpload the year from the office PC where the hisab is. Masters / Items / RP can still be uploaded separately below.");return}
  const partialBlock=(olMeta.partialYears||[]).filter(y=>newYears.includes(y));
  if(partialBlock.length){alert("Year "+partialBlock.join(", ")+" was not downloaded to this PC (opening carry only).\nDownload those years first, then upload — otherwise online vouchers could be lost.");return}
+ try{await olAcquireUploadLock("Year "+newYears.join("+")+" upload");
+  const blockedYears=await olServerYearGuard(newYears);
+  if(blockedYears.length){await olReleaseUploadLock();
+   alert("Double upload blocked — year "+blockedYears.map(b=>b.year+" already has "+b.online.toLocaleString()+" voucher(s) online").join(", ")+".\n\nThis year was already uploaded (or partly uploaded) from another PC. Re-uploading from here would double the hisab.\nPress Sync Now / Download to bring the online hisab to this PC instead.");return}
+ }catch(e){await olReleaseUploadLock();alert(e.message);return}
  const finalYears=olNormYears([...olSyncYears().filter(y=>uploadedSet.has(y)||olMeta.enabled),...newYears]);
  olMeta.uploadedYears=finalYears;olMeta.selectedYears=finalYears;await olSaveMeta();
  const sc=olScopedState(S,finalYears),yrs=finalYears.join(" + ");
@@ -8816,7 +8964,7 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
   "Estimated size: "+olFmtBytes(est.bytes)+".\n"+
   "Unticked years"+(sc.pre.oldYears.length?" ("+sc.pre.oldYears.join(", ")+", "+sc.pre.oldCount.toLocaleString()+" vouchers)":"")+
   " will NOT go to Supabase — full hisab stays in Google Drive archive and on this PC."+warn400+"\n\n"+
-  "Chunk by chunk upload; if it stops midway, press Upload again and it continues (no duplicates)."))return;
+  "Chunk by chunk upload; if it stops midway, press Upload again and it continues (no duplicates).")){olReleaseUploadLock();return}
  olBusy=true;_olCancel=false;olSetStatus("Uploading…");
  try{olPrepare(S);await saveNow();olMeta._forceExtra=true;await olScan();olMeta._forceExtra=false;
   const d=olDiff(olMeta._entities,olMeta.hashes);
@@ -8846,7 +8994,7 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
  }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
   if(_olCancel)toast("Upload cancelled — records safe, press Upload again to continue (no duplicates).");
   else alert("Upload failed: "+e.message+"\nPress Upload again to continue from where it stopped (no duplicates).")}
- finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+ finally{await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())return olModal();
  opts=opts||{};
  const tickedArg=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-dl-year-check")||[]));
@@ -8902,7 +9050,7 @@ async function olDownloadFull(selectedArg,opts){if(olBusy)return;if(!olToken())r
   const dlIds=new Set(downloaded.map(v=>"voucher:"+v.id));
   const localEnts=await olEntitiesAsync(S,olMeta.archivedYears,dlYears);
   const localHash={};for(const e of localEnts)localHash[e.entity_id]=e.hash;
-  for(const r of rows){if(r.kind==="voucher"&&!dlIds.has(r.entity_id))continue;
+  for(const r of rows){if(r.kind==="lock")continue;if(r.kind==="voucher"&&!dlIds.has(r.entity_id))continue;
    olMeta.hashes[r.entity_id]=localHash[r.entity_id]||r.hash;olMeta.versions[r.entity_id]=r.version}
   olMeta.enabled=true;olMeta.queue=[];
   olMeta.uploadedYears=dlYears;olMeta.selectedYears=dlYears;
@@ -9104,11 +9252,18 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olViewOnly()?0:olMeta.queue.length.toLocaleString()}</b></p>
- <p style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:${olViewOnly()?"#e8f6f7":"#fff"}">
- <label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-size:15px">
- <input type="checkbox" ${olViewOnly()?"checked":""} onchange="olSetViewOnly(this.checked)" style="width:20px;height:20px;accent-color:#0e7c86">
- <b>Online View Only (home / anywhere)</b></label>
- <span class="muted">When ON, this PC shows only the Supabase online hisab (<b>2025 + 2026</b>). Old local hisab is not merged, no conflict/pending, entry/edit stays off. Press <b>Sync Now</b> to download and replace the view. Keep OFF on the office PC.</span></p>
+ <div style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:#f4fbfb">
+ <p style="margin:0 0 8px"><b>Hisab Mode</b> <span class="muted">— selected mode hisab will show on this PC</span></p>
+ <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+ ${[["local","Local","Office PC default. This PC hisab, entry + manual Sync Now on."],
+    ["online","Online View","Home / anywhere. Supabase hisab (2025 + 2026), read-only. Sync Now downloads the view."],
+    ["drive","Drive View","Google Drive backup hisab, read-only. Open the latest Drive backup file."]]
+   .map(([m,t,d])=>`<label style="display:block;border:2px solid ${olMode()===m?"#0e7c86":"#cbd5e1"};border-radius:10px;padding:10px;cursor:pointer;background:${olMode()===m?"#e8f6f7":"#fff"}">
+   <span style="display:flex;align-items:center;gap:8px;font-size:15px"><input type="radio" name="olHisabMode" value="${m}" ${olMode()===m?"checked":""} onchange="olSetMode('${m}')" style="width:19px;height:19px;accent-color:#0e7c86"><b>${t}</b></span>
+   <span class="muted" style="display:block;margin-top:5px">${d}</span></label>`).join("")}
+ </div>
+ ${olMode()==="drive"?'<p class="row mt"><button class="btn2" onclick="olDriveViewPick()">Open Drive Backup File</button></p>':""}
+ </div>
  <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> sync only when you press <b>Sync Now</b> (auto sync is off); re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues on this PC; press Sync Now when internet returns.</p>
  <p class="row"><b>Upload years:</b>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
@@ -9130,7 +9285,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${(()=>{try{const dup=olFindDuplicates(olDupScopeVouchers());
    return dup.extras.length?`<div class="warn"><b>${dup.extras.length.toLocaleString()} duplicate voucher copy/copies found</b> (${dup.groups.length.toLocaleString()} vouchers double). Preview and delete only the extra copies.</div>`:""}catch(e){return""}})()}
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
- <button class="btn2" onclick="olSyncNow(false)">${olViewOnly()?"Sync Now (Download Online View)":"Sync Now"}</button>
+ <button class="btn2" onclick="olSyncNow(false)">${olMode()==="drive"?"Open Drive Backup File":olMode()==="online"?"Sync Now (Download Online View)":"Sync Now"}</button>
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
  <p class="muted" style="margin-top:10px"><b>Update one part only (no vouchers):</b> Masters = groups + ledgers, Items = stock items + stock groups + godowns + units, RP = price list. For a fresh online hisab, tick the year first (for example 2026), then upload the part.</p>
  <p class="row"><button class="btn2" onclick="olUploadPart('masters')">Upload Masters Only</button>
@@ -9188,7 +9343,7 @@ window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled)olSetStatus("Man
 window.addEventListener("offline",()=>olSetStatus("Offline — manual sync only"));
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
-window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.OL_SQL=OL_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
@@ -9199,7 +9354,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olUploadPart,olUploadRp,olPartEntities,olRpRows,olResetStaleUploadFlags,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,setStorage:s=>{olStorage=s}};
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Manual sync — press Sync Now":"Offline")})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
