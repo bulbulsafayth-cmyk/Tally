@@ -452,21 +452,24 @@ function brandShopLedgerAlias(name){
  const norm=raw.toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
  const exact={'sheba brand shop cafe honor':'Sheba Brand Shop Cafe Honor',
   'sheba brand shop realme teknaf':'Sheba Brand Shop Realme Teknaf',
-  'sheba brand shop cafe':'Sheba Brand Shop Cafe',
-  'sheba brand shop':'Sheba Brand Shop'};
+  'sheba brand shop cafe':'Sheba Brand Shop',
+  'sheba brand shop':'Sheba Brand Shop',
+  'sheba smartphone cafe multi':'Sheba Smartphone Cafe Multi',
+  'sheba smartphone cafe realme':'Sheba Smartphone Cafe Realme'};
  let target=exact[norm];
  if(!target){const m=norm.match(/^sheba brand shop(?: cafe)? (oppo|vivo|samsung|realme|xiaomi|honor)$/);
   if(m)target={'oppo':'Sheba Brand Shop _OPPO','vivo':'Sheba Brand Shop _vivo',
    'samsung':'Sheba Brand Shop_Samsung','realme':'Sheba Brand Shop_Realme',
    'xiaomi':'Sheba Brand Shop_Xiaomi','honor':'Sheba Brand Shop Cafe Honor'}[m[1]]}
  if(!target)return null;
- for(const n in S.ledgers)if(n.toLowerCase()===target.toLowerCase())return n;
- return null}
+ for(const n in S.ledgers)if(n===target)return n;
+ return target} /* exact Tally name even if ledger not created yet: sync/import/entry create ONLY this, never the variant */
 function healSyncLedgerNames(){
  let changed=0;
  for(const wrong of Object.keys(S.ledgers)){
   const right=brandShopLedgerAlias(wrong);
   if(!right||right===wrong)continue;
+  if(!S.ledgers[right]){S.ledgers[right]={...S.ledgers[wrong],name:right};changed++}
   for(const v of S.vouchers){if(v.party===wrong){v.party=right;changed++}
    for(const e of(v.entries||[]))if(e.ledger===wrong){e.ledger=right;changed++}}
   const op=+S.ledgers[wrong].opening||0;
@@ -1076,7 +1079,8 @@ function vfCreateMaster(){const kind=vfPickState?fieldKind():fieldKind();
   <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
  setTimeout(()=>{const el=$("cmName");if(el){el.focus();el.select()}},50)}
 function fieldKind(){const el=document.activeElement;return el&&el.dataset&&el.dataset.kind==="item"?"item":"ledger"}
-function vfSaveMaster(target,kind){const name=$("cmName").value.trim();if(!name)return alert("Name is required.");
+function vfSaveMaster(target,kind){let name=$("cmName").value.trim();if(!name)return alert("Name is required.");
+ if(kind!=="item"){const bs=brandShopLedgerAlias(name);if(bs&&bs!==name){alert('Use the exact Tally ledger name: '+bs);name=bs;if(S.ledgers[name]){save();closeModal();vfSetPick(target,name);vfPickState=null;renderVoucherForm();return}}}
  if(kind==="item"){if(!S.stock[name])S.stock[name]={name,parent:$("cmGroup").value.trim(),unit:$("cmUnit").value.trim()||"Pcs",openingQty:0,openingRate:0,openingValue:0};
   audit("Create Stock Item",name)}
  else{if(!S.ledgers[name])S.ledgers[name]={name,parent:$("cmGroup").value,opening:+$("cmOpen").value||0};
@@ -1206,7 +1210,7 @@ function viewChart(){chartSel=0;const groups=[...new Set(Object.values(S.ledgers
 let _chartNamesCache={key:"",rows:null};
 function chartNameRows(){const key=company+"|"+Object.keys(S.ledgers).length+"|"+_dataVer;
  if(_chartNamesCache.key===key&&_chartNamesCache.rows)return _chartNamesCache.rows;
- const rows=Object.keys(S.ledgers).map(n=>({n,lower:n.toLowerCase(),parent:S.ledgers[n].parent||"Suspense A/c"}))
+ const rows=Object.keys(S.ledgers).map(n=>({n,lower:(n+' '+({"Sheba Brand Shop _vivo":"cafe vivo","Sheba Brand Shop _OPPO":"cafe oppo","Sheba Brand Shop_Samsung":"cafe samsung","Sheba Brand Shop_Realme":"cafe realme","Sheba Brand Shop_Xiaomi":"cafe xiaomi","Sheba Brand Shop":"cafe"}[n]||'')).toLowerCase(),parent:S.ledgers[n].parent||"Suspense A/c"}))
   .sort((a,b)=>a.parent<b.parent?-1:a.parent>b.parent?1:(a.n<b.n?-1:a.n>b.n?1:0));
  _chartNamesCache={key,rows};return rows}
 function renderChartRows(scrollSel){const body=$("chartBody");if(!body)return;
@@ -1249,6 +1253,7 @@ function ledgerForm(name){const l=name?S.ledgers[name]:{name:"",parent:"Sundry D
  ${name?`<button class="btn2" onclick="deleteLedgerAsk('${esc(name).replace(/'/g,"\\'")}')">Delete Ledger</button>`:""}
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
 function saveLedger(old){const name=$("lfName").value.trim();if(!name)return alert("Ledger name is required.");
+ const _bs=brandShopLedgerAlias(name);if(_bs&&_bs!==name)return alert('Use the exact Tally ledger name: '+_bs);
  if(name!==old&&S.ledgers[name])return alert("A ledger named \""+name+"\" already exists.");
  const open=($("lfDC").value==="Dr"?-1:1)*(+$("lfOpen").value||0);
  const prev=old&&S.ledgers[old]?S.ledgers[old]:{};
@@ -2170,7 +2175,7 @@ function importChunk(c,total,existing){
   const d=tag(c,"DATE");const date=d.length===8?d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8):d;
   const entries=[];
   for(const b of[...blocks(c,"ALLLEDGERENTRIES.LIST"),...blocks(c,"LEDGERENTRIES.LIST")]){
-   const ledger=tag(b,"LEDGERNAME");if(!ledger)continue;
+   const ledger=brandShopLedgerAlias(tag(b,"LEDGERNAME"))||tag(b,"LEDGERNAME");if(!ledger)continue;
    const bills=blocks(b,"BILLALLOCATIONS.LIST").map(x=>({name:tag(x,"NAME"),amount:num(tag(x,"AMOUNT")),
     due:(()=>{const bd=tag(x,"BILLDATE");return bd.length===8?bd.slice(0,4)+"-"+bd.slice(4,6)+"-"+bd.slice(6,8):""})()}));
    entries.push({ledger,amount:num(tag(b,"AMOUNT")),bills});
@@ -2180,7 +2185,7 @@ function importChunk(c,total,existing){
     Add those not already present as ledger entries (multiset, no double count). */
  {const seen={};for(const e of entries){const kk=e.ledger+"|"+Math.round(e.amount*100);seen[kk]=(seen[kk]||0)+1}
   for(const b of blocks(c,"ACCOUNTINGALLOCATIONS.LIST")){
-   const ledger=tag(b,"LEDGERNAME");if(!ledger)continue;
+   const ledger=brandShopLedgerAlias(tag(b,"LEDGERNAME"))||tag(b,"LEDGERNAME");if(!ledger)continue;
    const amount=num(tag(b,"AMOUNT"));const kk=ledger+"|"+Math.round(amount*100);
    if(seen[kk]>0){seen[kk]--;continue}
    entries.push({ledger,amount,bills:[]});
@@ -2199,7 +2204,7 @@ function importChunk(c,total,existing){
    S.stock[i.item]={name:i.item,parent:"",unit:"",openingQty:0,openingRate:0,openingValue:0};
   const v={id:"imp-"+(++S.seq)+"-"+Math.random().toString(36).slice(2,7),date,
    type:tag(c,"VOUCHERTYPENAME")||attr(c,"VCHTYPE")||"Journal",number:tag(c,"VOUCHERNUMBER"),
-   party:tag(c,"PARTYLEDGERNAME"),narration:tag(c,"NARRATION"),entries,inventory};
+   party:brandShopLedgerAlias(tag(c,"PARTYLEDGERNAME"))||tag(c,"PARTYLEDGERNAME"),narration:tag(c,"NARRATION"),entries,inventory};
   const k=voucherKey(v);
   let syncPrev=null;
   if(!existing.has(k)&&existing._syncPool){
@@ -2225,7 +2230,7 @@ function importChunk(c,total,existing){
  const master=(tagName,fn)=>{const m=c.match(new RegExp("<"+tagName+"[\\s>]"));if(m)fn()};
  master("GROUP",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(!name)return;
   S.groups[name]=tag(c,"PARENT")||"Primary";total.groups++});
- master("LEDGER",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(!name)return;
+ master("LEDGER",()=>{const _n=attr(c,"NAME")||tag(c,"NAME");if(!_n)return;const name=brandShopLedgerAlias(_n)||_n;
   S.ledgers[name]={name,parent:tag(c,"PARENT")||"Suspense A/c",opening:num(tag(c,"OPENINGBALANCE"))};total.ledgers++});
  master("STOCKGROUP",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(!name)return;
   if(!S.stockGroups)S.stockGroups={};S.stockGroups[name]=tag(c,"PARENT")||"";total.stockGroups=(total.stockGroups||0)+1});
@@ -3041,7 +3046,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.83";
+const APP_VERSION="2.8.84";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -7333,6 +7338,7 @@ window.cm46Accept=function(){
  if(!cm46)return;
  const name=($("cm46Name").value||"").trim();
  if(!name){alert("Name is required.");focus46("#cm46Name");return}
+ if(cm46.kind!=="item"){const bs=brandShopLedgerAlias(name);if(bs&&bs!==name){alert('Use the exact Tally ledger name: '+bs);$("cm46Name").value=bs;focus46("#cm46Name");return}}
  const dup=dup46(cm46.kind,name);
  if(dup){alert((cm46.kind==="item"?"A stock item":"A ledger")+" named \""+dup+"\" already exists.");
   focus46("#cm46Name");return}
