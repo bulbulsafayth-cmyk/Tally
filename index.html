@@ -439,8 +439,39 @@ async function loadCompany(){S=await idbGet(company)||blankState();for(const g i
       the Discount line; if the voucher then needs it, Dr Retailer takes
       the TPP (due+TPP), so every voucher balances and TPP counts once.
       This was the 400 Trial Balance difference + 6,320 Indirect Expenses. */
+/* v2.8.83: Brand Shop ledger names — Tally Masters exact names are
+   "Sheba Brand Shop _vivo", "Sheba Brand Shop _OPPO",
+   "Sheba Brand Shop_Samsung", "Sheba Brand Shop_Realme",
+   "Sheba Brand Shop_Xiaomi", "Sheba Brand Shop Cafe Honor",
+   "Sheba Brand Shop Realme Teknaf". Sync/rename created empty variants
+   like "Sheba Brand Shop Cafe Vivo", so the ledger Afia opened was
+   empty while entries sat under the Masters name. Map every variant
+   to the exact Masters ledger (only when that ledger exists). */
+function brandShopLedgerAlias(name){
+ const raw=String(name||'').trim();
+ const norm=raw.toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
+ const exact={'sheba brand shop cafe honor':'Sheba Brand Shop Cafe Honor',
+  'sheba brand shop realme teknaf':'Sheba Brand Shop Realme Teknaf',
+  'sheba brand shop cafe':'Sheba Brand Shop Cafe',
+  'sheba brand shop':'Sheba Brand Shop'};
+ let target=exact[norm];
+ if(!target){const m=norm.match(/^sheba brand shop(?: cafe)? (oppo|vivo|samsung|realme|xiaomi|honor)$/);
+  if(m)target={'oppo':'Sheba Brand Shop _OPPO','vivo':'Sheba Brand Shop _vivo',
+   'samsung':'Sheba Brand Shop_Samsung','realme':'Sheba Brand Shop_Realme',
+   'xiaomi':'Sheba Brand Shop_Xiaomi','honor':'Sheba Brand Shop Cafe Honor'}[m[1]]}
+ if(!target)return null;
+ for(const n in S.ledgers)if(n.toLowerCase()===target.toLowerCase())return n;
+ return null}
 function healSyncLedgerNames(){
  let changed=0;
+ for(const wrong of Object.keys(S.ledgers)){
+  const right=brandShopLedgerAlias(wrong);
+  if(!right||right===wrong)continue;
+  for(const v of S.vouchers){if(v.party===wrong){v.party=right;changed++}
+   for(const e of(v.entries||[]))if(e.ledger===wrong){e.ledger=right;changed++}}
+  const op=+S.ledgers[wrong].opening||0;
+  if(Math.abs(op)>=0.005){S.ledgers[right].opening=(+S.ledgers[right].opening||0)+op;changed++}
+  delete S.ledgers[wrong];changed++}
  const move={'Ucbl Fintech Company Ltd.':'Ucbl Fintech Company Ltd(Upay)',
   'Ucbl Fintech Company Ltd':'Ucbl Fintech Company Ltd(Upay)',
   'Palm Pay Realme Bs':'Palm Pay(Realme Bs)',
@@ -1748,6 +1779,7 @@ const SYNC_ALIAS={
  'exp mason faruk':'Exp Mason(Construction Site)'};
 const SYNC_UNMAPPED=new Set(['market expense (dso)','hire purchase (spc)']);
 function syncLedgerName(name){const raw=String(name||'').trim();if(!raw)return raw;
+ const bs=brandShopLedgerAlias(raw);if(bs)return bs; /* Brand Shop variant -> Masters exact, even if empty variant ledger exists */
  const low=raw.toLowerCase();
  for(const n in S.ledgers)if(n.toLowerCase()===low)return n; /* exact first, case-insensitive */
  const norm=x=>String(x).toLowerCase().replace(/[^a-z0-9]+/g,'');
@@ -3009,7 +3041,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.82";
+const APP_VERSION="2.8.83";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
