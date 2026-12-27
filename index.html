@@ -455,7 +455,7 @@ function hisabMode(){try{const m=localStorage.getItem("sap-hisab-mode");
 function onlineViewOnly(){return hisabMode()!=="local"}
 function onlineViewBlock(){if(!onlineViewOnly())return false;
  const m=hisabMode();
- alert((m==="drive"?"Drive View":"Online View")+" mode is ON — entry/edit is off here.\n\nThis PC only shows the "+(m==="drive"?"Google Drive backup":"Supabase online (2025 + 2026)")+" hisab. To enter data, select Local mode in Y: Data → Online Sanguine (office PC).");return true}
+ alert((m==="drive"?"Drive View":"Online View")+" mode is ON — entry/edit is off here.\n\nThis PC only shows the "+(m==="drive"?"Google Drive backup":"Supabase online (2025 + 2026)")+" accounts. To enter data, select Local mode in Y: Data → Online Sanguine (office PC).");return true}
 function save(){_dataVer++;if(onlineViewOnly())return;clearTimeout(saveT);saveT=setTimeout(()=>idbSet(company,S),250)}
 async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;const ok=await idbSet(company,S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
 async function loadCompany(){const _mode=hisabMode();
@@ -602,7 +602,7 @@ function alterMenu(){openModal(`<h2>Alter</h2>
  ${[["Accounts Ledger Alter (A-L-A)","openLedgerAlter()"],["Accounts Group Alter (A-G-A)","go('groupalter')"],["Stock Item Alter (I-I-A)","go('stockalter')"],["Chart of Accounts (D-A-L)","openLedgerSearch()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function moreReports(){openModal(`<h2>Display More Reports</h2>
- ${[["Trial Balance (D-T)","go('trial')"],["Day Book (D-D)","openDayBook()"],["Cash / Bank Book (D-A-C)","cbSummary()"],["Group Summary","viewReportHub('group')"],["Sales Register","viewReportHub('salesreg')"],["Purchase Register","viewReportHub('purchasereg')"],["Outstanding / Due","go('outstanding')"],["Ageing Analysis","viewReportHub('ageing')"],["Cash Flow","viewReportHub('cashflow')"],["Funds Flow","viewReportHub('fundsflow')"],["Banking Activities","go('bankrec')"],["Stock Item Analysis (D-I-M-I)","viewStockAnalysis()"],["Ratio Analysis","go('ratio')"],["VAT (Mushak) Summary — Estimate","viewReportHub('vat')"],["TDS / VDS Summary — Estimate","viewReportHub('tds')"],["Smart Dashboard","go('dashboard')"],["Edit Log","go('editlog')"],["Verify Data","viewReportHub('verify')"]]
+ ${[["Trial Balance (D-T)","go('trial')"],["Day Book (D-D)","openDayBook()"],["Cash / Bank Book (D-A-C)","cbSummary()"],["Group Summary","viewReportHub('group')"],["Sales Register","viewReportHub('salesreg')"],["Purchase Register","viewReportHub('purchasereg')"],["Outstanding / Due","go('outstanding')"],["Ageing Analysis","viewReportHub('ageing')"],["Cash Flow","viewReportHub('cashflow')"],["Funds Flow","viewReportHub('fundsflow')"],["Banking Activities","go('bankrec')"],["Stock Item Analysis (D-I-M-I)","viewStockAnalysis()"],["Ratio Analysis","go('ratio')"],["VAT Summary — Estimate","viewReportHub('vat')"],["TDS / VDS Summary — Estimate","viewReportHub('tds')"],["Smart Dashboard","go('dashboard')"],["Edit Log","go('editlog')"],["Verify Data","viewReportHub('verify')"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function quitApp(){if(confirm("Quit Sanguine Accounting? Your data is saved on this PC.")){try{window.close()}catch(e){}toast("You can close this window now. Data is saved.")}}
 function viewRatio(){const bal=ledgerBalances("0000-01-01",period.to),mv=periodMovement(period.from,period.to);
@@ -1340,7 +1340,7 @@ function deleteLedgerAsk(name){if(onlineViewBlock())return;if(!S.ledgers[name])r
   <p class="mt">Vouchers: <b>${u.vouchers.toLocaleString()}</b><br>
   Debit: <b>${fmt(u.dr)}</b> • Credit: <b>${fmt(u.cr)}</b><br>
   Opening: <b>${balText(u.opening)}</b> • Balance: <b>${balText(u.closing)}</b></p>
-  <p class="muted mt">A ledger with data will not be deleted, so the hisab stays safe. If it is a duplicate, first move its vouchers to the correct ledger; once empty, it can be deleted.</p>
+  <p class="muted mt">A ledger with data will not be deleted, so the accounts stay safe. If it is a duplicate, first move its vouchers to the correct ledger; once empty, it can be deleted.</p>
   <p class="row mt"><button class="btn" onclick="closeModal()">OK</button></p>`);return}
  openModal(`<h2>Delete Ledger</h2>
  <p><b>${esc(name)}</b> — empty ledger, no vouchers, balance ${balText(u.closing)}.</p>
@@ -2750,7 +2750,7 @@ async function driveSetPassword(){
 function driveBackupModal(){const cfg=driveCfg();const hasBridge=!!(window.shebaDrive&&window.shebaDrive.chooseFolder);
  openModal(`<h2>Google Drive Backup</h2>
  <p class="warn"><b>Storage note:</b> Full archive is about 350 MB and Drive backup is about 400 MB. Please keep an eye on your Google Drive space.</p>
- <p class="muted">Your hisab stays on this PC. Only a password-encrypted backup copy goes to your Google Drive folder, and Google Drive uploads it to your Drive. Supabase sync stays as before.</p>
+ <p class="muted">Your accounts stay on this PC. Only a password-encrypted backup copy goes to your Google Drive folder, and Google Drive uploads it to your Drive. Supabase sync stays as before.</p>
  <div class="warn"><b>Setup (one time):</b> 1) Install <b>Google Drive for Desktop</b> on this PC and login with your own email. 2) In Drive, use your existing <b>Sheba Apex Backup</b> folder (name stays, so backup continues). 3) Choose that folder below. 4) Set a Backup Password. Never share your email password with anyone.</div>
  ${hasBridge?"":`<p class="warn">This copy cannot choose a Drive folder yet. Install the latest Windows zip once, then choose the folder here. Backup Now will download the encrypted file instead.</p>`}
  <p><b>Drive folder:</b> ${cfg.folder?esc(cfg.folder):"Not chosen yet"}
@@ -2862,7 +2862,7 @@ const MODULES={
 let moduleKey="";
 function featuresMenu(){markUsed("features");openModal(`<h2>All Features</h2><div style="columns:2">
  ${Object.keys(MODULES).map(k=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewModule('${k}')">${MODULES[k].title}</button></p>`).join("")}
- <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('vat')">VAT (Mushak) Summary</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('vat')">VAT Summary</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('tds')">TDS / VDS Summary</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();invoiceSettingsModal()">Invoice Templates</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();scheduledBackupModal()">Scheduled Backup</button></p></div>`)}
@@ -2952,8 +2952,8 @@ function viewReportHub(kind){const bal=ledgerBalances("0000-01-01",period.to),mv
   const rows=Object.keys(mv).filter(n=>isVat?/vat|mushak/i.test(n):/tds|vds|withholding|source tax/i.test(n));
   const sales=Object.keys(mv).filter(n=>chainHas(groupChain((S.ledgers[n]||{}).parent),"Sales Accounts"))
    .reduce((s,n)=>s+mv[n],0);
-  $("main").innerHTML=head(isVat?"VAT (Mushak) Summary":"TDS / VDS Summary","Estimate from ledger names — not official filing • "+period.from+" to "+period.to)+
-  `<div class="warn mb">Estimate only, based on ledgers named ${isVat?"VAT / Mushak":"TDS / VDS"}. Verify with your VAT/tax consultant before filing. Sales in period: ৳ ${fmt(sales)}</div>`+
+  $("main").innerHTML=head(isVat?"VAT Summary":"TDS / VDS Summary","Estimate from ledger names — not official filing • "+period.from+" to "+period.to)+
+  `<div class="warn mb">Estimate only, based on ledgers named ${isVat?"VAT":"TDS / VDS"}. Verify with your VAT/tax consultant before filing. Sales in period: ৳ ${fmt(sales)}</div>`+
   tbl(["Ledger","r:Debit","r:Credit"],rows.map(n=>`<tr><td>${esc(n)}</td><td class="r">${mv[n]<0?fmt(-mv[n]):""}</td><td class="r">${mv[n]>0?fmt(mv[n]):""}</td></tr>`).join("")||
    `<tr><td colspan="3" class="muted">No ${isVat?"VAT":"TDS/VDS"} ledgers found. Create ledgers named e.g. "${isVat?"VAT Payable":"TDS Payable"}" and use them in vouchers.</td></tr>`);return}
  if(kind==="verify"){let unbalanced=0;const seen=new Map();let dup=0;const missing=new Set();
@@ -3095,7 +3095,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.8.97";
+const APP_VERSION="2.8.98";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -7838,7 +7838,7 @@ window.vfCancelDraft=function(){_cancelDraft50();cleanup50()};
    400 MB warning + archive safety rule ache. */
 (function(){
 const OL_LIMIT_MB=500, OL_ARCHIVE_MB=400, OL_WARN_MB=350;
-const OL_SQL="-- Sanguine Accounting Online setup \u2014 run ONCE in the Tally Supabase project\n-- (Supabase Dashboard -> Tally project -> SQL Editor -> New query -> paste -> Run)\n-- Creates online hisab tables. Login (authenticated) only; no anon access.\n\ncreate table if not exists public.apex_online_companies (\n  company text primary key,\n  voucher_count bigint not null default 0,\n  ledger_count bigint not null default 0,\n  trial_dr numeric not null default 0,\n  trial_cr numeric not null default 0,\n  storage_bytes bigint not null default 0,\n  archived_years jsonb not null default '[]'::jsonb,\n  updated_by text,\n  updated_at timestamptz not null default now()\n);\n\ncreate table if not exists public.apex_online_entities (\n  company text not null,\n  entity_id text not null,\n  kind text not null,\n  entity_key text not null default '',\n  year int,\n  data jsonb,\n  hash text not null default '',\n  version bigint not null default 1,\n  deleted boolean not null default false,\n  updated_by text,\n  updated_at timestamptz not null default now(),\n  primary key (company, entity_id)\n);\n\ncreate index if not exists apex_online_entities_company_kind\n  on public.apex_online_entities (company, kind);\ncreate index if not exists apex_online_entities_company_year\n  on public.apex_online_entities (company, year);\ncreate index if not exists apex_online_entities_company_updated\n  on public.apex_online_entities (company, updated_at);\n\nalter table public.apex_online_companies enable row level security;\nalter table public.apex_online_entities enable row level security;\n\ndrop policy if exists apex_online_companies_auth on public.apex_online_companies;\ncreate policy apex_online_companies_auth on public.apex_online_companies\n  for all to authenticated using (true) with check (true);\n\ndrop policy if exists apex_online_entities_auth on public.apex_online_entities;\ncreate policy apex_online_entities_auth on public.apex_online_entities\n  for all to authenticated using (true) with check (true);\n\nrevoke all on public.apex_online_companies from anon;\nrevoke all on public.apex_online_entities from anon;\ngrant select, insert, update, delete on public.apex_online_companies to authenticated;\ngrant select, insert, update, delete on public.apex_online_entities to authenticated;\n\n-- Real database size for the storage meter (400 MB archive rule).\ncreate or replace function public.apex_online_db_size()\nreturns bigint\nlanguage sql\nsecurity definer\nset search_path = public\nas $$ select pg_database_size(current_database()) $$;\n\nrevoke all on function public.apex_online_db_size() from anon;\ngrant execute on function public.apex_online_db_size() to authenticated;\n";
+const OL_SQL="-- Sanguine Accounting Online setup \u2014 run ONCE in the Tally Supabase project\n-- (Supabase Dashboard -> Tally project -> SQL Editor -> New query -> paste -> Run)\n-- Creates online account tables. Login (authenticated) only; no anon access.\n\ncreate table if not exists public.apex_online_companies (\n  company text primary key,\n  voucher_count bigint not null default 0,\n  ledger_count bigint not null default 0,\n  trial_dr numeric not null default 0,\n  trial_cr numeric not null default 0,\n  storage_bytes bigint not null default 0,\n  archived_years jsonb not null default '[]'::jsonb,\n  updated_by text,\n  updated_at timestamptz not null default now()\n);\n\ncreate table if not exists public.apex_online_entities (\n  company text not null,\n  entity_id text not null,\n  kind text not null,\n  entity_key text not null default '',\n  year int,\n  data jsonb,\n  hash text not null default '',\n  version bigint not null default 1,\n  deleted boolean not null default false,\n  updated_by text,\n  updated_at timestamptz not null default now(),\n  primary key (company, entity_id)\n);\n\ncreate index if not exists apex_online_entities_company_kind\n  on public.apex_online_entities (company, kind);\ncreate index if not exists apex_online_entities_company_year\n  on public.apex_online_entities (company, year);\ncreate index if not exists apex_online_entities_company_updated\n  on public.apex_online_entities (company, updated_at);\n\nalter table public.apex_online_companies enable row level security;\nalter table public.apex_online_entities enable row level security;\n\ndrop policy if exists apex_online_companies_auth on public.apex_online_companies;\ncreate policy apex_online_companies_auth on public.apex_online_companies\n  for all to authenticated using (true) with check (true);\n\ndrop policy if exists apex_online_entities_auth on public.apex_online_entities;\ncreate policy apex_online_entities_auth on public.apex_online_entities\n  for all to authenticated using (true) with check (true);\n\nrevoke all on public.apex_online_companies from anon;\nrevoke all on public.apex_online_entities from anon;\ngrant select, insert, update, delete on public.apex_online_companies to authenticated;\ngrant select, insert, update, delete on public.apex_online_entities to authenticated;\n\n-- Real database size for the storage meter (400 MB archive rule).\ncreate or replace function public.apex_online_db_size()\nreturns bigint\nlanguage sql\nsecurity definer\nset search_path = public\nas $$ select pg_database_size(current_database()) $$;\n\nrevoke all on function public.apex_online_db_size() from anon;\ngrant execute on function public.apex_online_db_size() to authenticated;\n";
 let olMeta=null, olBusy=false, _olCancel=false, olStatus="Offline", olConflicts=[], olScanT=null, olSuppress=false, olStorage=null, olProgress="", olOnlineInfo=null, _olApplying=false, _olLastDataVer=-1, _olProgAt=0;
 function olNow(){return new Date().toISOString()}
 function olHash(str){let h1=0x811c9dc5,h2=0x01000193;for(let i=0;i<str.length;i++){const c=str.charCodeAt(i);h1=Math.imul(h1^c,0x01000193);h2=Math.imul(h2+c,0x85ebca6b)^h1}return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"-"+str.length}
@@ -8456,7 +8456,7 @@ function olCashDr(state,excludeIds){let bal=(state.ledgers&&state.ledgers.Cash)?
 function olDupModal(){
  const dup=olFindDuplicates(olDupScopeVouchers());
  if(!dup.extras.length){openModal(`<h2>Duplicate Vouchers</h2>
-  <p>No duplicate vouchers found in the online years. Hisab is clean.</p>
+  <p>No duplicate vouchers found in the online years. Accounts are clean.</p>
   <p class="row"><button class="btn2" onclick="olModal()">Back</button></p>`);return}
  const cashNow=olCashDr(S),cashAfter=olCashDr(S,dup.extraIds);
  const tNow=olTrial(S),tAfter=olTrial({...S,vouchers:S.vouchers.filter(v=>!dup.extraIds.has(v.id))});
@@ -8685,9 +8685,9 @@ async function olSetMode(mode){
  olConflicts=[];if(olMeta){olMeta.queue=[];olMeta.conflicts=[];await olSaveMeta()}
  closeModal();await loadCompany();
  olSetStatus(mode==="online"?"Online View Only (2025 + 2026)":mode==="drive"?"Drive View (read-only)":"Manual sync — press Sync Now");
- toast(mode==="online"?"Online View mode — press Sync Now to download the Supabase hisab (2025 + 2026). Entry is off on this PC."
-  :mode==="drive"?"Drive View mode — open the latest Drive backup file to see that hisab. Entry is off on this PC."
-  :"Local mode — this PC hisab is back. Entry and manual Sync Now are on (office PC).");
+ toast(mode==="online"?"Online View mode — press Sync Now to download the Supabase accounts (2025 + 2026). Entry is off on this PC."
+  :mode==="drive"?"Drive View mode — open the latest Drive backup file to see those accounts. Entry is off on this PC."
+  :"Local mode — this PC accounts are back. Entry and manual Sync Now are on (office PC).");
  if(mode==="drive")olDriveViewPick()}
 async function olSetViewOnly(on){return olSetMode(on?"online":"local")}
 /* Drive View: Drive backup/archive file khule snapshot cache-e rekhe
@@ -8706,9 +8706,9 @@ async function olDriveViewOpen(input){const f=input.files[0];input.value="";if(!
  openModal(`<h2>Drive View</h2>
  <p>Company: <b>${esc(head.company||"")}</b><br>Backup date: ${esc(head.date||"")}<br>
  Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
- <p class="muted">This hisab will show read-only in Drive View mode. Local and Online hisab will not change.</p>
+ <p class="muted">These accounts will show read-only in Drive View mode. Local and Online accounts will not change.</p>
  <label>Backup password<input id="olDriveViewPw" type="password" class="inp" autocomplete="current-password"></label>
- <p class="row mt"><button class="btn" onclick="olDriveViewApply()">Show Drive Hisab</button>
+ <p class="row mt"><button class="btn" onclick="olDriveViewApply()">Show Drive Accounts</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
 async function olDriveViewApply(){const r=window._olDriveView;if(!r)return;
  try{const{head,data}=await driveDecryptBackup(r.text,document.getElementById("olDriveViewPw").value);
@@ -8944,13 +8944,13 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
  const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
  const newYears=ticked.filter(y=>!uploadedSet.has(y));
  if(!newYears.length){alert("Year "+ticked.join(", ")+" is already uploaded. Re-upload is blocked to prevent duplicate vouchers.\nUse Sync Now for changes.");return}
- if(!S.vouchers||!S.vouchers.length){alert("This PC has 0 vouchers — year upload is blocked here.\nUpload the year from the office PC where the hisab is. Masters / Items / RP can still be uploaded separately below.");return}
+ if(!S.vouchers||!S.vouchers.length){alert("This PC has 0 vouchers — year upload is blocked here.\nUpload the year from the office PC where the accounts are. Masters / Items / RP can still be uploaded separately below.");return}
  const partialBlock=(olMeta.partialYears||[]).filter(y=>newYears.includes(y));
  if(partialBlock.length){alert("Year "+partialBlock.join(", ")+" was not downloaded to this PC (opening carry only).\nDownload those years first, then upload — otherwise online vouchers could be lost.");return}
  try{await olAcquireUploadLock("Year "+newYears.join("+")+" upload");
   const blockedYears=await olServerYearGuard(newYears);
   if(blockedYears.length){await olReleaseUploadLock();
-   alert("Double upload blocked — year "+blockedYears.map(b=>b.year+" already has "+b.online.toLocaleString()+" voucher(s) online").join(", ")+".\n\nThis year was already uploaded (or partly uploaded) from another PC. Re-uploading from here would double the hisab.\nPress Sync Now / Download to bring the online hisab to this PC instead.");return}
+   alert("Double upload blocked — year "+blockedYears.map(b=>b.year+" already has "+b.online.toLocaleString()+" voucher(s) online").join(", ")+".\n\nThis year was already uploaded (or partly uploaded) from another PC. Re-uploading from here would double the accounts.\nPress Sync Now / Download to bring the online accounts to this PC instead.");return}
  }catch(e){await olReleaseUploadLock();alert(e.message);return}
  const finalYears=olNormYears([...olSyncYears().filter(y=>uploadedSet.has(y)||olMeta.enabled),...newYears]);
  olMeta.uploadedYears=finalYears;olMeta.selectedYears=finalYears;await olSaveMeta();
@@ -8963,7 +8963,7 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
   "Online years after this: "+yrs+" — "+sc.pre.onlineCount.toLocaleString()+" vouchers + all masters, opening balance carry from before "+sc.cutoff+".\n"+
   "Estimated size: "+olFmtBytes(est.bytes)+".\n"+
   "Unticked years"+(sc.pre.oldYears.length?" ("+sc.pre.oldYears.join(", ")+", "+sc.pre.oldCount.toLocaleString()+" vouchers)":"")+
-  " will NOT go to Supabase — full hisab stays in Google Drive archive and on this PC."+warn400+"\n\n"+
+  " will NOT go to Supabase — full accounts stay in Google Drive archive and on this PC."+warn400+"\n\n"+
   "Chunk by chunk upload; if it stops midway, press Upload again and it continues (no duplicates).")){olReleaseUploadLock();return}
  olBusy=true;_olCancel=false;olSetStatus("Uploading…");
  try{olPrepare(S);await saveNow();olMeta._forceExtra=true;await olScan();olMeta._forceExtra=false;
@@ -9139,7 +9139,7 @@ async function olCleanupOnlineOldYears(){
   "&kind=eq.voucher&deleted=eq.false&"+notIn+"&select=entity_id&limit=1");
  if(!rows.length)return{cleaned:false,archive:null};
  const archive=await olEnsureDriveFullArchive();
- if(!archive)throw new Error("Unticked years are still in Supabase. To remove them safely, Drive Backup setup is needed first (folder + password) so the full hisab archive stays in Google Drive. Nothing was deleted.");
+ if(!archive)throw new Error("Unticked years are still in Supabase. To remove them safely, Drive Backup setup is needed first (folder + password) so the full accounts archive stays in Google Drive. Nothing was deleted.");
  await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&kind=eq.voucher&"+notIn,
   {method:"DELETE",headers:{Prefer:"return=minimal"}});
  const selSet=new Set(sel);
@@ -9154,7 +9154,7 @@ async function olArchiveOldYears(manual){if(olViewOnly())throw new Error("Online
  if(manual&&olStorage&&olMB(olStorage.totalBytes)>OL_ARCHIVE_MB&&!years.length){
   alert("Storage is over 400 MB but all local years are ticked online. Untick older years, then Full Archive to Drive will remove them from Supabase after the Drive archive is verified.");}
  const archive=await olEnsureDriveFullArchive();
- if(!archive){alert("Drive Backup setup is needed first (folder + password). Full hisab archive will stay in Google Drive; Supabase keeps ticked years "+keep.join(" + ")+". Nothing was deleted.");return false}
+ if(!archive){alert("Drive Backup setup is needed first (folder + password). Full accounts archive will stay in Google Drive; Supabase keeps ticked years "+keep.join(" + ")+". Nothing was deleted.");return false}
  let cleaned=false;
  try{cleaned=(await olCleanupOnlineOldYears()).cleaned}catch(e){alert(e.message);return false}
  if(olToken()){try{await olUpdateCompanyMeta();await olRefreshStorage()}catch(e){}}await olSaveMeta();
@@ -9253,11 +9253,11 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olViewOnly()?0:olMeta.queue.length.toLocaleString()}</b></p>
  <div style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:#f4fbfb">
- <p style="margin:0 0 8px"><b>Hisab Mode</b> <span class="muted">— selected mode hisab will show on this PC</span></p>
+ <p style="margin:0 0 8px"><b>Account Mode</b> <span class="muted">— the selected mode accounts will show on this PC</span></p>
  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
- ${[["local","Local","Office PC default. This PC hisab, entry + manual Sync Now on."],
-    ["online","Online View","Home / anywhere. Supabase hisab (2025 + 2026), read-only. Sync Now downloads the view."],
-    ["drive","Drive View","Google Drive backup hisab, read-only. Open the latest Drive backup file."]]
+ ${[["local","Local","Office PC default. This PC accounts, entry + manual Sync Now on."],
+    ["online","Online View","Home / anywhere. Supabase accounts (2025 + 2026), read-only. Sync Now downloads the view."],
+    ["drive","Drive View","Google Drive backup accounts, read-only. Open the latest Drive backup file."]]
    .map(([m,t,d])=>`<label style="display:block;border:2px solid ${olMode()===m?"#0e7c86":"#cbd5e1"};border-radius:10px;padding:10px;cursor:pointer;background:${olMode()===m?"#e8f6f7":"#fff"}">
    <span style="display:flex;align-items:center;gap:8px;font-size:15px"><input type="radio" name="olHisabMode" value="${m}" ${olMode()===m?"checked":""} onchange="olSetMode('${m}')" style="width:19px;height:19px;accent-color:#0e7c86"><b>${t}</b></span>
    <span class="muted" style="display:block;margin-top:5px">${d}</span></label>`).join("")}
@@ -9275,7 +9275,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p class="muted">Drive archive: one encrypted file per year (Apex-Archive-${esc(company.replace(/[^A-Za-z0-9]+/g,"-"))}-YYYY-01-01.apexbackup) + full archive. Safety rule: after crossing 400 MB, unticked years are removed from Supabase only after the Drive year files + full archive are verified. This PC data is never deleted.
  ${olMeta.lastYearArchives&&olMeta.lastYearArchives.yearFiles?'<br>Last Drive archive: <b>'+esc([olMeta.lastYearArchives.fullFile,...olMeta.lastYearArchives.yearFiles].join(", "))+'</b>':""}
  <span id="olDriveOnly"></span></p>
- ${!S.vouchers.length?'<p class="warn"><b>This PC has 0 vouchers.</b> Year upload must be done from the office PC where the hisab is. Masters / Items / RP below can still be uploaded separately.</p>':""}
+ ${!S.vouchers.length?'<p class="warn"><b>This PC has 0 vouchers.</b> Year upload must be done from the office PC where the accounts are. Masters / Items / RP below can still be uploaded separately.</p>':""}
  <p class="muted">This PC: ${S.vouchers.length.toLocaleString()} vouchers • Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)}</p>
  ${olHasSession()?"":`<p class="row"><input id="olEmail" class="inp" placeholder="Admin email" value="${esc(olMeta.email||"")}" style="flex:1">
  <input id="olPass" type="password" class="inp" placeholder="Password" style="flex:1">
@@ -9287,7 +9287,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
  <button class="btn2" onclick="olSyncNow(false)">${olMode()==="drive"?"Open Drive Backup File":olMode()==="online"?"Sync Now (Download Online View)":"Sync Now"}</button>
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
- <p class="muted" style="margin-top:10px"><b>Update one part only (no vouchers):</b> Masters = groups + ledgers, Items = stock items + stock groups + godowns + units, RP = price list. For a fresh online hisab, tick the year first (for example 2026), then upload the part.</p>
+ <p class="muted" style="margin-top:10px"><b>Update one part only (no vouchers):</b> Masters = groups + ledgers, Items = stock items + stock groups + godowns + units, RP = price list. For fresh online accounts, tick the year first (for example 2026), then upload the part.</p>
  <p class="row"><button class="btn2" onclick="olUploadPart('masters')">Upload Masters Only</button>
  <button class="btn2" onclick="olUploadPart('items')">Upload Items Only</button>
  <button class="btn2" onclick="olUploadRp()">Upload RP Only</button></p>
