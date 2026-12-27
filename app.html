@@ -565,22 +565,25 @@ function healStockOpeningDoubleCount(){
   let latestYear="";
   for(const v of S.vouchers)if((v.inventory||[]).length&&v.date>latestYear)latestYear=v.date.slice(0,4);
   if(!latestYear)return 0;
-  const netAll={},netBefore={};let hasPrior=false;
+  const netAll={},netBefore={},netByYear={};let hasPrior=false;
   for(const v of S.vouchers){if(v.cancelled)continue;
    for(const i of(v.inventory||[])){if(!i.item)continue;
     const dir=(+i.amount<0)?1:(+i.amount>0)?-1:
      ((v.type==="Purchase"||v.type==="Receipt")?1:-1);
     const q=dir*Math.abs(+i.qty||0);
     netAll[i.item]=(netAll[i.item]||0)+q;
-    if(v.date.slice(0,4)<latestYear){netBefore[i.item]=(netBefore[i.item]||0)+q;hasPrior=true}}}
+    const yr=v.date.slice(0,4);(netByYear[yr]=netByYear[yr]||{})[i.item]=((netByYear[yr]||{})[i.item]||0)+q;
+    if(yr<latestYear){netBefore[i.item]=(netBefore[i.item]||0)+q;hasPrior=true}}}
   let totalVal=0,matchVal=0;const matched=[];
-  for(const n of items){const it=S.stock[n],oq=+it.openingQty||0;
+  const cumYears={};for(const yr of Object.keys(netByYear).sort()){for(const k in netByYear[yr])cumYears[k]=(cumYears[k]||0)+netByYear[yr][k];netByYear[yr]={...cumYears}}
+  for(const n of items){const it=S.stock[n],oq=Math.abs(+it.openingQty||0);
    const ov=Math.abs(+it.openingValue||0)||oq*Math.abs(+it.openingRate||0);
    totalVal+=ov;if(oq<=0)continue;
    const tol=Math.max(0.01,oq*0.01);
-   if(Math.abs(oq-(netAll[n]||0))<=tol||
-      (hasPrior&&Math.abs(oq-(netBefore[n]||0))<=tol)){matched.push(n);matchVal+=ov}}
-  if(!matched.length||totalVal<=0||matchVal/totalVal<0.7)return 0;
+   const cands=[netAll[n]||0,...Object.values(netByYear).map(m=>m[n]||0)];
+   if(hasPrior)cands.push(netBefore[n]||0);
+   if(cands.some(c=>Math.abs(oq-c)<=tol)){matched.push(n);matchVal+=ov}}
+  if(!matched.length||totalVal<=0||matchVal/totalVal<0.6)return 0;
   for(const n of matched){const it=S.stock[n];
    it._openingBeforeHeal={openingQty:it.openingQty,openingRate:it.openingRate,
     openingValue:it.openingValue};
@@ -590,6 +593,53 @@ function healStockOpeningDoubleCount(){
    ' items: duplicated Masters opening stock removed (was counted again in voucher history)');
   return matched.length;
  }catch(e){return 0}}
+
+/* v2.9.1 manual duplicate opening stock removal with preview.
+   Use when Masters opening was closing stock and full voucher history
+   was imported on top (Lohagara TB diff 64,45,142.15) but the auto
+   heal did not trigger. Original opening kept for restore. */
+function duplicateOpeningStockPreview(){
+ const rows=[];let qty=0,value=0;
+ for(const n in (S.stock||{})){const it=S.stock[n];
+  const q=+it.openingQty||0;
+  const v=Math.abs(+it.openingValue||0)||Math.abs(q*(+it.openingRate||0));
+  if(Math.abs(q)>0.0005||v>0.005){rows.push({name:n,qty:q,value:v});qty+=Math.abs(q);value+=v}}
+ rows.sort((a,b)=>b.value-a.value);
+ const restorable=Object.keys(S.stock||{}).filter(n=>S.stock[n]._openingBeforeHeal).length;
+ return{rows,count:rows.length,qty,value:Math.round(value*100)/100,restorable}}
+function removeDuplicateOpeningStockModal(){
+ const pv=duplicateOpeningStockPreview();
+ openModal(`<h2>Remove Duplicate Opening Stock</h2>
+ <p>Company: <b>${esc(company)}</b></p>
+ ${pv.count?`<div class="warn"><b>Preview:</b> ${pv.count.toLocaleString()} stock items • Opening Qty <b>${fmt(pv.qty)}</b> • Opening Stock Value <b>${fmt(pv.value)}</b></div>
+ <p class="muted">Remove this only when the Masters opening stock was already counted again in the imported voucher history (Trial Balance difference equals this value, for example 64,45,142.15). Vouchers, ledgers and stock items will not be deleted. The removed opening is kept inside the software and can be restored from this screen.</p>
+ <div class="tblwrap" style="max-height:220px;overflow:auto"><table><tr><th>Stock Item</th><th class="r">Opening Qty</th><th class="r">Value</th></tr>
+ ${pv.rows.slice(0,50).map(r=>`<tr><td>${esc(r.name)}</td><td class="r">${fmt(r.qty)}</td><td class="r">${fmt(r.value)}</td></tr>`).join("")}
+ ${pv.rows.length>50?`<tr><td colspan="3" class="muted">…and ${(pv.rows.length-50).toLocaleString()} more items</td></tr>`:""}</table></div>`
+ :`<p class="muted">No opening stock found in this company. Nothing to remove.</p>`}
+ <p class="row mt">${pv.count?`<button class="btn" onclick="removeDuplicateOpeningStock()">Remove Duplicate Opening Stock (${fmt(pv.value)})</button>`:""}
+ ${pv.restorable?`<button class="btn2" onclick="restoreDuplicateOpeningStock()">Restore Removed Opening Stock (${pv.restorable.toLocaleString()} items)</button>`:""}
+ <button class="btn2" onclick="backupJSON()">Backup First</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>`)}
+function removeDuplicateOpeningStock(){
+ if(onlineViewBlock())return;
+ const pv=duplicateOpeningStockPreview();if(!pv.count)return;
+ if(!confirm("Remove duplicate opening stock of "+fmt(pv.value)+" from "+company+"?\n\n"+pv.count+" items will become Opening Qty 0. Vouchers will not change. You can restore it from Y: Data > Remove Duplicate Opening Stock."))return;
+ for(const r of pv.rows){const it=S.stock[r.name];
+  if(!it._openingBeforeHeal)it._openingBeforeHeal={openingQty:it.openingQty,openingRate:it.openingRate,openingValue:it.openingValue};
+  it.openingQty=0;it.openingRate=0;it.openingValue=0}
+ try{_stkCache=null}catch(e){}
+ audit('Remove Duplicate Opening Stock',pv.count+' items, value '+fmt(pv.value)+' removed manually');
+ save();closeModal();toast('Duplicate opening stock removed: '+fmt(pv.value));go('trial')}
+function restoreDuplicateOpeningStock(){
+ if(onlineViewBlock())return;let n=0;
+ for(const name in (S.stock||{})){const it=S.stock[name],o=it._openingBeforeHeal;if(!o)continue;
+  it.openingQty=o.openingQty;it.openingRate=o.openingRate;it.openingValue=o.openingValue;delete it._openingBeforeHeal;n++}
+ if(!n)return;
+ try{_stkCache=null}catch(e){}
+ audit('Restore Opening Stock',n+' items restored');save();closeModal();
+ toast('Opening stock restored: '+n+' items');go('trial')}
+
 
 function audit(action,detail){S.audit.unshift({at:new Date().toISOString(),action,detail});S.audit=S.audit.slice(0,2000)}
 function go(v,arg){view=v;ledgerOpen=false;({gateway:viewGateway,dashboard:viewDashboard,import:viewImport,daysync:viewDaySync,daybook:viewDayBook,chart:viewChart,trial:viewTrial,pl:viewPL,bs:viewBS,stock:viewStock,outstanding:viewOutstanding,bankrec:viewBankRec,banking:viewBankRec,audit:viewAudit,editlog:viewAudit,utilities:viewUtilities,module:viewModule,report:viewReportHub,stockanalysis:()=>viewStockAnalysis(),stockalter:viewStockAlter,groupalter:viewGroupAlter,ratio:viewRatio}[v]||viewGateway)(arg);window.scrollTo(0,0)}
@@ -688,6 +738,7 @@ function dataMenu(){openModal(`<h2>Data (Y)</h2>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('verify')">Verify Data</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewModule('users')">Users &amp; Permissions</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();document.getElementById('restoreFile').click()">Restore Backup</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();removeDuplicateOpeningStockModal()">Remove Duplicate Opening Stock</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteVouchersByDateModal()">Delete Vouchers by Date</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteAllVouchers()">Delete All Vouchers</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();loadDemo()">Load Demo Data</button></p>
@@ -3139,7 +3190,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.9.0";
+const APP_VERSION="2.9.1";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
