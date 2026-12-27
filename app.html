@@ -447,7 +447,13 @@ async function loadCompany(){S=await idbGet(company)||blankState();for(const g i
    like "Sheba Brand Shop Cafe Vivo", so the ledger Afia opened was
    empty while entries sat under the Masters name. Map every variant
    to the exact Masters ledger (only when that ledger exists). */
+/* Exact Brand Shop / Smartphone Cafe ledger names copied character-for-character
+   from Afia's Tally Masters file Master_1_5hqk.xml (54 ledgers). */
+const TALLY_BRAND_SHOP_LEDGERS=["Ahmadiya Brand Shop Lhg OPPO", "Ahmadiya Brand Shop Lhg Vivo", "Ali Brand Shop OPPO", "Ali Brand Shop Realme", "Ali Brand Shop Vivo", "Alif Brand Shop Oppo", "Bismillah Brand Shop OPPO", "Bismillah Brand Shop Realme", "Bismillah Brand Shop Vivo", "DBBL (Sheba Brand Shop)", "Exp Shop Rent_Xiaomi Brand Shop", "Famous Brand Shop Huaw", "Famous Brand Shop Oppo", "Famous Brand Shop Vivo", "Infinix Brand Shop Ctg", "MV Trading Vivo Brand Shop", "Makka Brand Shop Oppo", "Makka Brand Shop Realme Eidgah", "Mi Brand Shop Xiaomi", "Mobile Mela Vivo Brand Shop", "Mobile Plus Vivo Brand Shop Court Bazar", "Naf Brand Shop Dizo", "Naf Brand Shop Nokia", "Naf Brand Shop Oneplus", "Naf Brand Shop Oppo", "Naf Brand Shop Samsung", "Naf Brand Shop Tecno", "Naf Brand Shop Teknaf  Realme", "Naf Brand Shop Vivo", "Naf Brand Shop Xiaomi", "Naf Brand Shop Xtra", "Naf Brand Shop ZTE", "Oppo Brand Shop Cox", "Oppo Brand Shop Lost Product", "Ovi Brand Shop OPPO", "Ovi Brand Shop Vivo", "Ovi Brand Shop(Vivo V70 8/256)", "SA Telecom Vivo Brand Shop", "Shahil Brand Shop One Plus", "Shapon_Xiaomi Brand Shop", "Sheba Brand Shop", "Sheba Brand Shop Cafe Honor", "Sheba Brand Shop Realme Teknaf", "Sheba Brand Shop _OPPO", "Sheba Brand Shop _vivo", "Sheba Brand Shop_Realme", "Sheba Brand Shop_Samsung", "Sheba Brand Shop_Xiaomi", "Sheba Smartphone Cafe Multi", "Sheba Smartphone Cafe Realme", "Ucbl Sheba Brand Shop Cafe", "VIP Brand Shop Oppo", "Vivo Brand Shop Chakariya", "Vivo Brand Shop Kutupalong"];
 function brandShopLedgerAlias(name){
+ const normKey=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+ const exactHits=TALLY_BRAND_SHOP_LEDGERS.filter(n=>normKey(n)===normKey(name));
+ if(exactHits.length===1)return exactHits[0];
  const raw=String(name||'').trim();
  const norm=raw.toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
  const exact={'sheba brand shop cafe honor':'Sheba Brand Shop Cafe Honor',
@@ -455,7 +461,12 @@ function brandShopLedgerAlias(name){
   'sheba brand shop cafe':'Sheba Brand Shop',
   'sheba brand shop':'Sheba Brand Shop',
   'sheba smartphone cafe multi':'Sheba Smartphone Cafe Multi',
-  'sheba smartphone cafe realme':'Sheba Smartphone Cafe Realme'};
+  'sheba smartphone cafe realme':'Sheba Smartphone Cafe Realme',
+  'sheba brand shop cafe realme teknaf':'Sheba Brand Shop Realme Teknaf',
+  'sheba brand shop teknaf realme':'Sheba Brand Shop Realme Teknaf',
+  'sheba brand shop honor':'Sheba Brand Shop Cafe Honor',
+  'ucbl sheba brand shop':'Ucbl Sheba Brand Shop Cafe',
+  'dbbl sheba brand shop':'DBBL (Sheba Brand Shop)'};
  let target=exact[norm];
  if(!target){const m=norm.match(/^sheba brand shop(?: cafe)? (oppo|vivo|samsung|realme|xiaomi|honor)$/);
   if(m)target={'oppo':'Sheba Brand Shop _OPPO','vivo':'Sheba Brand Shop _vivo',
@@ -3046,7 +3057,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.84";
+const APP_VERSION="2.8.85";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
