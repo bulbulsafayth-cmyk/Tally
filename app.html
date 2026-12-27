@@ -723,6 +723,124 @@ function viewRatio(){const bal=ledgerBalances("0000-01-01",period.to),mv=periodM
  `<div class="card"><div class="tblwrap"><table><tr><th>Ratio</th><th class="r">Value</th><th class="r">Based On</th></tr>
  ${rows.map(x=>`<tr><td>${x[0]}</td><td class="r"><b>${x[1]}</b></td><td class="r">${x[2]}</td></tr>`).join("")}</tbody></table></div>
  <p class="muted mt">Calculated from imported ledger balances for the current period (F2 to change).</p></div>`}
+
+/* v2.9.5 Trial Balance Difference Finder (Sheba TB diff 7,74,799.99 =
+   2 x 3,87,400; reimports imported/healed 0, so stop guessing and inspect
+   the local rows): exact TB group totals for the period, every voucher
+   carrying the target amount (entry / voucher total / inventory), why
+   each one is in or out of the TB (cancelled / optional / deleted flag /
+   date outside period), Sales-Purchase pairing, sync/imported source,
+   deleted-by-date guard keys and Delete audit lines. Read-only. */
+function tbDiagRows(from,to){
+ const closing=ledgerBalances('0000-01-01',to),mv=periodMovement(from,to),rows=[];
+ for(const n in closing){const l=S.ledgers[n];if(n==='Profit & Loss A/c')continue;
+  if(!l){if(Math.abs(closing[n])>0.005)rows.push({name:n,bal:closing[n],group:'Suspense A/c'});continue}
+  const c=classify(l),bal=(c==='income'||c==='expense')?(mv[n]||0):closing[n];
+  if(Math.abs(bal)>0.005)rows.push({name:n,bal:bal,group:l.parent})}
+ const prior=prevDayStr(from),openStock=stockValueAsOn(prior);
+ if(Math.abs(openStock)>0.005)rows.push({name:'Stock-in-Hand',bal:-openStock,group:'Stock-in-Hand'});
+ const retained=plOpeningBalance(prior)+openStock+ledgerBalanceAsOn('Profit & Loss A/c',to);
+ if(Math.abs(retained)>0.005)rows.push({name:'Profit & Loss A/c',bal:retained,group:'Profit & Loss A/c'});
+ return rows}
+function tbDiagGroups(from,to){
+ const g={};
+ for(const r of tbDiagRows(from,to)){const k=_primaryGroup(r.group);
+  if(!g[k])g[k]={group:k,dr:0,cr:0,ledgers:0};
+  if(r.bal<0)g[k].dr+=-r.bal;else g[k].cr+=r.bal;g[k].ledgers++}
+ const groups=Object.values(g).sort((a,b)=>a.group.localeCompare(b.group));
+ return{groups,dr:groups.reduce((t,x)=>t+x.dr,0),cr:groups.reduce((t,x)=>t+x.cr,0)}}
+function tbDiagVoucherInfo(v,from,to,target){
+ const es=v.entries||[],inv=v.inventory||[];
+ const dr=es.filter(e=>e.amount<0).reduce((t,e)=>t-e.amount,0);
+ const cr=es.filter(e=>e.amount>0).reduce((t,e)=>t+e.amount,0);
+ const invTotal=inv.reduce((t,i)=>t+Math.abs(+i.amount||0),0);
+ const near=x=>Math.abs(Math.abs(x)-target)<0.01;
+ const hits=[];
+ if(near(dr))hits.push('Debit total');
+ if(near(cr)&&Math.abs(cr-dr)>0.01)hits.push('Credit total');
+ es.forEach(e=>{if(near(e.amount))hits.push('Entry '+e.ledger+' '+(e.amount<0?'Dr':'Cr'))});
+ inv.forEach(i=>{if(near(i.amount))hits.push('Item '+i.item)});
+ if(near(invTotal)&&inv.length>1)hits.push('Inventory total');
+ if(!hits.length)return null;
+ const reasons=[];
+ if(v.cancelled)reasons.push('CANCELLED - excluded');
+ if(v.optional)reasons.push('OPTIONAL - excluded');
+ if(v.deleted||v._deleted)reasons.push('DELETED FLAG - check');
+ if(v.date<from)reasons.push('Before period (opening side only)');
+ if(v.date>to)reasons.push('After period - excluded');
+ const inTB=!v.cancelled&&!v.optional&&v.date<=to&&
+  (v.date>=from||!['Sales','Purchase','Credit Note','Debit Note'].includes(v.type));
+ const source=v.syncId?'Day-End Sync':(v.guid?'Tally import (GUID)':
+  (String(v.id||'').indexOf('imp-')===0?'Tally import':'Manual / other'));
+ return{v,dr,cr,invTotal,hits:[...new Set(hits)],reasons,inTB,source,
+  items:inv.map(i=>i.item+' x '+Math.abs(+i.qty||0)).join('; ')}}
+function tbDiagScan(from,to,target){
+ const found=[];
+ for(const v of (S.vouchers||[])){const r=tbDiagVoucherInfo(v,from,to,target);if(r)found.push(r)}
+ found.sort((a,b)=>String(a.v.date).localeCompare(String(b.v.date))||
+  String(a.v.type).localeCompare(String(b.v.type)));
+ const sales=found.filter(r=>r.v.type==='Sales'),purch=found.filter(r=>r.v.type==='Purchase');
+ const pairs=[];
+ for(const a of sales)for(const b of purch){
+  const score=(a.v.party&&a.v.party===b.v.party?2:0)+
+   (a.items&&a.items===b.items?2:0)+(a.v.date===b.v.date?1:0)+
+   (a.v.number&&a.v.number===b.v.number?1:0);
+  pairs.push({sales:a,purchase:b,score})}
+ pairs.sort((x,y)=>y.score-x.score);
+ let deletedKeys=0;try{deletedKeys=Object.keys(olDeletedVchKeys()).length}catch(e){}
+ const auditDeletes=(S.audit||[]).filter(a=>/delete/i.test(String(a.action||''))).slice(0,20);
+ const excluded=(S.vouchers||[]).filter(v=>v.cancelled||v.optional||v.deleted||v._deleted);
+ return{found,sales,purch,pairs,deletedKeys,auditDeletes,
+  excludedCount:excluded.length,
+  cancelledCount:excluded.filter(v=>v.cancelled).length,
+  optionalCount:excluded.filter(v=>v.optional).length,
+  syncCount:found.filter(r=>r.v.syncId).length}}
+function tbDiagModal(){
+ const from=period.from,to=period.to;
+ openModal('<h2>Trial Balance Difference Finder</h2>'+
+  '<p>Company: <b>'+esc(company)+'</b> • Read-only check, nothing will change.</p>'+
+  '<p class="row"><label>From <input id="tbdFrom" type="date" class="inp" value="'+from+'"></label>'+
+  '<label>To <input id="tbdTo" type="date" class="inp" value="'+to+'"></label>'+
+  '<label>Amount to find <input id="tbdAmt" type="number" step="0.01" class="inp" value="387400"></label>'+
+  '<button class="btn" onclick="tbDiagRun()">Check</button></p>'+
+  '<div id="tbdOut"><p class="muted">Press Check. It shows the Trial Balance group totals for this period and every voucher carrying the amount, with the reason it is counted or not counted.</p></div>'+
+  '<p class="row mt"><button class="btn2" onclick="closeModal()">Close</button></p>')}
+function tbDiagRun(){
+ const from=document.getElementById('tbdFrom').value||period.from;
+ const to=document.getElementById('tbdTo').value||period.to;
+ const target=Math.abs(parseFloat(document.getElementById('tbdAmt').value)||0);
+ const out=document.getElementById('tbdOut');if(!out)return;
+ out.innerHTML='<p class="muted">Checking '+((S.vouchers||[]).length).toLocaleString()+' vouchers...</p>';
+ setTimeout(()=>{
+  const tb=tbDiagGroups(from,to),scan=tbDiagScan(from,to,target);
+  const grpRows=tb.groups.map(g=>'<tr><td><b>'+esc(g.group)+'</b></td><td class="r">'+(g.dr?fmt(g.dr):'')+
+   '</td><td class="r">'+(g.cr?fmt(g.cr):'')+'</td><td class="r">'+g.ledgers+'</td></tr>').join('');
+  const vRows=scan.found.slice(0,100).map(r=>'<tr><td>'+esc(r.v.date)+'</td><td>'+esc(r.v.type)+
+   '</td><td>'+esc(r.v.number||'')+'</td><td>'+esc(r.v.party||'')+'</td><td class="r">'+fmt(Math.max(r.dr,r.cr))+
+   '</td><td>'+esc(r.hits.join('; '))+'</td><td><b>'+(r.inTB?'Counted in TB':'NOT counted')+'</b>'+
+   (r.reasons.length?'<br>'+esc(r.reasons.join('; ')):'')+'</td><td>'+esc(r.source)+
+   (r.items?'<br><span class="muted">'+esc(r.items)+'</span>':'')+'</td></tr>').join('');
+  const pairText=scan.pairs.length?scan.pairs.slice(0,10).map(p=>
+   'Sales '+esc(p.sales.v.date)+' No. '+esc(p.sales.v.number||'')+' ('+esc(p.sales.v.party||'')+') + Purchase '+
+   esc(p.purchase.v.date)+' No. '+esc(p.purchase.v.number||'')+' ('+esc(p.purchase.v.party||'')+')'+
+   (p.score?' - match score '+p.score:'')).join('<br>'):'No Sales + Purchase pair at this amount in local data.';
+  out.innerHTML=
+   '<h3>Trial Balance groups ('+esc(from)+' to '+esc(to)+')</h3>'+
+   '<div class="tblwrap" style="max-height:240px;overflow:auto"><table><tr><th>Group</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Ledgers</th></tr>'+
+   grpRows+'<tr><th>Grand Total</th><th class="r">'+fmt(tb.dr)+'</th><th class="r">'+fmt(tb.cr)+'</th><th></th></tr></table></div>'+
+   '<p class="mt"><b>Amount '+fmt(target)+' found in '+scan.found.length+' voucher(s)</b> - Sales '+scan.sales.length+
+   ', Purchase '+scan.purch.length+', Day-End Sync '+scan.syncCount+'.</p>'+
+   '<p><b>Sales + Purchase pairs:</b><br>'+pairText+'</p>'+
+   (scan.found.length?'<div class="tblwrap" style="max-height:320px;overflow:auto"><table><tr><th>Date</th><th>Type</th><th>No.</th><th>Party</th><th class="r">Amount</th><th>Where found</th><th>Trial Balance</th><th>Source / Items</th></tr>'+vRows+'</table></div>'+
+    (scan.found.length>100?'<p class="muted">First 100 shown.</p>':'')
+    :'<p class="warn">No voucher in this company carries '+fmt(target)+' as a total, entry or item amount - the pair is not in local data (deleted, or never imported).</p>')+
+   '<p class="mt"><b>Excluded vouchers in company:</b> '+scan.excludedCount.toLocaleString()+
+   ' (Cancelled '+scan.cancelledCount.toLocaleString()+', Optional '+scan.optionalCount.toLocaleString()+') • '+
+   '<b>Deleted-by-date guard keys:</b> '+scan.deletedKeys.toLocaleString()+'</p>'+
+   (scan.auditDeletes.length?'<p><b>Recent Delete audit:</b><br>'+scan.auditDeletes.map(a=>
+     esc(String(a.at||'').slice(0,10))+' - '+esc(a.action||'')+': '+esc(a.detail||'')).join('<br>')+'</p>':'');
+ },30)}
+
 function companyMenu(){openModal(`<h2>Company (K)</h2>
  ${[["Change Company (F3)","companyModal()"],["Period / Date (F2)","periodModal()"],["Company Data & Backup","dataMenu()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}
@@ -739,6 +857,7 @@ function dataMenu(){openModal(`<h2>Data (Y)</h2>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewModule('users')">Users &amp; Permissions</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();document.getElementById('restoreFile').click()">Restore Backup</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();removeDuplicateOpeningStockModal()">Remove Duplicate Opening Stock</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();tbDiagModal()">Trial Balance Difference Finder</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteVouchersByDateModal()">Delete Vouchers by Date</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteAllVouchers()">Delete All Vouchers</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();loadDemo()">Load Demo Data</button></p>
@@ -3253,7 +3372,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.9.4";
+const APP_VERSION="2.9.5";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
