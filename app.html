@@ -425,9 +425,19 @@ function blankState(){return{groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stoc
 let dbp=new Promise((res,rej)=>{const r=indexedDB.open("sheba-accounts-prime",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function idbGet(k){const db=await dbp;return new Promise(res=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}
 async function idbSet(k,v){const db=await dbp;return new Promise(res=>{const q=db.transaction("kv","readwrite").objectStore("kv").put(v,k);q.onsuccess=()=>res(1);q.onerror=()=>res(0)})}
-let saveT=null,_dataVer=0;function save(){_dataVer++;clearTimeout(saveT);saveT=setTimeout(()=>idbSet(company,S),250)}
-async function saveNow(){_dataVer++;clearTimeout(saveT);const ok=await idbSet(company,S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
-async function loadCompany(){S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
+let saveT=null,_dataVer=0;
+/* v2.8.88 Online View Only (Afia): home/anywhere shudhu Supabase-er
+   2025+2026 hisab dekhbe. Local purono hisab IDB-te alada thakbe,
+   merge hobe na, entry/edit off. View snapshot alada key-te cache. */
+function onlineViewOnly(){try{return localStorage.getItem("sap-online-view-only")==="1"}catch(e){return false}}
+function onlineViewBlock(){if(!onlineViewOnly())return false;
+ alert("Online View Only mode is ON — entry/edit is off here.\n\nThis PC only shows the Supabase online hisab (2025 + 2026). Press Y: Data → Online SeaWave → Sync Now to refresh the view. To enter data, turn Online View Only off in the same screen (office PC).");return true}
+function save(){_dataVer++;if(onlineViewOnly())return;clearTimeout(saveT);saveT=setTimeout(()=>idbSet(company,S),250)}
+async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;const ok=await idbSet(company,S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
+async function loadCompany(){if(onlineViewOnly()){S=await idbGet(company+"::online-view")||blankState();
+  for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
+  ensureSettings();$("compSub").textContent=company+"  •  Online View Only (2025 + 2026)";go("gateway");return}
+ S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
  ensureSettings();try{healSyncLedgerNames()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
 
 /* v2.8.74 heal (27 Dec Trial Balance vs Tally, 1-24 Dec):
@@ -838,7 +848,7 @@ function stockOnHand(name){/* cached per data version: full voucher scan per ren
  const o=stockOpening(name);let q=o.qty;
  for(const v of S.vouchers){if(vf&&vf.id&&v.id===vf.id)continue;for(const i of(v.inventory||[]))if(i.item===name)q+=invDir(v,i)*Math.abs(+i.qty||0)}
  _sohCache.map[name]=q;return q}
-function voucherForm(type,id){const v=id?findVoucher(id):null;type=v?v.type:type;
+function voucherForm(type,id){if(!id&&onlineViewBlock())return;const v=id?findVoucher(id):null;type=v?v.type:type;
  const cfg=vfCfg();let mode=(cfg.modes||{})[type]||((VCH_MODES[type]||[["voucher"]])[0][0]);
  if(v&&(v.inventory||[]).length)mode="item";
  vf={id:id||null,type,date:v?v.date:today(),number:v?v.number:"",party:v?v.party||"":"",
@@ -1263,7 +1273,7 @@ function ledgerForm(name){const l=name?S.ledgers[name]:{name:"",parent:"Sundry D
  <p class="row mt"><button class="btn" onclick="saveLedger('${esc(name||"").replace(/'/g,"\\'")}')">Save</button>
  ${name?`<button class="btn2" onclick="deleteLedgerAsk('${esc(name).replace(/'/g,"\\'")}')">Delete Ledger</button>`:""}
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function saveLedger(old){const name=$("lfName").value.trim();if(!name)return alert("Ledger name is required.");
+function saveLedger(old){if(onlineViewBlock())return;const name=$("lfName").value.trim();if(!name)return alert("Ledger name is required.");
  const _bs=brandShopLedgerAlias(name);if(_bs&&_bs!==name)return alert('Use the exact Tally ledger name: '+_bs);
  if(name!==old&&S.ledgers[name])return alert("A ledger named \""+name+"\" already exists.");
  const open=($("lfDC").value==="Dr"?-1:1)*(+$("lfOpen").value||0);
@@ -1297,7 +1307,7 @@ function similarLedgers(name){const norm=x=>String(x).toLowerCase().replace(/[^a
   .filter(x=>x.k&&(x.k===n0||x.k.startsWith(n0)||n0.startsWith(x.k)||
    (n0.length>5&&x.k.includes(n0.slice(0,Math.ceil(n0.length*0.7))))))
   .slice(0,5).map(x=>x.n)}
-function deleteLedgerAsk(name){if(!S.ledgers[name])return;
+function deleteLedgerAsk(name){if(onlineViewBlock())return;if(!S.ledgers[name])return;
  const u=ledgerUsage(name),js=esc(name).replace(/'/g,"\\'");
  if(u.vouchers||u.partyRefs||u.opening){
   openModal(`<h2>Delete Blocked</h2>
@@ -1312,7 +1322,7 @@ function deleteLedgerAsk(name){if(!S.ledgers[name])return;
  <p class="muted mt">It will also be removed online. Taking a Backup first is safer (Y: Data &gt; Backup). Undo will be available after delete.</p>
  <p class="row mt"><button class="btn" onclick="deleteLedgerDo('${js}')">Yes, Delete</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function deleteLedgerDo(name){if(!S.ledgers[name])return;
+function deleteLedgerDo(name){if(onlineViewBlock())return;if(!S.ledgers[name])return;
  const u=ledgerUsage(name);
  if(u.vouchers||u.partyRefs||u.opening){deleteLedgerAsk(name);return}
  _deletedLedgerUndo={name,data:{...S.ledgers[name]}};
@@ -1694,7 +1704,7 @@ function stockForm(name){const it=name?(S.stock[name]||{name,parent:"",unit:"",o
  <label style="flex:1">Opening Rate<input id="sfRate" type="number" step="0.01" class="inp" value="${+it.openingRate||0}"></label></div>
  <p class="row mt"><button class="btn" onclick="saveStock('${jsArg(name||"")}')">Save</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function saveStock(old){const name=$("sfName").value.trim();if(!name)return alert("Stock item name is required.");
+function saveStock(old){if(onlineViewBlock())return;const name=$("sfName").value.trim();if(!name)return alert("Stock item name is required.");
  if(name!==old&&S.stock[name])return alert("A stock item named \""+name+"\" already exists.");
  const qty=+$("sfQty").value||0,rate=+$("sfRate").value||0;
  S.stock[name]={...(old&&S.stock[old]?S.stock[old]:{}),name,parent:$("sfParent").value.trim(),
@@ -1742,7 +1752,7 @@ function groupForm(name){const parent=name?(S.groups[name]||"Primary"):"Primary"
  ${options.map(g=>`<option ${g===parent?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
  <p class="row mt"><button class="btn" onclick="saveGroup('${jsArg(name||"")}')">Save</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function saveGroup(old){const name=$("gfName").value.trim();if(!name)return alert("Group name is required.");
+function saveGroup(old){if(onlineViewBlock())return;const name=$("gfName").value.trim();if(!name)return alert("Group name is required.");
  if(name!==old&&name in S.groups)return alert("A group named \""+name+"\" already exists.");
  if(old&&old in BUILTIN_GROUPS&&name!==old)return alert("Built-in group name cannot be changed.");
  const parent=$("gfParent").value;
@@ -2050,7 +2060,7 @@ async function syncFetch(){const m=$("syncMsg");m.innerHTML='<p class="muted">Fe
    <td>${esc(p.drL)} → ${esc(p.crL)}</td><td>${esc(p.narration)}${p.itemPreview&&p.itemPreview.length?'<br><span class="muted">Items: '+esc(p.itemPreview.map(i=>i.name+' x '+i.qty+' @ '+fmt(i.rate)+(i.matched?'':' (NOT MATCHED)')).join('; '))+'</span>':''}</td><td style="text-align:right">${fmt(p.amount)}</td>
    <td>${posted.has(x.id)?'Already posted':'Pending'}${p.flags&&p.flags.length?'<br><span style="color:#b45309"><b>New ledger will be created:</b> '+esc(p.flags.join(', '))+'</span>':''}${p.itemWarnings&&p.itemWarnings.length?'<br><span style="color:#b91c1c"><b>Stock not matched:</b> '+esc(p.itemWarnings.join('; '))+'</span>':''}</td></tr>`}).join('')}</table>`:'';
  }catch(e){syncToken='';m.innerHTML='<p style="color:#b91c1c"><b>'+esc(e.message||e)+'</b></p>'}}
-async function syncAccept(){if(!syncRows.length)return;
+async function syncAccept(){if(onlineViewBlock())return;if(!syncRows.length)return;
  if(!confirm('Post '+syncRows.length+' vouchers into '+company+'?'))return;
  S.syncPosted=S.syncPosted||[];const done=new Set([...S.syncPosted,...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
  const doneNum=new Set(S.vouchers.filter(v=>v.syncId&&v.number).map(v=>[v.date,String(v.type||'').toLowerCase(),String(v.number).trim().toUpperCase()].join('|')));
@@ -2080,7 +2090,7 @@ async function syncRemoteReset(ids){if(!syncToken||!ids.length)return 'Local res
    body:JSON.stringify({status:'pending',updated_at:new Date().toISOString()})});
   return r.ok?'Reset in Sheba Sales too — Fetch will bring the same vouchers again.':'Local reset done; resetting in Sheba Sales failed (permission). Fetch may not bring them back until status is pending there.';
  }catch(e){return 'Local reset done; resetting in Sheba Sales failed (network).'}}
-async function syncReset(){const synced=S.vouchers.filter(v=>v.syncId);
+async function syncReset(){if(onlineViewBlock())return;const synced=S.vouchers.filter(v=>v.syncId);
  const ids=[...new Set([...synced.map(v=>v.syncId),...(S.syncPosted||[])])];
  if(!ids.length)return alert('No synced vouchers in '+company+' to delete.');
  if(!confirm('Delete '+synced.length+' synced voucher(s) from '+company+' and allow re-sync?\n\nOnly Day-End Sync vouchers will be deleted. Imported/manual vouchers stay.'))return;
@@ -2264,7 +2274,7 @@ function backupJSON(){ensureSettings();S.settings.backup.last=new Date().toISOSt
  download("Apex-Backup-"+company.replace(/\s+/g,"-")+"-"+today()+".json",
  JSON.stringify({app:"Sheba Apex",company,exportedAt:new Date().toISOString(),state:S}),"application/json");
  audit("Backup",company);save();if(window.__remClear)__remClear();toast("Backup downloaded. Keep it in a safe place.")}
-async function restoreJSON(input){const f=input.files[0];if(!f)return;
+async function restoreJSON(input){if(onlineViewBlock()){input.value="";return}const f=input.files[0];if(!f)return;
  try{const data=JSON.parse(await f.text());if(!data.state||!data.state.ledgers)throw new Error("bad file");
   if(!confirm("Restore will replace current "+company+" data. Continue?"))return;
   S=Object.assign(blankState(),data.state);ensureSettings();audit("Restore",f.name);save();go("gateway");alert("Restore complete.")}
@@ -2320,7 +2330,7 @@ function exportXML(){const list=S.vouchers.filter(v=>v.date>=period.from&&v.date
  download(company.replace(/\s+/g,"-")+"-Vouchers-"+period.from+"-"+period.to+".xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>\n<BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${xmlEsc(xmlAscii(company))}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA>\n${body}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`,
   "application/xml");audit("Export Tally XML",list.length+" vouchers");save()}
-function loadDemo(){if(S.vouchers.length&&!confirm("Load demo data? Current data will be replaced. Take a backup first if needed."))return;
+function loadDemo(){if(onlineViewBlock())return;if(S.vouchers.length&&!confirm("Load demo data? Current data will be replaced. Take a backup first if needed."))return;
  S=blankState();S.demo=true;
  const L=(name,parent,opening)=>S.ledgers[name]={name,parent,opening};
  L("Cash","Cash-in-Hand",-50000);L("Dhaka Bank","Bank Accounts",-236819);L("Mobile Gallery","Sundry Debtors",-120000);
@@ -2336,9 +2346,9 @@ function loadDemo(){if(S.vouchers.length&&!confirm("Load demo data? Current data
  V("2026-12-10","Payment","1","Rent Expense",[{ledger:"Rent Expense",amount:-25000,bills:[]},{ledger:"Cash",amount:25000,bills:[]}]);
  V("2026-12-12","Contra","1","Cash",[{ledger:"Cash",amount:-30000,bills:[]},{ledger:"Dhaka Bank",amount:30000,bills:[]}]);
  audit("Load Demo","Sample data");save();go("dashboard")}
-function clearData(){if(!confirm("Clear ALL "+company+" data? This cannot be undone. Take a backup first."))return;
+function clearData(){if(onlineViewBlock())return;if(!confirm("Clear ALL "+company+" data? This cannot be undone. Take a backup first."))return;
  S=blankState();audit("Clear Data",company);save();go("gateway")}
-async function deleteAllVouchers(){const n=(S.vouchers||[]).length;
+async function deleteAllVouchers(){if(onlineViewBlock())return;const n=(S.vouchers||[]).length;
  if(!n)return alert("No vouchers to delete in "+company+".");
  if(!confirm("Delete ALL "+n.toLocaleString("en-IN")+" vouchers of "+company+"?\n\nLedgers, groups, stock items and company settings will stay. This cannot be undone — take a Backup first (Y: Data > Backup)."))return;
  if(!confirm("Are you sure? "+n.toLocaleString("en-IN")+" vouchers will be deleted permanently."))return;
@@ -2352,7 +2362,7 @@ function ensureSettings(){if(!S.settings)S.settings={};const d={tiles:{sales:1,p
  for(const k in d)if(S.settings[k]===undefined)S.settings[k]=d[k];
  if(!S.bankLines)S.bankLines=[];if(!S.modules)S.modules={};return S.settings}
 function markUsed(f){ensureSettings();S.settings.used[f]=1}
-function canDo(action){ensureSettings();const users=(S.modules.users||[]);const u=users.find(x=>x.name===S.settings.currentUser);
+function canDo(action){if(onlineViewOnly())return action==="view";ensureSettings();const users=(S.modules.users||[]);const u=users.find(x=>x.name===S.settings.currentUser);
  if(!u)return true;if(u.role==="Admin")return true;if(u.role==="Viewer")return action==="view";
  if(u.role==="Data Entry")return action!=="delete";return true}
 function customVoucherTypes(){return (S.modules.voucherTypes||[]).map(x=>x.name)}
@@ -2547,7 +2557,7 @@ function viewBankRec(){ensureSettings();const bal=ledgerBalances("0000-01-01",pe
  <td class="r">${fmt(v.entries.filter(e=>banks.includes(e.ledger)).reduce((s,e)=>s-e.amount,0))}</td></tr>`).join("")}</table>`
  :'<p class="muted">All bank entries in period are cleared.</p>'}</div>`}
 function toggleCleared(id,on){const v=findVoucher(id);if(v){v.cleared=on;save();setTimeout(()=>go("bankrec"),200)}}
-async function importBankStatement(){markUsed("bankimport");const bank=$("bankSel").value;
+async function importBankStatement(){if(onlineViewBlock())return;markUsed("bankimport");const bank=$("bankSel").value;
  if(!bank)return alert("Create/select a bank ledger first.");
  let text=$("bankPaste").value.trim();const f=$("bankFile").files[0];
  if(f)text=await f.text();if(!text)return alert("Select a CSV file or paste statement rows.");
@@ -2568,7 +2578,7 @@ function createVoucherFromBank(lineId){const l=S.bankLines.find(x=>x.id===lineId
  <label>Counter Ledger<select id="bankCounter" class="inp">${ledgerOptions("")}</select></label>
  <p class="row mt"><button class="btn" onclick="saveVoucherFromBank('${l.id}')">Create ${l.amount>0?"Receipt":"Payment"}</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function saveVoucherFromBank(lineId){const l=S.bankLines.find(x=>x.id===lineId),counter=$("bankCounter").value;
+function saveVoucherFromBank(lineId){if(onlineViewBlock())return;const l=S.bankLines.find(x=>x.id===lineId),counter=$("bankCounter").value;
  if(!counter)return alert("Select counter ledger.");const amt=Math.abs(l.amount);
  const entries=l.amount>0?[{ledger:l.bankLedger,amount:-amt,bills:[]},{ledger:counter,amount:amt,bills:[]}]
   :[{ledger:counter,amount:-amt,bills:[]},{ledger:l.bankLedger,amount:amt,bills:[]}];
@@ -2755,7 +2765,7 @@ async function driveRestoreConfirm(){if(!_driveRestore)return;
   <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
   _driveRestore.data=data;_driveRestore.target=target;
  }catch(e){alert(e.message)}}
-async function driveRestoreApply(){if(!_driveRestore||!_driveRestore.data)return;
+async function driveRestoreApply(){if(onlineViewBlock())return;if(!_driveRestore||!_driveRestore.data)return;
  const target=_driveRestore.target,state=Object.assign(blankState(),_driveRestore.data.state);
  const ok=await idbSet(target,state);if(!ok)return alert("Restore failed — data could not be saved.");
  _driveRestore=null;closeModal();
@@ -2772,7 +2782,7 @@ function exportJSONExchange(){const list=S.vouchers.filter(v=>v.date>=period.fro
  download(company.replace(/\s+/g,"-")+"-Exchange-"+period.from+"-"+period.to+".json",
  JSON.stringify({app:"Sheba Apex",format:"json-exchange",company,period,groups:S.groups,ledgers:S.ledgers,stock:S.stock,vouchers:list}),
  "application/json");audit("Export JSON",list.length+" vouchers");save()}
-async function importJSONExchange(input){const f=input.files[0];if(!f)return;
+async function importJSONExchange(input){if(onlineViewBlock()){input.value="";return}const f=input.files[0];if(!f)return;
  try{const d=JSON.parse(await f.text());if(!d.ledgers)throw new Error("not a Sheba JSON exchange file");
   if(!confirm("Import JSON into "+company+"? Existing masters update, duplicate vouchers skip."))return;
   Object.assign(S.groups,d.groups||{});Object.assign(S.ledgers,d.ledgers||{});Object.assign(S.stock,d.stock||{});
@@ -2791,7 +2801,7 @@ function exportExcelCSV(){const rng=(view==="daybook"&&dbFilter.from)?dbFilter:p
  rows.push(["","","","Total",td,tc]);
  const csv="Date,Particulars,Vch Type,Vch No.,Debit Amount,Credit Amount\n"+rows.map(row=>row.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(",")).join("\n");
  download(company.replace(/\s+/g,"-")+"-DayBook.csv",csv,"text/csv");audit("Export Excel CSV",list.length+" vouchers");save()}
-async function importLedgersCSV(input){const f=input.files[0];if(!f)return;
+async function importLedgersCSV(input){if(onlineViewBlock()){input.value="";return}const f=input.files[0];if(!f)return;
  try{const rows=(await f.text()).split(/\r?\n/).filter(r=>r.trim());let n=0;
   for(let i=1;i<rows.length;i++){const c=splitCSVLine(rows[i]);if(!c[0])continue;
    S.ledgers[c[0]]={name:c[0],parent:c[1]||"Sundry Debtors",opening:num(c[2])};n++}
@@ -3057,7 +3067,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.87";
+const APP_VERSION="2.8.88";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -3272,7 +3282,7 @@ function voucherTypePopup(){stripTitle("Change Voucher Type",company);
  <div class="vtrow" onclick="closeModal();viewStockAlter()"><span>Physical Stock</span><span>Ctrl+F7</span></div>
  <div class="vtrow" onclick="closeModal();voucherForm('Journal')"><span>Stock Journal</span><span>Alt+F7</span></div>
  </div></div></div>`)}
-function createVoucherType(){const n=prompt("Voucher Type Name:");if(!n||!n.trim())return;
+function createVoucherType(){if(onlineViewBlock())return;const n=prompt("Voucher Type Name:");if(!n||!n.trim())return;
  ensureSettings();if(!S.modules.voucherTypes)S.modules.voucherTypes=[];
  S.modules.voucherTypes.push({name:n.trim()});save();voucherTypePopup();
  toast("Voucher type created: "+n.trim())}
@@ -8055,8 +8065,8 @@ async function olLogin(email,pass){const r=await fetch(SYNC_URL+"/auth/v1/token?
 function olSetStatus(s){olStatus=s;olRenderChip()}
 function olRenderChip(){try{let el=document.getElementById("olChip");const strip=document.querySelector(".gwstrip");
  if(!strip)return;if(!el){el=document.createElement("span");el.id="olChip";el.className="upd";el.style.display="";el.onclick=()=>olModal();strip.insertBefore(el,strip.querySelector(".x"))}
- const q=olMeta?olMeta.queue.length:0;
- el.textContent="☁ "+(olMeta&&olMeta.enabled?olStatus:"Online SeaWave")+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olFmtSyncTime(olMeta.lastSync):"");
+ const q=olViewOnly()?0:(olMeta?olMeta.queue.length:0);
+ el.textContent="☁ "+(olViewOnly()?"Online View Only (2025 + 2026)":(olMeta&&olMeta.enabled?olStatus:"Online SeaWave"))+(q?" • "+q+" pending":"")+(olMeta&&olMeta.lastSync?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online SeaWave (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
 let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
@@ -8378,7 +8388,7 @@ function olDupModal(){
  <p class="row mt"><button class="btn2" onclick="backupJSON()">Download Backup First</button>
  <button class="btn" onclick="olDupDelete()">Delete Duplicate Copies Only</button>
  <button class="btn2" onclick="olModal()">Back</button></p></div>`)}
-async function olDupDelete(){
+async function olDupDelete(){if(olViewOnly())return alert("Online View Only mode is ON — delete is off on this PC.");
  const dup=olFindDuplicates(olDupScopeVouchers());
  if(!dup.extras.length){toast("No duplicates left");olModal();return}
  if(!confirm("Delete "+dup.extras.length+" duplicate copy/copies only?\n\nOne copy of every voucher will stay. Cash after cleanup: "+fmt(olCashDr(S,dup.extraIds))+" Dr."))return;
@@ -8439,7 +8449,7 @@ async function deleteVouchersByDateModal(date){
 function deleteVouchersByDatePreview(){
  const el=document.getElementById("delDate");if(!el||!el.value)return;
  document.getElementById("delDateBody").innerHTML=olDeleteByDateHtml(el.value)}
-async function deleteVouchersByDateConfirm(date){
+async function deleteVouchersByDateConfirm(date){if(olViewOnly())return alert("Online View Only mode is ON — delete is off on this PC.");
  const pv=olDeleteByDatePreview(date);
  if(!pv.list.length){toast("No vouchers on "+date);return}
  if(!confirm("Delete ALL "+pv.list.length+" voucher(s) of "+date+" from this PC and online?\n\nCash after delete: "+fmt(pv.cashAfter)+" Dr.\nOther dates will stay. Take a Backup first if needed."))return;
@@ -8530,7 +8540,44 @@ function olReadTicks(cls){
  try{const els=[...document.querySelectorAll("."+cls)];
   if(!els.length)return null;
   return olNormYears(els.filter(e=>e.checked).map(e=>e.value))}catch(e){return null}}
+/* v2.8.88 Online View Only: Sync Now = Supabase theke 2025+2026
+   download kore view REPLACE. Local purono voucher merge hoy na,
+   push/conflict/pending kichui na. Entry off (main script guard). */
+function olViewOnly(){try{return localStorage.getItem("sap-online-view-only")==="1"}catch(e){return false}}
+async function olSetViewOnly(on){
+ try{if(on)localStorage.setItem("sap-online-view-only","1");else localStorage.removeItem("sap-online-view-only")}catch(e){}
+ if(!olMeta)await olLoadMeta();
+ olConflicts=[];if(olMeta){olMeta.queue=[];olMeta.conflicts=[];await olSaveMeta()}
+ closeModal();await loadCompany();
+ olSetStatus(on?"Online View Only (2025 + 2026)":"Manual sync — press Sync Now");
+ toast(on?"Online View Only ON — press Sync Now to download the online hisab (2025 + 2026). Entry is off on this PC."
+        :"Online View Only OFF — this PC local hisab is back.")}
+async function olViewDownload(){
+ if(!(await olEnsureToken())){olSetStatus("Login needed");olModal();return}
+ olBusy=true;_olCancel=false;olSetStatus("Downloading online view…");olProgress="Downloading online view…";olRenderProgress();
+ try{const years=olDefaultYears(),ySet=new Set(years);const rows=[];let offset=0;
+  for(;;){const page=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&deleted=eq.false&order=entity_id.asc&limit=1000&offset="+offset+"&select=entity_id,kind,entity_key,year,data,hash,version,deleted,updated_at");
+   rows.push(...page);olProgress="Downloading "+rows.length.toLocaleString()+" records…";olRenderProgress();
+   if(page.length<1000)break;offset+=1000}
+  if(!rows.length)throw new Error("No online data for "+company+". Upload from the office PC first.");
+  const viewRows=rows.filter(r=>r.kind!=="voucher"||ySet.has(r.year||olYearOf(r.data)));
+  const st=olStateFromEntities(viewRows);
+  st.vouchers=st.vouchers.filter(v=>ySet.has(olYearOf(v)));
+  const t=olTrial(st);
+  S=st;ensureSettings();
+  await idbSet(company+"::online-view",S);
+  if(!olMeta)await olLoadMeta();
+  olMeta.enabled=true;olMeta.queue=[];olConflicts=[];olMeta.conflicts=[];
+  olMeta.uploadedYears=years;olMeta.selectedYears=years;
+  olMeta.lastSync=olNow();await olSaveMeta();try{remClear()}catch(e){}
+  olSetStatus("Online View Only (2025 + 2026)");
+  go("gateway");
+  toast("Online view updated — "+years.join(" + ")+", "+st.vouchers.length.toLocaleString()+" vouchers. Trial Dr "+fmt(t.dr)+" / Cr "+fmt(t.cr)+".");
+ }catch(e){olSetStatus("Online View Only (2025 + 2026)");
+  alert("Online view download failed: "+e.message+"\nThe previous online view (if any) is still shown. Nothing local was changed.")}
+ finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olSyncNow(quiet,opts){if(olBusy)return;
+ if(olViewOnly())return olViewDownload();
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
  try{const applied=await olPull(false,!quiet); /* tombstone age: duplicate copy sore gele checking-e porbe na */
@@ -8550,7 +8597,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
  }catch(e){olSetStatus(_olCancel?"Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
-async function olUploadFull(selectedArg){if(olBusy)return;if(!olToken())return olModal();
+async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC. Sync Now only downloads the online view.");if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
  if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years need no tick or re-upload — press Sync Now for changes.");return}
  await olRefreshOnlineYears();
@@ -8756,7 +8803,7 @@ async function olCleanupOnlineOldYears(){
 async function olMaybeArchive(){try{if(!olMeta||!olMeta.enabled||!olStorage)return false;
  if(!olShouldArchive(olStorage.totalBytes))return false; /* 400MB cross na korle kichu sorbe na */
  return await olArchiveOldYears(false)}catch(e){return false}}
-async function olArchiveOldYears(manual){
+async function olArchiveOldYears(manual){if(olViewOnly())throw new Error("Online View Only mode is ON — archive is off on this PC (office PC only).");
  const sc=olScopedState(S),years=sc.pre.oldYears,keep=sc.years;
  if(manual&&olStorage&&olMB(olStorage.totalBytes)>OL_ARCHIVE_MB&&!years.length){
   alert("Storage is over 400 MB but all local years are ticked online. Untick older years, then Full Archive to Drive will remove them from Supabase after the Drive archive is verified.");}
@@ -8781,7 +8828,7 @@ async function olRestoreArchivePick(input){const f=input.files[0];input.value=""
  <p class="row mt"><button class="btn" onclick="olRestoreArchiveApply()">Restore (merge)</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
  window._olArchiveRestore={text,head,fileName:f.name||""}}
-async function olRestoreArchiveApply(){const r=window._olArchiveRestore;if(!r)return;
+async function olRestoreArchiveApply(){if(olViewOnly())return alert("Online View Only mode is ON — restore is off on this PC.");const r=window._olArchiveRestore;if(!r)return;
  try{const{data}=await driveDecryptBackup(r.text,document.getElementById("olResPw").value);
   const st=data.state;let added=0;const have=new Set(S.vouchers.map(v=>v.id));
   const addedV=[];
@@ -8858,7 +8905,12 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  openModal(`<h2>Online SeaWave (Supabase)</h2><div id="olBody">
  <p><b>${esc(company)}</b> • Status: <b>${esc(olMeta.enabled?olStatus:"Not uploaded yet")}</b>
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
- • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
+ • Pending: <b>${olViewOnly()?0:olMeta.queue.length.toLocaleString()}</b></p>
+ <p style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:${olViewOnly()?"#e8f6f7":"#fff"}">
+ <label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-size:15px">
+ <input type="checkbox" ${olViewOnly()?"checked":""} onchange="olSetViewOnly(this.checked)" style="width:20px;height:20px;accent-color:#0e7c86">
+ <b>Online View Only (home / anywhere)</b></label>
+ <span class="muted">When ON, this PC shows only the Supabase online hisab (<b>2025 + 2026</b>). Old local hisab is not merged, no conflict/pending, entry/edit stays off. Press <b>Sync Now</b> to download and replace the view. Keep OFF on the office PC.</span></p>
  <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> sync only when you press <b>Sync Now</b> (auto sync is off); re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues on this PC; press Sync Now when internet returns.</p>
  <p class="row"><b>Upload years:</b>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
@@ -8879,14 +8931,14 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${(()=>{try{const dup=olFindDuplicates(olDupScopeVouchers());
    return dup.extras.length?`<div class="warn"><b>${dup.extras.length.toLocaleString()} duplicate voucher copy/copies found</b> (${dup.groups.length.toLocaleString()} vouchers double). Preview and delete only the extra copies.</div>`:""}catch(e){return""}})()}
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
- <button class="btn2" onclick="olSyncNow(false)">Sync Now</button>
+ <button class="btn2" onclick="olSyncNow(false)">${olViewOnly()?"Sync Now (Download Online View)":"Sync Now"}</button>
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
  <button class="btn2" onclick="closeModal()">Close</button></p>
  <input type="file" id="olArchiveFile" accept=".apexbackup" hidden onchange="olRestoreArchivePick(this)">
- ${olConflicts.length?`<div class="warn"><b>${olConflicts.length} conflict(s):</b> the same record changed on two PCs. Choose which one stays.
+ ${!olViewOnly()&&olConflicts.length?`<div class="warn"><b>${olConflicts.length} conflict(s):</b> the same record changed on two PCs. Choose which one stays.
  ${olConflicts.map(c=>`<p>${esc(c.entity_id)}<br>
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',true)">Keep this PC version</button>
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',false)">Take online version</button></p>`).join("")}</div>`:""}
@@ -8925,14 +8977,14 @@ setInterval(()=>{try{remCheck()}catch(e){}},60000);
 window.__remClear=remClear;window.__remMarkDirty=remMarkDirty;
 window.__rem={remCheck,remMarkDirty,remClear,remLoad,REM_MS,setReady:t=>{_remReadyAt=t}};
 /* ---- hooks ---- */
-const _olSave=save;save=function(){_olSave();if(!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}};
-const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}return r};
+const _olSave=save;save=function(){_olSave();if(!olViewOnly()&&!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}};
+const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!olViewOnly()&&!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- olSetStatus(olMeta.enabled?"Manual sync — press Sync Now":"Offline")}catch(e){}};
+ olSetStatus(olViewOnly()?"Online View Only (2025 + 2026)":olMeta.enabled?"Manual sync — press Sync Now":"Offline")}catch(e){}};
 window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled)olSetStatus("Manual sync — press Sync Now")});
 window.addEventListener("offline",()=>olSetStatus("Offline — manual sync only"));
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
-window.olSyncNow=olSyncNow;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.OL_SQL=OL_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
@@ -8943,7 +8995,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
+ olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Manual sync — press Sync Now":"Offline")})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
