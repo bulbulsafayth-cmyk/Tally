@@ -562,6 +562,31 @@ function periodMovement(from,to){const mv={};for(const v of S.vouchers){if(v.can
  for(const e of v.entries)mv[e.ledger]=(mv[e.ledger]||0)+(+e.amount||0)}return mv}
 function netProfit(from,to){const mv=periodMovement(from,to);let p=0;
  for(const n in mv){const l=S.ledgers[n];if(l&&["income","expense"].includes(classify(l)))p+=mv[n]}return p}
+/* v2.8.73 Trial Balance period fix: prior day must be calendar arithmetic
+   on the date string. new Date(from+"T00:00:00") is Dhaka midnight, and
+   toISOString() (UTC) shifted it one more day back, so the day before the
+   period (e.g. 30-Nov for a 1-Dec period) dropped out of Profit & Loss A/c
+   opening and Debit/Credit differed by that day's net profit. */
+function prevDayStr(s){const q=String(s).split("-");
+ return new Date(Date.UTC(+q[0],+q[1]-1,+q[2]-1)).toISOString().slice(0,10)}
+/* Profit & Loss A/c opening balance as on a date: income/expense ledger
+   opening balances plus all income/expense movement up to that date. */
+function plOpeningBalance(to){let p=netProfit('0000-01-01',to);
+ for(const n in S.ledgers){const c=classify(S.ledgers[n]);
+  if(c==='income'||c==='expense')p+=+S.ledgers[n].opening||0}return p}
+/* Tally period Trial Balance (verified vs Tally 1-Jan-2026 to 24-Dec-2026,
+   Grand Total Dr=Cr 82,14,44,690.79): balance-sheet groups show closing
+   balances gross Debit/Credit, income/expense groups show period movement
+   gross, Current Assets includes Opening Stock (stock value the day
+   before the period), and Profit & Loss A/c is its opening balance:
+   prior income/expense + opening stock + the old Profit & Loss A/c
+   ledger balance. Closing stock does not enter the Trial Balance. */
+function stockValueAsOn(date){try{return Object.values(stkItems(date))
+ .reduce((t,i)=>t+(+i.value||0),0)}catch(e){return 0}}
+function ledgerBalanceAsOn(name,to){const l=S.ledgers[name];
+ let b=l?+l.opening||0:0;
+ for(const v of S.vouchers){if(v.cancelled||v.optional||v.date>to)continue;
+  for(const e of(v.entries||[]))if(e.ledger===name)b+=+e.amount||0}return b}
 function balText(b){return fmt(Math.abs(b))+(b<0?' <span class="dr">Dr</span>':b>0?' <span class="cr">Cr</span>':"")}
 function outstandingBills(){const bills={};
  for(const v of S.vouchers){if(v.cancelled||v.optional)continue;for(const e of v.entries)for(const b of(e.bills||[])){
@@ -1401,18 +1426,21 @@ function viewTrial(){
  const closing=ledgerBalances('0000-01-01',period.to);
  const mv=periodMovement(period.from,period.to);
  const rows=[];
- for(const n in closing){const l=S.ledgers[n];if(!l)continue;const c=classify(l);
+ for(const n in closing){const l=S.ledgers[n];if(!l)continue;
+  if(n==='Profit & Loss A/c')continue;
+  const c=classify(l);
   const bal=(c==='income'||c==='expense')?(mv[n]||0):closing[n];
   if(Math.abs(bal)>0.005)rows.push({name:n,bal:bal,group:l.parent})}
- const priorEnd=new Date(period.from+"T00:00:00");priorEnd.setDate(priorEnd.getDate()-1);
- const retained=netProfit('0000-01-01',priorEnd.toISOString().slice(0,10));
+ const prior=prevDayStr(period.from),openStock=stockValueAsOn(prior);
+ if(Math.abs(openStock)>0.005)rows.push({name:'Stock-in-Hand',bal:-openStock,group:'Stock-in-Hand'});
+ const retained=plOpeningBalance(prior)+openStock+ledgerBalanceAsOn('Profit & Loss A/c',period.to);
  if(Math.abs(retained)>0.005)rows.push({name:'Profit & Loss A/c',bal:retained,group:'Profit & Loss A/c'});
- _selRow=0;_primeTable('Trial Balance','As on '+period.to,rows,'Grand Total',period.from,period.to)}
+ _selRow=0;_primeTable('Trial Balance','As on '+period.to,rows,'Grand Total',period.from,period.to,true)}
 function viewBS(){const bal=ledgerBalances("0000-01-01",period.to);const assets=[],liabs=[];
  for(const n in bal){if(Math.abs(bal[n])<0.005)continue;const l=S.ledgers[n];if(!l)continue;const c=classify(l);
   if(c==="asset")assets.push({name:n,bal:bal[n],group:l.parent});
   if(c==="liability")liabs.push({name:n,bal:bal[n],group:l.parent})}
- const retained=netProfit("0000-01-01",period.to);
+ const retained=plOpeningBalance(period.to);
  if(Math.abs(retained)>0.005)liabs.push({name:"Profit & Loss A/c (retained)",bal:retained,group:""});
  const aTot=assets.reduce((s,r)=>s-r.bal,0),lTot=liabs.reduce((s,r)=>s+r.bal,0);
  $("main").innerHTML=head("Balance Sheet","As on "+period.to)+`
@@ -2860,7 +2888,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.72";
+const APP_VERSION="2.8.73";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -3488,14 +3516,13 @@ function stkMonths(){const out=[];const d=new Date(period.from+"T00:00:00");
  for(let i=0;i<12;i++){const y=d.getFullYear(),m=d.getMonth();
   out.push({key:y+"-"+String(m+1).padStart(2,"0"),label:M[m],
    from:y+"-"+String(m+1).padStart(2,"0")+"-01",
-   to:new Date(y,m+1,0).toISOString().slice(0,10)});
+   to:new Date(Date.UTC(y,m+1,0)).toISOString().slice(0,10)});
   d.setMonth(m+1)}
  return out}
 function stkItemAsOn(name,asOn){const it=stkItems(asOn)[name];
  return it?{qty:it.qty,value:it.value}:{qty:0,value:0}}
 function stkMonthlyData(name){const months=stkMonths();
- const before=new Date(period.from+"T00:00:00");before.setDate(before.getDate()-1);
- const opening=stkItemAsOn(name,before.toISOString().slice(0,10));
+ const opening=stkItemAsOn(name,prevDayStr(period.from));
  const movs=stockMovements(name);let prevQ=opening.qty,prevV=opening.value;
  const rows=months.map(mo=>{let iq=0,iv=0,oq=0;
   for(const m of movs)if(m.v.date>=mo.from&&m.v.date<=mo.to&&m.v.date>=period.from&&m.v.date<=period.to){
@@ -3709,13 +3736,18 @@ function _filterRows(){const q=prompt('Filter Particulars');if(q===null)return;
 function _groupRows(rows){const g={};rows.forEach(r=>{const k=_primaryGroup(r.group);(g[k]=g[k]||[]).push(r)});
  return Object.keys(g).sort((a,b)=>{const ia=_ERP_ORDER.indexOf(a),ib=_ERP_ORDER.indexOf(b);
   return (ia<0?99:ia)-(ib<0?99:ib)||a.localeCompare(b)})
-  .map(k=>({group:k,bal:g[k].reduce((s,r)=>s+r.bal,0),ledgers:g[k].sort((a,b)=>a.name.localeCompare(b.name))}))}
-function _primeTable(title,sub,rows,totalLabel,from,to){
- _lastRender=()=>_primeTable(title,sub,rows,totalLabel,from,to);
+  .map(k=>({group:k,bal:g[k].reduce((s,r)=>s+r.bal,0),
+  dr:g[k].reduce((s,r)=>s+(r.bal<0?-r.bal:0),0),cr:g[k].reduce((s,r)=>s+(r.bal>0?r.bal:0),0),
+  ledgers:g[k].sort((a,b)=>a.name.localeCompare(b.name))}))}
+function _primeTable(title,sub,rows,totalLabel,from,to,gross){
+ _lastRender=()=>_primeTable(title,sub,rows,totalLabel,from,to,gross);
  stripTitle(title,company);
- const groups=_groupRows(rows);let dr=0,cr=0;rows.forEach(r=>r.bal<0?dr+=-r.bal:cr+=r.bal);
+ const groups=_groupRows(rows);let dr=0,cr=0;
+ if(gross)rows.forEach(r=>r.bal<0?dr+=-r.bal:cr+=r.bal);
+ else groups.forEach(g=>g.bal<0?dr+=-g.bal:cr+=g.bal);
  let body='';groups.forEach(g=>{
-  body+=`<tr class="prow" tabindex="0" data-act="group" data-g="${esc(g.group)}"><td><b>${esc(g.group)}</b></td><td class="r" style="width:180px">${g.bal<0?fmt(-g.bal):''}</td><td class="r" style="width:180px">${g.bal>0?fmt(g.bal):''}</td></tr>`;
+  const gd=gross?g.dr:(g.bal<0?-g.bal:0),gc=gross?g.cr:(g.bal>0?g.bal:0);
+  body+=`<tr class="prow" tabindex="0" data-act="group" data-g="${esc(g.group)}"><td><b>${esc(g.group)}</b></td><td class="r" style="width:180px">${gd?fmt(gd):''}</td><td class="r" style="width:180px">${gc?fmt(gc):''}</td></tr>`;
   if(_detailed)g.ledgers.forEach(r=>{body+=`<tr class="prow" tabindex="0" data-act="ledger" data-n="${esc(r.name)}"><td style="padding-left:28px">${esc(r.name)}</td><td class="r">${r.bal<0?fmt(-r.bal):''}</td><td class="r">${r.bal>0?fmt(r.bal):''}</td></tr>`})});
  $("main").innerHTML=_erpShell(title,company.toUpperCase(),from,to,
   `<table class="erp-tbl prime-tbl"><tbody>${body}</tbody></table>`,_erpGrand(dr,cr));
@@ -3760,23 +3792,28 @@ function viewTrial(){
  const closing=ledgerBalances('0000-01-01',period.to);
  const mv=periodMovement(period.from,period.to);
  const rows=[];
- for(const n in closing){const l=S.ledgers[n];if(!l)continue;const c=classify(l);
+ for(const n in closing){const l=S.ledgers[n];if(!l)continue;
+  if(n==='Profit & Loss A/c')continue;
+  const c=classify(l);
   const bal=(c==='income'||c==='expense')?(mv[n]||0):closing[n];
   if(Math.abs(bal)>0.005)rows.push({name:n,bal:bal,group:l.parent})}
- const priorEnd=new Date(period.from+"T00:00:00");priorEnd.setDate(priorEnd.getDate()-1);
- const retained=netProfit('0000-01-01',priorEnd.toISOString().slice(0,10));
+ const prior=prevDayStr(period.from),openStock=stockValueAsOn(prior);
+ if(Math.abs(openStock)>0.005)rows.push({name:'Stock-in-Hand',bal:-openStock,group:'Stock-in-Hand'});
+ const retained=plOpeningBalance(prior)+openStock+ledgerBalanceAsOn('Profit & Loss A/c',period.to);
  if(Math.abs(retained)>0.005)rows.push({name:'Profit & Loss A/c',bal:retained,group:'Profit & Loss A/c'});
- _selRow=0;_primeTable('Trial Balance','As on '+period.to,rows,'Grand Total',period.from,period.to)}
+ _selRow=0;_primeTable('Trial Balance','As on '+period.to,rows,'Grand Total',period.from,period.to,true)}
 function viewBS(){const bal=ledgerBalances('0000-01-01',period.to);const rows=[];
- for(const n in bal){if(Math.abs(bal[n])<0.005)continue;const l=S.ledgers[n];if(!l)continue;
+ for(const n in bal){if(Math.abs(bal[n])<0.005||n==='Profit & Loss A/c')continue;const l=S.ledgers[n];if(!l)continue;
   const c=classify(l);if(c==='asset'||c==='liability')rows.push({name:n,bal:bal[n],group:l.parent})}
- const retained=netProfit('0000-01-01',period.to);
+ const closeStock=stockValueAsOn(period.to);
+ if(Math.abs(closeStock)>0.005)rows.push({name:'Stock-in-Hand',bal:-closeStock,group:'Stock-in-Hand'});
+ const retained=plOpeningBalance(period.to)+closeStock+ledgerBalanceAsOn('Profit & Loss A/c',period.to);
  if(Math.abs(retained)>0.005)rows.push({name:'Profit & Loss A/c',bal:retained,group:'Profit & Loss A/c'});
  _selRow=0;_primeTable('Balance Sheet','As on '+period.to,rows,'Grand Total',period.from,period.to)}
 function viewPL(){const mv=periodMovement(period.from,period.to);const rows=[];
  for(const n in mv){const l=S.ledgers[n];if(!l)continue;const c=classify(l);
   if(c==='income'||c==='expense')rows.push({name:n,bal:mv[n],group:l.parent})}
- _selRow=0;_primeTable('Profit & Loss A/c',period.from+' to '+period.to,rows,'Grand Total',period.from,period.to)}
+ _selRow=0;_primeTable('Profit & Loss A/c',period.from+' to '+period.to,rows,'Grand Total',period.from,period.to,true)}
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&(e.key==='g'||e.key==='G')){e.preventDefault();openGoTo();return}
  if(e.altKey&&e.key==='F2'){e.preventDefault();periodModal();return}
