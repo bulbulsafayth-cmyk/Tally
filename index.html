@@ -3081,21 +3081,73 @@ function handleSeqKey(e){
  return false}
 loadCompany();
 
-/* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.93";
+/* Update prompt (v2.8.94, Afia): new version thakle "New version
+   available" + Update button dekhabe; Update na chaple purono version-ei
+   cholbe (auto reload na, entry majhkhane noshto hobe na). Data
+   IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
+const APP_VERSION="2.8.94";
+const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
-async function checkForUpdate(manual){
-  if(window.shebaUpdater&&window.shebaUpdater.check){
-    if(manual!==false)toast("Checking for update...");
-    try{const r=await window.shebaUpdater.check();
-      if(r&&r.status==="updated")toast("Updated to v"+r.version+" — reloading...");
-      else if(r&&r.status==="current")toast("You are on the latest version (v"+r.version+")");
-      else if(r&&r.status==="offline")toast("No internet — working offline on v"+r.version);
-      else toast("Update check: "+((r&&r.message)||"please try again"));
-    }catch(e){toast("Update check failed — working offline")}
-  }else if(manual!==false){toast("Refresh: reopen the Windows app to auto-update")}
+function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
+  for(let i=0;i<3;i++){if((pa[i]||0)!==(pb[i]||0))return(pa[i]||0)-(pb[i]||0)}return 0}
+let _updAvail=null,_updBusy=false;
+function hideUpdatePrompt(){const el=document.getElementById("updPrompt");if(el)el.remove()}
+function showUpdatePrompt(ver){
+  _updAvail=ver;hideUpdatePrompt();
+  const ub=$("updateBtn");if(ub){ub.style.display="";ub.innerHTML="&#8635; New version v"+ver+" — Update"}
+  const d=document.createElement("div");d.id="updPrompt";d.className="noprint";
+  d.setAttribute("role","alert");
+  d.style.cssText="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99990;background:#0b3d66;color:#fff;padding:12px 16px;border-radius:12px;font-size:14px;box-shadow:0 10px 32px rgba(0,0,0,.35);display:flex;align-items:center;gap:14px;max-width:94vw;flex-wrap:wrap;justify-content:center";
+  d.innerHTML='<span><b>New version available</b> — v'+ver+' <span style="opacity:.75">(you are on v'+APP_VERSION+')</span></span>'
+    +'<button id="updNowBtn" style="background:#14b8a6;color:#fff;border:0;border-radius:8px;padding:8px 20px;font-size:14px;font-weight:700;cursor:pointer">Update</button>'
+    +'<button id="updLaterBtn" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.55);border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer">Later</button>';
+  document.body.appendChild(d);
+  document.getElementById("updNowBtn").onclick=()=>applyUpdate();
+  document.getElementById("updLaterBtn").onclick=()=>{try{sessionStorage.setItem("sap-upd-dismissed",ver)}catch(e){}hideUpdatePrompt()};
 }
-window.addEventListener("load",()=>setTimeout(()=>checkForUpdate(false),2500));
+async function applyUpdate(){
+  if(_updBusy)return;_updBusy=true;
+  const b=document.getElementById("updNowBtn");if(b){b.textContent="Updating...";b.disabled=true}
+  if(window.shebaUpdater&&window.shebaUpdater.check){
+    try{const r=await window.shebaUpdater.check();
+      if(r&&r.status==="updated"){toast("Updated to v"+r.version+" — reloading...");return}
+      _updBusy=false;if(b){b.textContent="Update";b.disabled=false}
+      toast(r&&r.status==="offline"?"No internet — please try again":"Update failed — please try again");
+    }catch(e){_updBusy=false;if(b){b.textContent="Update";b.disabled=false}toast("Update failed — please try again")}
+  }else{
+    toast("Updating to v"+(_updAvail||"")+" — reloading...");
+    const u=new URL(location.href);u.searchParams.set("v",_updAvail||APP_VERSION);u.searchParams.set("t",Date.now());
+    setTimeout(()=>location.replace(u.toString()),400);
+  }
+}
+async function checkForUpdate(manual){
+  if(manual!==false)toast("Checking for update...");
+  let meta=null;
+  try{const r=await fetch(UPDATE_VERSION_URL+"?t="+Date.now(),{cache:"no-store"});
+    if(r.ok)meta=await r.json()}catch(e){}
+  if(!meta||!meta.version){
+    /* version.json pora gelo na: Electron bridge thakle seta diye try,
+       na hole manual check-e offline message. Auto check chup thakbe. */
+    if(window.shebaUpdater&&window.shebaUpdater.check&&manual!==false){
+      try{const r=await window.shebaUpdater.check();
+        if(r&&r.status==="updated")toast("Updated to v"+r.version+" — reloading...");
+        else if(r&&r.status==="current")toast("You are on the latest version (v"+r.version+")");
+        else toast("No internet — working offline on v"+APP_VERSION);
+      }catch(e){toast("Update check failed — working offline")}
+    }else if(manual!==false)toast("No internet — working offline on v"+APP_VERSION);
+    return;
+  }
+  if(cmpAppVer(meta.version,APP_VERSION)>0){
+    let dismissed=null;try{dismissed=sessionStorage.getItem("sap-upd-dismissed")}catch(e){}
+    if(manual===false&&dismissed===meta.version)return;
+    showUpdatePrompt(meta.version);
+  }else{
+    hideUpdatePrompt();const ub=$("updateBtn");if(ub)ub.style.display="none";
+    if(manual!==false)toast("You are on the latest version (v"+APP_VERSION+")");
+  }
+}
+window.addEventListener("load",()=>{setTimeout(()=>checkForUpdate(false),7000);
+  setInterval(()=>checkForUpdate(false),30*60*1000)});
 
 /* ===== v2.2.0 Prime EDU layout & F2-F12 (own branding, no Tally logo) ===== */
 let curDateVal=localStorage.getItem("sap-current-date")||today();
