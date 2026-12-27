@@ -3372,7 +3372,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.9.6";
+const APP_VERSION="2.9.7";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -9026,7 +9026,13 @@ async function olViewDownload(){
   alert("Online view download failed: "+e.message+"\nThe previous online view (if any) is still shown. Nothing local was changed.")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olSyncNow(quiet,opts){if(olBusy)return;
- if(olMode()==="drive"){if(!quiet)olDriveViewPick();return}
+ /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
+    chaple Online View-te switch kore Supabase accounts download hobe.
+    Drive file kholar alada button ache, Sync Now kokhono hariye jabe na. */
+ if(olMode()==="drive"){if(quiet)return;
+  try{localStorage.setItem("sap-hisab-mode","online");localStorage.setItem("sap-online-view-only","1")}catch(e){}
+  try{await loadCompany()}catch(e){}
+  return olViewDownload()}
  if(olViewOnly())return olViewDownload();
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
@@ -9547,7 +9553,9 @@ async function olModal(){if(!olMeta)await olLoadMeta();
    <span style="display:flex;align-items:center;gap:8px;font-size:15px"><input type="radio" name="olHisabMode" value="${m}" ${olMode()===m?"checked":""} onchange="olSetMode('${m}')" style="width:19px;height:19px;accent-color:#0e7c86"><b>${t}</b></span>
    <span class="muted" style="display:block;margin-top:5px">${d}</span></label>`).join("")}
  </div>
- ${olMode()==="drive"?'<p class="row mt"><button class="btn2" onclick="olDriveViewPick()">Open Drive Backup File</button></p>':""}
+ <p class="row mt"><button class="btn" onclick="olSyncNow(false)">${olMode()==="local"?"Sync Now":"Sync Now (Download Online View)"}</button>
+ ${olMode()==="drive"?'<button class="btn2" onclick="olDriveViewPick()">Open Drive Backup File</button>':""}
+ <span class="muted">${olMode()==="local"?"Office PC: changes go online.":"Home PC: online accounts download here. No upload from this PC."}</span></p>
  </div>
  <p class="muted"><b>No year is ticked by default.</b> Tick only a new year to add it online. Years marked <b>Uploaded</b> sync only when you press <b>Sync Now</b> (auto sync is off); re-upload is blocked to prevent duplicates. Other years stay in Google Drive archive + this PC, with opening balance carry so Trial/ledger/stock stay correct. Lohagara / showrooms are separate companies. Without internet, entry continues on this PC; press Sync Now when internet returns.</p>
  <p class="row"><b>Upload years:</b>
@@ -9570,7 +9578,8 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${(()=>{try{const dup=olFindDuplicates(olDupScopeVouchers());
    return dup.extras.length?`<div class="warn"><b>${dup.extras.length.toLocaleString()} duplicate voucher copy/copies found</b> (${dup.groups.length.toLocaleString()} vouchers double). Preview and delete only the extra copies.</div>`:""}catch(e){return""}})()}
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
- <button class="btn2" onclick="olSyncNow(false)">${olMode()==="drive"?"Open Drive Backup File":olMode()==="online"?"Sync Now (Download Online View)":"Sync Now"}</button>
+ <button class="btn2" onclick="olSyncNow(false)">${olMode()==="local"?"Sync Now":"Sync Now (Download Online View)"}</button>
+ ${olMode()==="drive"?'<button class="btn2" onclick="olDriveViewPick()">Open Drive Backup File</button>':""}
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
  <p class="muted" style="margin-top:10px"><b>Update one part only (no vouchers):</b> Masters = groups + ledgers, Items = stock items + stock groups + godowns + units, RP = price list. For fresh online accounts, tick the year first (for example 2026), then upload the part.</p>
  <p class="row"><button class="btn2" onclick="olUploadPart('masters')">Upload Masters Only</button>
