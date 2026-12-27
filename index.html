@@ -3006,7 +3006,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.80";
+const APP_VERSION="2.8.81";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8086,6 +8086,7 @@ async function olPush(entities,deletedIds,force){
    heads=await olRemoteHeads(checkIds,(n,total,attempt)=>{olProgress="Checking online records "+n.toLocaleString()+" / "+total.toLocaleString()+(attempt?" — retry "+attempt+" …":" …");olRenderProgress()})}}
  const okEntities=[],okDeleted=[];
  for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
+  if(h&&h.deleted&&e.hash===base){delete olMeta.hashes[e.entity_id];continue}
   if(h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
   okEntities.push(e)}
  for(const id of deletedIds){const h=heads[id];const base=olMeta.hashes[id];
@@ -8116,7 +8117,7 @@ async function olPush(entities,deletedIds,force){
 function olAddConflict(entityId,localEntity,remoteHead){
  if(olConflicts.some(c=>c.entity_id===entityId))return;
  olConflicts.push({entity_id:entityId,localHash:localEntity?localEntity.hash:"deleted",remoteHash:remoteHead.hash,remoteVersion:remoteHead.version,at:olNow()})}
-async function olPull(full){
+async function olPull(full,sweepDeleted){
  /* v2.8.72: 91,552 tombstone pull-e age proti 1,000 page-e puro
     481k-voucher state saveNow hoto (92 bar) + voucher delete-e proti
     row-e puro array filter — app hang. Ekhon: page head shudhu,
@@ -8138,6 +8139,22 @@ async function olPull(full){
    olApplyRow(r)}
   if(delV.size){S.vouchers=S.vouchers.filter(v=>!delV.has(v.id));
    vchIndex.clear();S.vouchers.forEach((v,i)=>vchIndex.set(v.id,i))}};
+ /* v2.8.81: manual Sync Now-e tombstone sweep — lastPull cursor
+    periye geleo, base hash na thakleo (imported/pending copy),
+    online deleted record local theke sorbe, queue/conflict clear,
+    re-upload hobe na. Auto sync-e sweep na (halka thake). */
+ if(sweepDeleted){let soff=0;const tomb=[];
+  for(;;){if(_olCancel)throw new Error("Sync cancelled");
+   const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)+"&deleted=eq.true&order=entity_id.asc&limit=1000&offset="+soff+"&select=entity_id,kind,entity_key,version,deleted,updated_at",{timeout:30000});
+   tomb.push(...rows);if(rows.length<1000)break;soff+=1000}
+  if(tomb.length){const before=(S.vouchers||[]).length;
+   applyBulk(tomb);
+   const ids=new Set(tomb.map(r=>r.entity_id));
+   for(const r of tomb){delete olMeta.hashes[r.entity_id];olMeta.versions[r.entity_id]=r.version}
+   olMeta.queue=(olMeta.queue||[]).filter(id=>!ids.has(id));
+   for(let i=olConflicts.length-1;i>=0;i--)if(ids.has(olConflicts[i].entity_id))olConflicts.splice(i,1);
+   applied+=Math.max(0,before-(S.vouchers||[]).length);
+   if(applied){olSuppress=true;try{await saveNow()}finally{olSuppress=false}await olSaveMeta()}}}
  try{
   const localEntities=await olEntitiesAsync(S,olMeta.archivedYears); /* fresh: stale hash-e false conflict na */
   const localMap=new Map(localEntities.map(e=>[e.entity_id,e]));
@@ -8153,7 +8170,7 @@ async function olPull(full){
     const base=olMeta.hashes[r.entity_id];const local=localMap.get(r.entity_id);
     const localHash=local?local.hash:(base?"deleted":null);
     if(r.hash===base&&!r.deleted){olMeta.versions[r.entity_id]=r.version;continue}
-    if(r.deleted&&!base){olMeta.versions[r.entity_id]=r.version;continue}
+    if(r.deleted&&!base&&!local){olMeta.versions[r.entity_id]=r.version;continue}
     if(localHash===r.hash){if(r.deleted)delete olMeta.hashes[r.entity_id];else olMeta.hashes[r.entity_id]=r.hash;olMeta.versions[r.entity_id]=r.version;continue}
     if(localHash!==base&&localHash!==null&&!r.deleted){olAddConflict(r.entity_id,local,{hash:r.hash,version:r.version});continue}
     need.push(r)}
@@ -8374,7 +8391,7 @@ function olReadTicks(cls){
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
- try{const applied=await olPull(false); /* tombstone age: duplicate copy sore gele checking-e porbe na */
+ try{const applied=await olPull(false,!quiet); /* tombstone age: duplicate copy sore gele checking-e porbe na */
   const d=await olScan(true);
   const g=await olGuardScopeDeletes(d.deleted);
   const pushed=await olPush(d.changed,g.deletedIds,false);
