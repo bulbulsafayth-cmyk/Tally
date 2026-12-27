@@ -2263,7 +2263,7 @@ function download(name,content,type){const a=document.createElement("a");
 function backupJSON(){ensureSettings();S.settings.backup.last=new Date().toISOString();
  download("Apex-Backup-"+company.replace(/\s+/g,"-")+"-"+today()+".json",
  JSON.stringify({app:"Sheba Apex",company,exportedAt:new Date().toISOString(),state:S}),"application/json");
- audit("Backup",company);save();toast("Backup downloaded. Keep it in a safe place.")}
+ audit("Backup",company);save();if(window.__remClear)__remClear();toast("Backup downloaded. Keep it in a safe place.")}
 async function restoreJSON(input){const f=input.files[0];if(!f)return;
  try{const data=JSON.parse(await f.text());if(!data.state||!data.state.ledgers)throw new Error("bad file");
   if(!confirm("Restore will replace current "+company+" data. Continue?"))return;
@@ -2683,7 +2683,7 @@ async function driveRunBackup(manual){
   driveSaveCfg({last:new Date().toISOString(),lastAutoDate:dhakaNow().date,lastStatus:"Successful",lastError:"",lastSize:totalSize,lastFiles:written.map(w=>w.name)});
   audit("Google Drive Backup",written.map(w=>w.name).join(", ")+(pruned?" • old backups removed: "+pruned:""));save();
   toast("Backup Successful — "+when+" • "+written.length+" file(s) • "+(totalSize/1048576).toFixed(1)+" MB"+(cfg.folder?" • saved to Drive folder, Google Drive will upload it.":"."),8000);
-  if(window.olNotify)olNotify("Google Drive Backup Successful",when+" • "+written.length+" file(s) • "+(totalSize/1048576).toFixed(1)+" MB — "+written.map(w=>w.name).join(", "));
+  if(window.__remClear)__remClear();if(window.olNotify)olNotify("Google Drive Backup Successful",when+" • "+written.length+" file(s) • "+(totalSize/1048576).toFixed(1)+" MB — "+written.map(w=>w.name).join(", "));
   return true;
  }catch(e){
   const whenF=new Date().toLocaleString("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -3057,7 +3057,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.86";
+const APP_VERSION="2.8.87";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8544,7 +8544,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   if(applied||pushed.length){olProgress="Finishing sync — updating online status…";olRenderProgress(true);
    if(olMeta.enabled)await olUpdateCompanyMeta(olMeta._entities);
    await Promise.race([olRefreshStorage(),new Promise(r=>setTimeout(r,15000))])}
-  olMeta.lastSync=olNow();_olLastDataVer=_olVer();await olSaveMeta();
+  olMeta.lastSync=olNow();_olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
   olSetStatus(olConflicts.length?"Conflict — check Online SeaWave":"Online");
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
@@ -8900,9 +8900,33 @@ function olSetupSql(){openModal(`<h2>Online Setup SQL (one time)</h2>
  <p class="row mt"><button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('olSqlText').value);toast('SQL copied')">Copy SQL</button>
  <button class="btn2" onclick="download('apex-online-setup.sql',OL_SQL,'text/plain')">Download .sql</button>
  <button class="btn2" onclick="olModal()">Back</button></p>`)}
+
+/* v2.8.87 (Afia): sync/backup reminder — data input-er por proti
+   1 ghonta por por notify (in-app toast + Windows notification),
+   Sync Now ba Backup hole bondho. Auto sync hobe na, shudhu reminder. */
+const REM_KEY="sap-sync-reminder",REM_MS=3600000;
+let _remReadyAt=Date.now()+15000; /* load/heal save-e dirty hobe na */
+function remLoad(){try{return JSON.parse(localStorage.getItem(REM_KEY)||"null")||{}}catch(e){return{}}}
+function remSave(r){try{localStorage.setItem(REM_KEY,JSON.stringify(r))}catch(e){}}
+function remMarkDirty(){if(Date.now()<_remReadyAt)return;const r=remLoad();
+ if(!r.dirtySince){r.dirtySince=Date.now();r.lastReminded=0;remSave(r)}}
+function remClear(){remSave({})}
+function remCheck(now){now=now||Date.now();const r=remLoad();
+ if(!r.dirtySince)return false;
+ const base=Math.max(r.dirtySince,r.lastReminded||0);
+ if(now-base<REM_MS)return false;
+ r.lastReminded=now;remSave(r);
+ const hrs=Math.max(1,Math.round((now-r.dirtySince)/REM_MS));
+ const msg="Please Sync Now or take a Backup — new data was entered about "+hrs+" hour(s) ago and is not synced/backed up yet. (Y: Data → Online SeaWave → Sync Now)";
+ try{toast("Reminder: "+msg,12000)}catch(e){}
+ olNotify("SeaWave Accounting — Sync / Backup Reminder",msg);
+ return true}
+setInterval(()=>{try{remCheck()}catch(e){}},60000);
+window.__remClear=remClear;window.__remMarkDirty=remMarkDirty;
+window.__rem={remCheck,remMarkDirty,remClear,remLoad,REM_MS,setReady:t=>{_remReadyAt=t}};
 /* ---- hooks ---- */
-const _olSave=save;save=function(){_olSave();if(!_olApplying&&!olSuppress)olScheduleScan()};
-const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!_olApplying&&!olSuppress)olScheduleScan();return r};
+const _olSave=save;save=function(){_olSave();if(!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}};
+const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
  olSetStatus(olMeta.enabled?"Manual sync — press Sync Now":"Offline")}catch(e){}};
 window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled)olSetStatus("Manual sync — press Sync Now")});
