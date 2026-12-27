@@ -463,7 +463,7 @@ async function loadCompany(){const _mode=hisabMode();
   for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
   ensureSettings();$("compSub").textContent=company+"  •  "+(_mode==="drive"?"Drive View (read-only)":"Online View Only (2025 + 2026)");go("gateway");return}
  S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
- ensureSettings();try{healSyncLedgerNames()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
+ ensureSettings();try{healSyncLedgerNames()}catch(e){}try{if(healStockOpeningDoubleCount())save()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
 
 /* v2.8.74 heal (27 Dec Trial Balance vs Tally, 1-24 Dec):
    a) 24 Dec sync Expense created Ucbl/Palm/Top Pay as new Indirect
@@ -546,6 +546,50 @@ function healSyncLedgerNames(){
     r.amount-=sum}}}
  if(changed){audit('Sync heal v2.8.74',changed+' entries corrected (ledger names / TPP Discount)');save()}
  return changed}
+
+
+/* v2.9.0 Lohagara Trial Balance heal (27 Dec, diff 64,45,142.15):
+   Masters exported with closing/current stock as opening, then the full
+   voucher history was imported on top, so Opening Stock (Current Assets)
+   and Profit & Loss A/c both counted that stock twice. Detect it safely:
+   an item's Masters opening qty equals its net voucher movement qty
+   (all years, or up to the year before the latest) for most of the
+   opening value. Only then zero the duplicated opening (original kept
+   in _openingBeforeHeal). Genuine books-start opening does not match
+   net movement, so it stays untouched. */
+function healStockOpeningDoubleCount(){
+ try{
+  const items=Object.keys(S.stock||{}).filter(n=>{
+   const it=S.stock[n];return (+it.openingQty||0)>0||Math.abs(+it.openingValue||0)>0.005});
+  if(!items.length||!(S.vouchers||[]).length)return 0;
+  let latestYear="";
+  for(const v of S.vouchers)if((v.inventory||[]).length&&v.date>latestYear)latestYear=v.date.slice(0,4);
+  if(!latestYear)return 0;
+  const netAll={},netBefore={};let hasPrior=false;
+  for(const v of S.vouchers){if(v.cancelled)continue;
+   for(const i of(v.inventory||[])){if(!i.item)continue;
+    const dir=(+i.amount<0)?1:(+i.amount>0)?-1:
+     ((v.type==="Purchase"||v.type==="Receipt")?1:-1);
+    const q=dir*Math.abs(+i.qty||0);
+    netAll[i.item]=(netAll[i.item]||0)+q;
+    if(v.date.slice(0,4)<latestYear){netBefore[i.item]=(netBefore[i.item]||0)+q;hasPrior=true}}}
+  let totalVal=0,matchVal=0;const matched=[];
+  for(const n of items){const it=S.stock[n],oq=+it.openingQty||0;
+   const ov=Math.abs(+it.openingValue||0)||oq*Math.abs(+it.openingRate||0);
+   totalVal+=ov;if(oq<=0)continue;
+   const tol=Math.max(0.01,oq*0.01);
+   if(Math.abs(oq-(netAll[n]||0))<=tol||
+      (hasPrior&&Math.abs(oq-(netBefore[n]||0))<=tol)){matched.push(n);matchVal+=ov}}
+  if(!matched.length||totalVal<=0||matchVal/totalVal<0.7)return 0;
+  for(const n of matched){const it=S.stock[n];
+   it._openingBeforeHeal={openingQty:it.openingQty,openingRate:it.openingRate,
+    openingValue:it.openingValue};
+   it.openingQty=0;it.openingRate=0;it.openingValue=0}
+  try{_stkCache=null}catch(e){}
+  audit('Stock opening heal v2.9.0',matched.length+
+   ' items: duplicated Masters opening stock removed (was counted again in voucher history)');
+  return matched.length;
+ }catch(e){return 0}}
 
 function audit(action,detail){S.audit.unshift({at:new Date().toISOString(),action,detail});S.audit=S.audit.slice(0,2000)}
 function go(v,arg){view=v;ledgerOpen=false;({gateway:viewGateway,dashboard:viewDashboard,import:viewImport,daysync:viewDaySync,daybook:viewDayBook,chart:viewChart,trial:viewTrial,pl:viewPL,bs:viewBS,stock:viewStock,outstanding:viewOutstanding,bankrec:viewBankRec,banking:viewBankRec,audit:viewAudit,editlog:viewAudit,utilities:viewUtilities,module:viewModule,report:viewReportHub,stockanalysis:()=>viewStockAnalysis(),stockalter:viewStockAlter,groupalter:viewGroupAlter,ratio:viewRatio}[v]||viewGateway)(arg);window.scrollTo(0,0)}
@@ -2208,11 +2252,11 @@ async function startImport(){const files=[...$("impFiles").files];
    if(i%400===0){const bar=$("impBar");if(bar)bar.value=Math.round(i/n*100);
     await new Promise(r=>setTimeout(r,0))}}
   const bar=$("impBar");if(bar)bar.value=100}
- audit("Import Tally XML",JSON.stringify(total));S.demo=false;try{_stkCache=null}catch(e){}await saveNow();
+ total.stockOpeningHealed=healStockOpeningDoubleCount();audit("Import Tally XML",JSON.stringify(total));S.demo=false;try{_stkCache=null}catch(e){}await saveNow();
  $("impResult").innerHTML=`<div class="ok mt"><h2>Import Complete</h2>
  <p>${total.ledgers.toLocaleString()} ledgers • ${total.groups.toLocaleString()} groups • ${total.stock.toLocaleString()} stock items •
  ${total.vouchers.toLocaleString()} vouchers imported • ${total.duplicates.toLocaleString()} duplicates skipped •
- ${total.stockGroups.toLocaleString()} stock groups • ${total.skipped.toLocaleString()} cancelled skipped • ${total.errors} errors${total.backfilled?` • ${total.backfilled} missing entries backfilled`:""}${total.invHealed?` • ${total.invHealed} vouchers stock healed`:""}</p>
+ ${total.stockGroups.toLocaleString()} stock groups • ${total.skipped.toLocaleString()} cancelled skipped • ${total.errors} errors${total.backfilled?` • ${total.backfilled} missing entries backfilled`:""}${total.invHealed?` • ${total.invHealed} vouchers stock healed`:""}${total.stockOpeningHealed?` • ${total.stockOpeningHealed} duplicated opening stock items healed`:""}</p>
  <p class="row"><button class="btn" onclick="go('trial')">Check Trial Balance</button>
  <button class="btn2" onclick="go('dashboard')">Open Dashboard</button></p></div>`}
 function importChunk(c,total,existing){
@@ -3095,7 +3139,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.8.99";
+const APP_VERSION="2.9.0";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
