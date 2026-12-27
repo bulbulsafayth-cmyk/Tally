@@ -3085,7 +3085,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.8.94";
+const APP_VERSION="2.8.95";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -8592,6 +8592,7 @@ async function olRefreshOnlineYears(){
   if(scope&&olNormYears(scope.onlineYears).length)
    olOnlineInfo={years:olNormYears(scope.onlineYears),yearCounts:scope.yearCounts||{},
     archivedYears:scope.archivedYears||[],onlineVouchers:scope.onlineVouchers||0};
+  else olOnlineInfo={years:[],yearCounts:{},archivedYears:[],onlineVouchers:0};
  }catch(e){}
  return olOnlineInfo}
 /* year rollover / date edit-e voucher scope-er baire gele online theke sorbe,
@@ -8663,6 +8664,97 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
  }catch(e){olSetStatus(_olCancel?"Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — queue saved":"Offline — queue saved");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
+ finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+/* v2.8.95 (Afia): master/item/RP alada upload — voucher charai
+   shudhu oi part update hobe. Masters = group+ledger, Items =
+   stock item+stock group+godown+unit, RP = apex_price_list table.
+   Opening carry scope: online years thakle setai (double count hobe
+   na), na thakle tick kora year, tao na thakle sync years. */
+const OL_PART_KINDS={masters:["group","ledger"],items:["stock","stockGroup","godown","unit"]};
+function olPartEntities(part,years){
+ const kinds=OL_PART_KINDS[part];if(!kinds)return[];
+ const sc=olScopedState(S,years),st=sc.state,out=[];
+ const push=(kind,key,data)=>olPushEntity(out,kind,key,data);
+ if(part==="masters"){
+  for(const k in (st.groups||{}))push("group",k,{name:k,parent:st.groups[k]});
+  for(const k in (st.ledgers||{}))push("ledger",k,st.ledgers[k]);
+ }else{
+  for(const k in (st.stock||{}))push("stock",k,st.stock[k]);
+  for(const k in (st.stockGroups||{}))push("stockGroup",k,{name:k,parent:st.stockGroups[k]});
+  for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
+  for(const k in (st.units||{}))push("unit",k,st.units[k]);
+ }
+ return out}
+async function olPartScopeYears(){
+ await olRefreshOnlineYears();
+ const online=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
+ if(online.length)return online;
+ const ticked=olReadTicks("ol-year-check")||[];
+ return ticked.length?ticked:olSyncYears()}
+async function olUploadPart(part){
+ const label=part==="masters"?"Masters":"Items";
+ if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC. Sync Now only downloads the online view.");
+ if(olBusy)return;
+ if(!(await olEnsureToken()))return olModal();
+ if(olMeta&&olMeta.partialYears&&olMeta.partialYears.length)
+  return alert("This PC downloaded only part of the online years (opening carry only).\n"+label+" upload is blocked here — upload "+label+" from the office PC, otherwise opening balance could double.");
+ const years=await olPartScopeYears();
+ const entities=olPartEntities(part,years);
+ if(!entities.length)return alert("No "+label.toLowerCase()+" found on this PC to upload.");
+ const counts={};for(const e of entities)counts[e.kind]=(counts[e.kind]||0)+1;
+ const detail=Object.keys(counts).map(k=>counts[k].toLocaleString()+" "+k).join(", ");
+ if(!confirm("Upload "+label+" only for "+company+"?\n\n"+detail+"\nOpening balance carry scope: "+years.join(" + ")+".\n\nNo vouchers will be uploaded. Online "+label.toLowerCase()+" will be updated from this PC."))return;
+ olBusy=true;_olCancel=false;olSetStatus("Uploading "+label+"…");
+ try{olProgress="Uploading "+label+" 0 / "+entities.length.toLocaleString();olRenderProgress();
+  const pushed=await olPush(entities,[],true);
+  const pushedSet=new Set(pushed);
+  olMeta.queue=(olMeta.queue||[]).filter(id=>!pushedSet.has(id));
+  olConflicts=olConflicts.filter(c=>!pushedSet.has(c.entity_id));
+  olMeta.lastSync=olNow();await olSaveMeta();try{remClear()}catch(e){}
+  olSetStatus("Online");
+  audit("Online Upload "+label,company+" "+detail+" scope "+years.join("+"));save();
+  alert(label+" upload complete — "+company+"\n"+detail+"\nNo vouchers were uploaded.");
+ }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
+  if(_olCancel)toast(label+" upload cancelled — press Upload "+label+" Only again to continue (no duplicates).");
+  else alert(label+" upload failed: "+e.message+"\nPress Upload "+label+" Only again to continue (no duplicates).")}
+ finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+function olRpUuid(key){
+ const h=(olHash(key).split("-")[0]+olHash(key+"#rp").split("-")[0]).padEnd(32,"0").slice(0,32);
+ return h.slice(0,8)+"-"+h.slice(8,12)+"-4"+h.slice(13,16)+"-a"+h.slice(17,20)+"-"+h.slice(20,32)}
+function olRpRows(){
+ const rows=((S.priceList||{}).rows||[]).filter(r=>r&&(+r.rp>0)&&(r.model||r.brand));
+ const byId=new Map();
+ for(const r of rows){
+  const brand=String(r.brand||"").trim(),model=String(r.model||"").trim(),
+   variant=String(r.variant||"").trim();
+  const id=olRpUuid((brand+"|"+model+"|"+variant).toLowerCase());
+  byId.set(id,{product_id:id,brand,model,
+   item_name:(brand+" "+model+" "+variant).trim(),variant:variant||null,
+   rp:+r.rp,mrp:+r.mrp||null,is_active:true,updated_at:olNow()})}
+ return[...byId.values()]}
+async function olUploadRp(){
+ if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC.");
+ if(olBusy)return;
+ if(!(await olEnsureToken()))return olModal();
+ const rows=olRpRows();
+ if(!rows.length)return alert("No RP price rows on this PC yet.\nOpen Price List (Sheba Sales RP) and Fetch first, then Upload RP.");
+ if(!confirm("Upload RP Price List only?\n\n"+rows.length.toLocaleString()+" price rows will go to the online RP list.\nNo masters, items or vouchers will be uploaded."))return;
+ olBusy=true;_olCancel=false;olSetStatus("Uploading RP…");
+ try{let done=0;
+  for(let i=0;i<rows.length;i+=100){
+   if(_olCancel)throw new Error("Upload cancelled");
+   const batch=rows.slice(i,i+100);
+   olProgress="Uploading RP "+done.toLocaleString()+" / "+rows.length.toLocaleString();olRenderProgress();
+   await olApi("apex_price_list?on_conflict=product_id",{method:"POST",body:batch,
+    headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+   done+=batch.length}
+  olMeta.lastSync=olNow();await olSaveMeta();try{remClear()}catch(e){}
+  olSetStatus("Online");
+  audit("Online Upload RP",rows.length+" price rows");save();
+  alert("RP upload complete — "+rows.length.toLocaleString()+" price rows.\nNo masters, items or vouchers were uploaded.");
+ }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
+  if(_olCancel)toast("RP upload cancelled — press Upload RP Only again to continue (no duplicates).");
+  else alert("RP upload failed: "+e.message+"\nPress Upload RP Only again to continue (no duplicates).")}
  finally{olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
 async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online View Only mode is ON — upload is off on this PC. Sync Now only downloads the online view.");if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
@@ -9000,6 +9092,10 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <p class="row mt"><button class="btn" id="olUploadBtn" onclick="olUploadFull()" disabled>Upload Selected Years to Online</button>
  <button class="btn2" onclick="olSyncNow(false)">${olViewOnly()?"Sync Now (Download Online View)":"Sync Now"}</button>
  <button class="btn2" onclick="olDupModal()">Check Duplicate Vouchers</button></p>
+ <p class="muted" style="margin-top:10px"><b>Update one part only (no vouchers):</b> Masters = groups + ledgers, Items = stock items + stock groups + godowns + units, RP = price list. For a fresh online hisab, tick the year first (for example 2026), then upload the part.</p>
+ <p class="row"><button class="btn2" onclick="olUploadPart('masters')">Upload Masters Only</button>
+ <button class="btn2" onclick="olUploadPart('items')">Upload Items Only</button>
+ <button class="btn2" onclick="olUploadRp()">Upload RP Only</button></p>
  <p class="row"><button class="btn2" onclick="olArchiveOldYears(true).catch(e=>alert(e.message))">Full + Year Archive to Drive</button>
  <button class="btn2" onclick="document.getElementById('olArchiveFile').click()">Restore Archive Year</button>
  <button class="btn2" onclick="olSetupSql()">Setup SQL (one time)</button>
@@ -9051,6 +9147,7 @@ const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await
 window.addEventListener("online",()=>{if(olMeta&&olMeta.enabled)olSetStatus("Manual sync — press Sync Now")});
 window.addEventListener("offline",()=>olSetStatus("Offline — manual sync only"));
 window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
+window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
 window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
@@ -9062,7 +9159,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,setStorage:s=>{olStorage=s}};
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Manual sync — press Sync Now":"Offline")})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
