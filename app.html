@@ -2077,11 +2077,34 @@ function vchEntriesOnlySig(v){return (v.entries||[]).map(e=>String(e.ledger||"")
 function vchDebitTotal(v){return Math.round((v.entries||[]).filter(e=>e.amount<0).reduce((t,e)=>t-e.amount,0)*100)}
 function vchCashAmt(v){return Math.round((v.entries||[]).filter(e=>e.ledger==="Cash").reduce((t,e)=>t+(+e.amount||0),0)*100)}
 function vchSyncSigKey(v){return [v.date||"",String(v.type||"").trim().toLowerCase(),vchEntriesOnlySig(v)].join("|")}
+function vchPartyNorm(p){let x=String(p||"").trim().toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const brands=new Set(["oppo","vivo","samsung","nokia","zte","realme","honor","htc","xtra","infinix","xiaomi","tecno","oneplus"]);
+ let w=x.split(" ");while(w.length>1&&brands.has(w[w.length-1]))w.pop();return w.join(" ")}
 function vchSyncPartyKey(v){const p=String(v.party||"").trim().toLowerCase();if(!p)return"";
  const cr=Math.round((v.entries||[]).filter(e=>e.amount>0).reduce((t,e)=>t+e.amount,0)*100);
  /* total = max(Dr,Cr): sync Sales Dr Party due+TPP, Tally Dr due only,
     kintu Cr Sales gross duijaygay eki */
  return [v.date||"",String(v.type||"").trim().toLowerCase(),p,Math.max(vchDebitTotal(v),cr),vchCashAmt(v)].join("|")}
+/* v2.8.80: Tally Sales-e Cash entry thake na — Party Dr gross, Sales Cr
+   gross; cash collection alada Receipt-e (Cash Dr, Party Cr). Sync Sales-e
+   Cash Dr + Party Dr due+TPP. Tai Sales twin = date+party(norm)+gross,
+   ar sales-cash Receipt twin = date+party(norm)+sync Sales Cash amount.
+   24 Dec asol hisab: sync net Cash +4,90,660 (Sales cash 9,32,810 +
+   Receipt 6,60,015 + Contra net 6,89,540 - Payment 17,91,705), import-e
+   Cash 48,30,150 -> 53,20,810; twin gula bad dile abar 48,30,150. */
+function vchSalesGrossKey(v){if(String(v.type||"").trim().toLowerCase()!=="sales")return"";
+ const p=vchPartyNorm(v.party);if(!p)return"";
+ const cr=Math.round((v.entries||[]).filter(e=>e.amount>0).reduce((t,e)=>t+e.amount,0)*100);
+ return [v.date||"","sales",p,cr].join("|")}
+function vchReceiptPartyKey(v){if(String(v.type||"").trim().toLowerCase()!=="receipt")return"";
+ const p=vchPartyNorm(v.party);if(!p)return"";
+ return [v.date||"","receipt",p,Math.abs(vchCashAmt(v))].join("|")}
+function vchSalesCashReceiptKey(v){if(String(v.type||"").trim().toLowerCase()!=="sales")return"";
+ const p=vchPartyNorm(v.party),cash=Math.abs(vchCashAmt(v));if(!p||!cash)return"";
+ return [v.date||"","receipt",p,cash].join("|")}
+function vchJournalPartyKey(v){if(String(v.type||"").trim().toLowerCase()!=="journal")return"";
+ const p=vchPartyNorm(v.party);if(!p)return"";
+ return [v.date||"","journal",p,vchDebitTotal(v)].join("|")}
 async function startImport(){const files=[...$("impFiles").files];
  if(!files.length)return alert("Select XML file(s) first.");
  const total={ledgers:0,groups:0,stock:0,stockGroups:0,vouchers:0,duplicates:0,skipped:0,errors:0,backfilled:0,invHealed:0};
@@ -2147,10 +2170,13 @@ function importChunk(c,total,existing){
   const k=voucherKey(v);
   let syncPrev=null;
   if(!existing.has(k)&&existing._syncPool){
-   const sk=vchSyncSigKey(v),pk=vchSyncPartyKey(v);
-   syncPrev=existing._syncPool.find(x=>!existing._syncUsed.has(x)&&vchSyncSigKey(x)===sk)||
-    (pk?existing._syncPool.find(x=>!existing._syncUsed.has(x)&&vchSyncPartyKey(x)===pk):null);
-   if(syncPrev)existing._syncUsed.add(syncPrev)}
+   const pairs=[[vchSyncSigKey(v),vchSyncSigKey],[vchSyncPartyKey(v),vchSyncPartyKey],
+    [vchSalesGrossKey(v),vchSalesGrossKey],[vchReceiptPartyKey(v),vchReceiptPartyKey],
+    [vchReceiptPartyKey(v),vchSalesCashReceiptKey],[vchJournalPartyKey(v),vchJournalPartyKey]];
+   for(const [key,fn] of pairs){if(!key)continue;
+    syncPrev=existing._syncPool.find(x=>!existing._syncUsed.has(x.id+"|"+v.type)&&fn(x)===key);
+    if(syncPrev)break}
+   if(syncPrev)existing._syncUsed.add(syncPrev.id+"|"+v.type)}
   if(existing.has(k)||syncPrev){total.duplicates++;
    const prev=existing.get(k)||syncPrev;
    if(prev&&inventory.length){const sig=a=>(a||[]).map(i=>i.item+"|"+i.qty+"|"+i.amount).sort().join(";");
@@ -2980,7 +3006,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.79";
+const APP_VERSION="2.8.80";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8211,14 +8237,21 @@ function olFindDuplicates(vouchers){
  const byKey=(list,keyFn)=>{const m=new Map();for(const v of list){const k=keyFn(v);if(!k)continue;
    if(!m.has(k))m.set(k,[]);m.get(k).push(v)}return m};
  const sigKey=v=>[v.date||"",String(v.type||"").trim().toLowerCase(),vchEntriesOnlySig(v)].join("|");
- for(const [prio,keyFn] of [[0,sigKey],[1,v=>vchSyncPartyKey(v)]]){
-  const sm=byKey(syncPool,keyFn);
-  for(const imp of impPool){const list=sm.get(keyFn(imp));if(!list)continue;
+ /* prio: exact entries, party+total+cash, Sales party+gross (Tally Sales-e
+    Cash nai), Receipt party+amount (sync Receipt), sales-cash Receipt
+    (sync Sales Cash), Journal party+amount. Ek sync Sales ekta imported
+    Sales + ekta imported Receipt twin nite pare; eki type-e ekbar-i. */
+ for(const [prio,impKey,synKey] of [[0,sigKey,sigKey],[1,v=>vchSyncPartyKey(v),v=>vchSyncPartyKey(v)],
+   [2,v=>vchSalesGrossKey(v),v=>vchSalesGrossKey(v)],[3,v=>vchReceiptPartyKey(v),v=>vchReceiptPartyKey(v)],
+   [4,v=>vchReceiptPartyKey(v),v=>vchSalesCashReceiptKey(v)],[5,v=>vchJournalPartyKey(v),v=>vchJournalPartyKey(v)]]){
+  const sm=byKey(syncPool,synKey);
+  for(const imp of impPool){const list=sm.get(impKey(imp));if(!list)continue;
    for(const syn of list)cand.push({prio,imp,syn})}}
  cand.sort((a,b)=>a.prio-b.prio);
  const usedSync=new Set(),usedImp=new Set();
- for(const c of cand){if(usedSync.has(c.syn)||usedImp.has(c.imp))continue;
-  usedSync.add(c.syn);usedImp.add(c.imp);
+ for(const c of cand){const uk=c.syn.id+"|"+String(c.imp.type||"").toLowerCase();
+  if(usedSync.has(uk)||usedImp.has(c.imp))continue;
+  usedSync.add(uk);usedImp.add(c.imp);
   let grp=keepGroup.get(c.syn);
   if(!grp){grp={keep:c.syn,extras:[]};groups.push(grp);keepGroup.set(c.syn,grp)}
   grp.extras.push(c.imp);extras.push(c.imp);extraSet.add(c.imp)}
