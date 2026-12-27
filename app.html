@@ -2307,7 +2307,16 @@ function vchJournalPartyKey(v){if(String(v.type||"").trim().toLowerCase()!=="jou
 async function startImport(){const files=[...$("impFiles").files];
  if(!files.length)return alert("Select XML file(s) first.");
  const total={ledgers:0,groups:0,stock:0,stockGroups:0,vouchers:0,duplicates:0,skipped:0,errors:0,backfilled:0,invHealed:0};
- const existing=new Map(S.vouchers.map(v=>[voucherKey(v),v]));
+ /* v2.9.3 Sheba TB diff 7,74,799.99 (3,87,400 x Sales/Purchase/CL/CA):
+    voucherKey (date|type|number|party|total) collision-e legit repeat
+    voucher duplicate dhore bad porchilo. Ekhon one-to-one pool: prottek
+    existing voucher ekta import twin absorb korbe, tar beshi identical
+    legit voucher import hobe. Tally GUID thakle setai identity. */
+ const existing=new Map();
+ for(const v of S.vouchers){const k=voucherKey(v);
+  if(!existing.has(k))existing.set(k,[]);existing.get(k).push(v)}
+ existing._used=new Set();
+ existing._guid=new Map(S.vouchers.filter(v=>v.guid).map(v=>[v.guid,v]));
  /* v2.8.79: sync pool one-to-one — eki bank/amount-er legit Contra
     beshi thakle prottek sync voucher ekta kore imported twin atkabe,
     sync count-er beshi legit imported entry dhukte parbe. */
@@ -2363,12 +2372,18 @@ function importChunk(c,total,existing){
       rate:num(tag(a,"RATE")),amount:num(tag(a,"AMOUNT"))})}}
   for(const i of inventory)if(!S.stock[i.item])
    S.stock[i.item]={name:i.item,parent:"",unit:"",openingQty:0,openingRate:0,openingValue:0};
-  const v={id:"imp-"+(++S.seq)+"-"+Math.random().toString(36).slice(2,7),date,
+  const guid=tag(c,"GUID");
+  const v={id:"imp-"+(++S.seq)+"-"+Math.random().toString(36).slice(2,7),guid:guid||undefined,date,
    type:tag(c,"VOUCHERTYPENAME")||attr(c,"VCHTYPE")||"Journal",number:tag(c,"VOUCHERNUMBER"),
    party:brandShopLedgerAlias(tag(c,"PARTYLEDGERNAME"))||tag(c,"PARTYLEDGERNAME"),narration:tag(c,"NARRATION"),entries,inventory};
   const k=voucherKey(v);
+  let prev=null;
+  if(guid&&existing._guid&&existing._guid.has(guid))prev=existing._guid.get(guid);
+  if(!prev){const pool=existing.get(k)||[];
+   prev=pool.find(x=>!existing._used.has(x.id)&&!(guid&&x.guid&&x.guid!==guid))||null;
+   if(prev)existing._used.add(prev.id)}
   let syncPrev=null;
-  if(!existing.has(k)&&existing._syncPool){
+  if(!prev&&existing._syncPool){
    const pairs=[[vchSyncSigKey(v),vchSyncSigKey],[vchSyncPartyKey(v),vchSyncPartyKey],
     [vchSalesGrossKey(v),vchSalesGrossKey],[vchReceiptPartyKey(v),vchReceiptPartyKey],
     [vchReceiptPartyKey(v),vchSalesCashReceiptKey],[vchJournalPartyKey(v),vchJournalPartyKey]];
@@ -2376,8 +2391,9 @@ function importChunk(c,total,existing){
     syncPrev=existing._syncPool.find(x=>!existing._syncUsed.has(x.id+"|"+v.type)&&fn(x)===key);
     if(syncPrev)break}
    if(syncPrev)existing._syncUsed.add(syncPrev.id+"|"+v.type)}
-  if(existing.has(k)||syncPrev){total.duplicates++;
-   const prev=existing.get(k)||syncPrev;
+  if(prev||syncPrev){total.duplicates++;
+   prev=prev||syncPrev;
+   if(guid&&!prev.guid)prev.guid=guid;
    if(prev&&inventory.length){const sig=a=>(a||[]).map(i=>i.item+"|"+i.qty+"|"+i.amount).sort().join(";");
    if(sig(prev.inventory)!==sig(inventory)){prev.inventory=inventory;total.invHealed=(total.invHealed||0)+1}} /* heal stock on re-import */
    if(prev){const seen={};for(const e of prev.entries){const kk=e.ledger+"|"+Math.round(e.amount*100);seen[kk]=(seen[kk]||0)+1}
@@ -2385,7 +2401,9 @@ function importChunk(c,total,existing){
      if(seen[kk]>0){seen[kk]--;continue}
      prev.entries.push(e);total.backfilled++}} /* backfill missing ledger entries on re-import */
    return}
-  existing.set(k,v);S.vouchers.push(v);total.vouchers++;
+  if(!existing.has(k))existing.set(k,[]);existing.get(k).push(v);
+  existing._used.add(v.id);if(guid&&existing._guid)existing._guid.set(guid,v);
+  S.vouchers.push(v);total.vouchers++;
   try{if(window.__olClearDeletedVch)window.__olClearDeletedVch(v)}catch(e){}
   return}
  const master=(tagName,fn)=>{const m=c.match(new RegExp("<"+tagName+"[\\s>]"));if(m)fn()};
@@ -3210,7 +3228,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.9.2";
+const APP_VERSION="2.9.3";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
