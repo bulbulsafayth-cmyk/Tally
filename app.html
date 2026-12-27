@@ -3372,7 +3372,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.9.5";
+const APP_VERSION="2.9.6";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -8515,6 +8515,7 @@ async function olRemoteHeads(ids,onProgress){const heads={};let idx=0,checked=0;
   for(const r of rows)heads[r.entity_id]=r;
   checked+=chunk.length;if(onProgress)onProgress(checked,ids.length,0);await new Promise(r=>setTimeout(r,0))}};
  await Promise.all([worker(),worker(),worker(),worker()]);return heads}
+let _olLastPushAt="";
 async function olPush(entities,deletedIds,force){
  _olScanVer=-1; /* hashes bodlabe, porer scan notun kore hisab korbe */
  const total=entities.length+deletedIds.length;let done=0;const pushed=[];
@@ -8548,7 +8549,8 @@ async function olPush(entities,deletedIds,force){
     if(attempt<3){olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString()+" — retry "+attempt+" …";olRenderProgress();
      await new Promise(r=>setTimeout(r,attempt*2000))}}}
   if(lastErr)throw lastErr;
-  for(const r of batch){if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash}
+  for(const r of batch){if(r.updated_at>_olLastPushAt)_olLastPushAt=r.updated_at;
+   if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash}
    olMeta.versions[r.entity_id]=r.version;pushed.push(r.entity_id)}
   done+=batch.length;olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString();olRenderProgress();
   /* v2.8.66: meta (96k hash/version) proti batch-e IDB-te likhle
@@ -9039,6 +9041,9 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   if(applied||pushed.length){olProgress="Finishing sync — updating online status…";olRenderProgress(true);
    if(olMeta.enabled)await olUpdateCompanyMeta(olMeta._entities);
    await Promise.race([olRefreshStorage(),new Promise(r=>setTimeout(r,15000))])}
+  /* v2.9.6: nijer upload porer Sync Now-te abar 36,970 check hobe na —
+     pull cursor nijer push timestamp periye egiye jabe. */
+  if(_olLastPushAt&&_olLastPushAt>(olMeta.lastPull||""))olMeta.lastPull=_olLastPushAt;
   olMeta.lastSync=olNow();_olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
   olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Online");
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
@@ -9259,7 +9264,10 @@ async function olUploadFull(selectedArg){if(olViewOnly())return alert("Online Vi
   await Promise.race([(async()=>{await olRefreshStorage();await olRefreshOnlineYears()})(),
    new Promise(r=>setTimeout(r,15000))]);
   olMeta.queue=olConflicts.map(c=>c.entity_id);
-  olMeta.lastSync=olNow();olMeta.lastPull=olMeta.lastPull||olNow();await olSaveMeta();
+  olMeta.lastSync=olNow();
+  if(_olLastPushAt&&_olLastPushAt>(olMeta.lastPull||""))olMeta.lastPull=_olLastPushAt;
+  if(!olMeta.lastPull)olMeta.lastPull=olNow();
+  await olSaveMeta();
   olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Online");
   audit("Online Upload",company+" "+yrs+" "+sc.pre.onlineCount+" vouchers, Trial Dr "+t.dr+" Cr "+t.cr);save();
   alert("Upload complete — "+company+" ("+yrs+" only)\nOnline vouchers: "+sc.pre.onlineCount.toLocaleString()+
