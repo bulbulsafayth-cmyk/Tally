@@ -416,7 +416,7 @@ button,input,select,textarea{font-family:inherit}
 <span onclick="window.print()"><u>P</u>: Print</span>
 <span onclick="helpModal()">F1: Help</span>
 </nav></div></header>
-<div class="gwstrip"><span id="gwStripTitle">Gateway of Sanguine Accounting</span><span class="upd" id="updateBtn" onclick="checkForUpdate()" style="display:none">&#8635; Refresh / Update</span><span class="x" title="Quit" onclick="view==='voucher'?vfQuit():go('gateway')">&#10005;</span></div>
+<div class="gwstrip"><span id="gwStripTitle">Gateway of Sanguine Accounting</span><button type="button" class="upd" id="updateBtn" onclick="checkForUpdate()" title="Check for Update">&#8635; Check for Update</button><span class="x" title="Quit" onclick="view==='voucher'?vfQuit():go('gateway')">&#10005;</span></div>
 <input type="file" id="restoreFile" accept=".json" hidden onchange="restoreJSON(this)">
 <input type="file" id="driveRestoreFile" accept=".apexbackup,.apexarchive" hidden onchange="driveRestorePick(this)">
 <input type="file" id="jsonImpFile" accept=".json" hidden onchange="importJSONExchange(this)">
@@ -3095,7 +3095,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.8.98";
+const APP_VERSION="2.8.99";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3152,7 +3152,7 @@ async function checkForUpdate(manual){
     if(manual===false&&dismissed===meta.version)return;
     showUpdatePrompt(meta.version);
   }else{
-    hideUpdatePrompt();const ub=$("updateBtn");if(ub)ub.style.display="none";
+    hideUpdatePrompt();const ub=$("updateBtn");if(ub){ub.style.display="";ub.innerHTML="&#8635; Check for Update"}
     if(manual!==false)toast("You are on the latest version (v"+APP_VERSION+")");
   }
 }
@@ -3608,7 +3608,7 @@ document.addEventListener("keydown",e=>{
 
 /* init side + strip */
 $("compSub").textContent="";
-const ub=$("updateBtn");if(ub)ub.style.display="none";
+const ub=$("updateBtn");if(ub){ub.style.display="";ub.innerHTML="&#8635; Check for Update"}
 renderSide();
 if(!companyOpen)setTimeout(()=>{go("gateway")},300);
 
@@ -6930,7 +6930,7 @@ const st=document.createElement('style');st.textContent=`
 .gwstrip{display:flex;align-items:center;gap:14px}
 .gwstrip #gwStripTitle{display:flex;align-items:center;gap:14px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
 .gwstrip .stripco{position:static;transform:none;flex:1;min-width:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gwstrip #olChip,.gwstrip #updateBtn{white-space:nowrap;flex:none}
+.gwstrip #olChip,.gwstrip #updateBtn{white-space:nowrap;flex:none}.gwstrip #updateBtn{cursor:pointer;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:inherit;border-radius:999px;padding:4px 12px;font:inherit;font-weight:700}.gwstrip #updateBtn:hover{background:rgba(255,255,255,.22)}
 .gwstrip .x{flex:none}
 @media(max-width:1150px){.gwstrip{font-size:12.5px;gap:9px}.gwstrip .stripco{letter-spacing:0}}
 @media(max-width:900px){.gwstrip .stripco{display:none}}
