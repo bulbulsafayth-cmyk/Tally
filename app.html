@@ -564,6 +564,7 @@ function dataMenu(){openModal(`<h2>Data (Y)</h2>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewReportHub('verify')">Verify Data</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewModule('users')">Users &amp; Permissions</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();document.getElementById('restoreFile').click()">Restore Backup</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteVouchersByDateModal()">Delete Vouchers by Date</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();deleteAllVouchers()">Delete All Vouchers</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();loadDemo()">Load Demo Data</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();clearData()">Clear All Data</button></p>`)}
@@ -2186,7 +2187,9 @@ function importChunk(c,total,existing){
      if(seen[kk]>0){seen[kk]--;continue}
      prev.entries.push(e);total.backfilled++}} /* backfill missing ledger entries on re-import */
    return}
-  existing.set(k,v);S.vouchers.push(v);total.vouchers++;return}
+  existing.set(k,v);S.vouchers.push(v);total.vouchers++;
+  try{if(window.__olClearDeletedVch)window.__olClearDeletedVch(v)}catch(e){}
+  return}
  const master=(tagName,fn)=>{const m=c.match(new RegExp("<"+tagName+"[\\s>]"));if(m)fn()};
  master("GROUP",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(!name)return;
   S.groups[name]=tag(c,"PARENT")||"Primary";total.groups++});
@@ -3006,7 +3009,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.81";
+const APP_VERSION="2.8.82";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -8045,6 +8048,8 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
  /* duplicate extra copy online-e upload hobe na — database barbe na,
     cleanup tool diye age extra copy delete korte hobe */
  try{if(d.changed.some(e=>e.kind==="voucher")){
+  const delKeys=olDeletedVchKeys();
+  if(Object.keys(delKeys).length)d.changed=d.changed.filter(e=>!(e.kind==="voucher"&&delKeys[olVchIdentity(e.data)]));
   const dupExtra=olFindDuplicates(olDupScopeVouchers()).extraIds;
   if(dupExtra.size)d.changed=d.changed.filter(e=>!(e.kind==="voucher"&&dupExtra.has(e.entity_key)))}}catch(e){}
  if(olMeta.partialYears&&olMeta.partialYears.length){
@@ -8090,7 +8095,7 @@ async function olPush(entities,deletedIds,force){
   if(h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
   okEntities.push(e)}
  for(const id of deletedIds){const h=heads[id];const base=olMeta.hashes[id];
-  if(h&&!h.deleted&&h.hash!==base){olAddConflict(id,null,h);continue}
+  if(base!=="deleted-by-date"&&h&&!h.deleted&&h.hash!==base){olAddConflict(id,null,h);continue}
   okDeleted.push(id)}
  const rows=[...okEntities.map(e=>({company,entity_id:e.entity_id,kind:e.kind,entity_key:e.entity_key,year:e.year,data:e.data,hash:e.hash,
    version:(olMeta.versions[e.entity_id]||0)+1,deleted:false,updated_by:olMeta.email||"",updated_at:olNow()})),
@@ -8132,6 +8137,10 @@ async function olPull(full,sweepDeleted){
   for(const r of rows){
    if(r.deleted&&r.kind==="voucher"){delV.add(r.entity_key);continue}
    if(!r.deleted&&r.kind==="voucher"&&r.data){
+    if(olDeletedVchKeys()[olVchIdentity(r.data)]){
+     olMeta.hashes[r.entity_id]="deleted-by-date";
+     if(!olMeta.queue.includes(r.entity_id))olMeta.queue.push(r.entity_id);
+     continue}
     const i=vchIndex.get(r.data.id);
     if(i!=null&&S.vouchers[i])S.vouchers[i]=r.data;
     else{vchIndex.set(r.data.id,S.vouchers.length);S.vouchers.push(r.data)}
@@ -8320,6 +8329,77 @@ async function olDupDelete(){
  toast("Duplicate copies deleted: "+dup.extras.length+". Cash now "+fmt(olCashDr(S))+" Dr");
  closeModal();go("daybook");
  if(olMeta&&olMeta.enabled&&await olEnsureToken())olSyncNow(true)}
+
+/* ---- Delete Vouchers by Date (v2.8.82) ----
+   Karon tombstone sweep imported local copy miss korechilo: Tally XML
+   import-e local id "imp-<seq>-<random>" hoy, online tombstone-er
+   entity_key holo online voucher id — duita mile na. Imported copy
+   online-e push-o hoyni (duplicate-extra guard scan-e atke chilo),
+   tai online-e or kono record-i nai, tombstone diye sorano jabe na.
+   Ulto dike local copy scan-e changed hoye notun entity hisebe
+   re-upload/resurrect hote parto. Tai date dhore local sob copy
+   (sync + imported) delete + online tombstone + identity guard:
+   eki hisab pull/push-e fire asbe na. Abar import korle guard
+   oi voucher-er jonno clear hoye jay, tai re-import sync hobe. */
+function olDeletedVchKeys(){if(!olMeta)return{};
+ if(!olMeta.deletedVchKeys||typeof olMeta.deletedVchKeys!=="object")olMeta.deletedVchKeys={};
+ return olMeta.deletedVchKeys}
+function olClearDeletedVch(v){try{const k=olVchIdentity(v),keys=olDeletedVchKeys();
+ if(keys[k]){delete keys[k];olSaveMeta()}}catch(e){}}
+function olDeleteByDatePreview(date){
+ const list=(S.vouchers||[]).filter(v=>v.date===date);
+ const ids=new Set(list.map(v=>v.id));const byType={};
+ for(const v of list)byType[v.type||"Journal"]=(byType[v.type||"Journal"]||0)+1;
+ const rest=(S.vouchers||[]).filter(v=>!ids.has(v.id));
+ return{date,list,ids,byType,cashNow:olCashDr(S),cashAfter:olCashDr(S,ids),
+  tNow:olTrial(S),tAfter:olTrial({...S,vouchers:rest})}}
+function olDeleteByDateHtml(date){
+ const pv=olDeleteByDatePreview(date);
+ if(!pv.list.length)return `<p class="muted">No vouchers on <b>${esc(date)}</b> in ${esc(company)}.</p>`;
+ const types=Object.entries(pv.byType).sort().map(([t,n])=>`${esc(t)} ${n.toLocaleString()}`).join(" • ");
+ return `<p><b>${pv.list.length.toLocaleString()} voucher(s)</b> on <b>${esc(date)}</b> will be deleted from this PC and online.<br>
+ <span class="muted">${types}</span></p>
+ <p>Cash: <b>${fmt(pv.cashNow)} Dr</b> → after delete <b>${fmt(pv.cashAfter)} Dr</b><br>
+ Trial Balance: Dr ${fmt(pv.tNow.dr)} / Cr ${fmt(pv.tNow.cr)} → Dr ${fmt(pv.tAfter.dr)} / Cr ${fmt(pv.tAfter.cr)}</p>
+ <p class="warn">Only ${esc(date)} vouchers are deleted. Other dates, ledgers and stock items stay. Deleted vouchers will not come back by sync. To bring the day back, import that date again.</p>
+ <p class="row mt"><button class="btn2" onclick="backupJSON()">Download Backup First</button>
+ <button class="btn" onclick="deleteVouchersByDateConfirm('${esc(date)}')">Delete ${pv.list.length.toLocaleString()} Voucher(s) of ${esc(date)}</button>
+ <button class="btn2" onclick="dataMenu()">Back</button></p>`}
+async function deleteVouchersByDateModal(date){
+ if(!olMeta)await olLoadMeta();
+ const def=date||((typeof period!=="undefined"&&period&&period.to)||dhakaNow().date);
+ openModal(`<h2>Delete Vouchers by Date</h2><div id="olBody">
+ <p class="muted">Pick a date. Preview shows count, Cash and Trial Balance before anything is deleted.</p>
+ <p class="row"><input type="date" id="delDate" class="inp" value="${esc(def)}" onchange="deleteVouchersByDatePreview()">
+ <button class="btn2" onclick="deleteVouchersByDatePreview()">Preview</button></p>
+ <div id="delDateBody">${olDeleteByDateHtml(def)}</div></div>`)}
+function deleteVouchersByDatePreview(){
+ const el=document.getElementById("delDate");if(!el||!el.value)return;
+ document.getElementById("delDateBody").innerHTML=olDeleteByDateHtml(el.value)}
+async function deleteVouchersByDateConfirm(date){
+ const pv=olDeleteByDatePreview(date);
+ if(!pv.list.length){toast("No vouchers on "+date);return}
+ if(!confirm("Delete ALL "+pv.list.length+" voucher(s) of "+date+" from this PC and online?\n\nCash after delete: "+fmt(pv.cashAfter)+" Dr.\nOther dates will stay. Take a Backup first if needed."))return;
+ if(!olMeta)await olLoadMeta();
+ const keys=olDeletedVchKeys();
+ for(const v of pv.list)keys[olVchIdentity(v)]=date;
+ const entityIds=pv.list.map(v=>"voucher:"+v.id);
+ const syncIds=new Set(pv.list.map(v=>v.syncId).filter(Boolean));
+ S.vouchers=(S.vouchers||[]).filter(v=>!pv.ids.has(v.id));
+ if(syncIds.size)S.syncPosted=(S.syncPosted||[]).filter(x=>!syncIds.has(x));
+ olConflicts=olConflicts.filter(c=>!entityIds.includes(c.entity_id));
+ /* hashed id-gulo queue-te: scan deleted hisebe online tombstone pathabe.
+    Imported (unhashed) copy-r online record nai, local delete-i jothesto,
+    identity guard re-upload atkabe. */
+ olMeta.queue=[...new Set([...(olMeta.queue||[]).filter(id=>!entityIds.includes(id)),
+  ...entityIds.filter(id=>olMeta.hashes[id])])];
+ audit("Delete Vouchers by Date",pv.list.length+" vouchers of "+date+" deleted local+online");
+ olSuppress=true;try{await saveNow()}finally{olSuppress=false}
+ await olSaveMeta();_olScanVer=-1;
+ toast(pv.list.length+" voucher(s) of "+date+" deleted. Cash now "+fmt(olCashDr(S))+" Dr");
+ closeModal();go("daybook");
+ if(olMeta.enabled&&await olEnsureToken())olSyncNow(true);
+ else if(olMeta.enabled)olSetStatus("Login needed — queue saved")}
 
 function olApplyRow(r){const d=r.data;
  const del=(obj,key)=>{if(obj)delete obj[key]};
@@ -8797,12 +8877,14 @@ window.olSyncNow=olSyncNow;window.olCancelSync=()=>{_olCancel=true;olSetStatus("
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.OL_SQL=OL_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
+window.deleteVouchersByDateModal=deleteVouchersByDateModal;window.deleteVouchersByDatePreview=deleteVouchersByDatePreview;
+window.deleteVouchersByDateConfirm=deleteVouchersByDateConfirm;window.__olClearDeletedVch=olClearDeletedVch;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
+ olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(async()=>{if(olMeta&&olMeta.enabled&&navigator.onLine!==false){
   if(await olEnsureToken()){olSetStatus("Online");olAutoSync("open")}
   else{olSetStatus("Login needed — queue saved");olScan().catch(()=>{})}}
