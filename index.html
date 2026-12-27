@@ -414,7 +414,45 @@ async function idbSet(k,v){const db=await dbp;return new Promise(res=>{const q=d
 let saveT=null,_dataVer=0;function save(){_dataVer++;clearTimeout(saveT);saveT=setTimeout(()=>idbSet(company,S),250)}
 async function saveNow(){_dataVer++;clearTimeout(saveT);const ok=await idbSet(company,S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
 async function loadCompany(){S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
- ensureSettings();$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
+ ensureSettings();try{healSyncLedgerNames()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
+
+/* v2.8.74 heal (27 Dec Trial Balance vs Tally, 1-24 Dec):
+   a) 24 Dec sync Expense created Ucbl/Palm/Top Pay as new Indirect
+      Expenses ledgers; in Masters they are Sundry Debtors. Move their
+      entries to the exact Masters ledger and drop the wrong ledger.
+   b) TPP posted twice on some 24 Dec Sales: Discount Allowed Dr in the
+      Sales voucher AND the separate JN Trade Promotion Journal. Remove
+      the Discount line; if the voucher then needs it, Dr Retailer takes
+      the TPP (due+TPP), so every voucher balances and TPP counts once.
+      This was the 400 Trial Balance difference + 6,320 Indirect Expenses. */
+function healSyncLedgerNames(){
+ let changed=0;
+ const move={'Ucbl Fintech Company Ltd.':'Ucbl Fintech Company Ltd(Upay)',
+  'Ucbl Fintech Company Ltd':'Ucbl Fintech Company Ltd(Upay)',
+  'Palm Pay Realme Bs':'Palm Pay(Realme Bs)',
+  'Top Pay Oppo Bs':'Top Pay(Oppo Cardless EMI)',
+  'Exp Mason Faruk':'Exp Mason(Construction Site)'};
+ for(const wrong in move){const right=move[wrong];
+  if(!S.ledgers[wrong]||!S.ledgers[right])continue;
+  for(const v of S.vouchers)for(const e of(v.entries||[]))
+   if(e.ledger===wrong){e.ledger=right;changed++}
+  if(Math.abs(+S.ledgers[wrong].opening||0)<0.005)delete S.ledgers[wrong]}
+ const journals=S.vouchers.filter(v=>v.type==='Journal'&&
+  (v.entries||[]).some(e=>/trade promotion/i.test(e.ledger)&&e.amount<0));
+ for(const v of S.vouchers){if(v.type!=='Sales')continue;
+  const disc=(v.entries||[]).filter(e=>e.ledger==='Discount Allowed'&&e.amount<0);
+  for(const d of disc){const tpp=-d.amount;
+   const match=journals.some(j=>j.date===v.date&&(j.entries||[]).some(e=>
+    e.ledger===v.party&&Math.abs(e.amount-tpp)<=0.01));
+   if(!match)continue;
+   v.entries=v.entries.filter(e=>e!==d);changed++;
+   const sum=v.entries.reduce((t,e)=>t+(+e.amount||0),0);
+   if(sum>0.01){let r=v.entries.find(e=>e.ledger===v.party);
+    if(!r){r={ledger:v.party,amount:0,bills:[]};v.entries.push(r)}
+    r.amount-=sum}}}
+ if(changed){audit('Sync heal v2.8.74',changed+' entries corrected (ledger names / TPP Discount)');save()}
+ return changed}
+
 function audit(action,detail){S.audit.unshift({at:new Date().toISOString(),action,detail});S.audit=S.audit.slice(0,2000)}
 function go(v,arg){view=v;ledgerOpen=false;({gateway:viewGateway,dashboard:viewDashboard,import:viewImport,daysync:viewDaySync,daybook:viewDayBook,chart:viewChart,trial:viewTrial,pl:viewPL,bs:viewBS,stock:viewStock,outstanding:viewOutstanding,bankrec:viewBankRec,banking:viewBankRec,audit:viewAudit,editlog:viewAudit,utilities:viewUtilities,module:viewModule,report:viewReportHub,stockanalysis:()=>viewStockAnalysis(),stockalter:viewStockAlter,groupalter:viewGroupAlter,ratio:viewRatio}[v]||viewGateway)(arg);window.scrollTo(0,0)}
 function head(t,sub){return `<div class="muted">Gateway of Sheba Apex</div><h1>${esc(t)}</h1>${sub?`<p class="muted" style="margin-top:-10px">${sub}</p>`:""}`}
@@ -1426,8 +1464,11 @@ function viewTrial(){
  const closing=ledgerBalances('0000-01-01',period.to);
  const mv=periodMovement(period.from,period.to);
  const rows=[];
- for(const n in closing){const l=S.ledgers[n];if(!l)continue;
+ for(const n in closing){const l=S.ledgers[n];
   if(n==='Profit & Loss A/c')continue;
+  if(!l){/* entry ledger not in Masters: show under Suspense, never drop
+     (a dropped Cr ledger unbalances the Trial Balance silently) */
+   if(Math.abs(closing[n])>0.005)rows.push({name:n,bal:closing[n],group:'Suspense A/c'});continue}
   const c=classify(l);
   const bal=(c==='income'||c==='expense')?(mv[n]||0):closing[n];
   if(Math.abs(bal)>0.005)rows.push({name:n,bal:bal,group:l.parent})}
@@ -1681,11 +1722,22 @@ const SYNC_ALIAS={
  'sohoj kisti (honor bs)':'Sohoj Kisti(Honor BS)',
  'benli elec. bd ltd.':'Benli Electronic Enterprise Co. Ltd.(Realme)',
  'best tycoon elec. bd ltd.':'Best Tycoon (BD) Enterprise Ltd.','salextra bd ltd.':'Salextra Bd',
- 'smart technology ltd (honor)':'Smart Technology Ltd.(Honor)','smart hi tech (honor)':'Smart High-Tech(Honor)'};
+ 'smart technology ltd (honor)':'Smart Technology Ltd.(Honor)','smart hi tech (honor)':'Smart High-Tech(Honor)',
+ /* 24 Dec sync Expense names that are advances/suppliers in Masters, not
+    Indirect Expenses (27 Dec Trial Balance check: Ucbl/Palm/Top Pay made
+    Indirect Expenses 2,31,922 too high vs Tally). */
+ 'ucbl fintech company ltd.':'Ucbl Fintech Company Ltd(Upay)',
+ 'ucbl fintech company ltd':'Ucbl Fintech Company Ltd(Upay)',
+ 'palm pay realme bs':'Palm Pay(Realme Bs)',
+ 'top pay oppo bs':'Top Pay(Oppo Cardless EMI)',
+ 'exp mason faruk':'Exp Mason(Construction Site)'};
 const SYNC_UNMAPPED=new Set(['market expense (dso)','hire purchase (spc)']);
 function syncLedgerName(name){const raw=String(name||'').trim();if(!raw)return raw;
  const low=raw.toLowerCase();
  for(const n in S.ledgers)if(n.toLowerCase()===low)return n; /* exact first, case-insensitive */
+ const norm=x=>String(x).toLowerCase().replace(/[^a-z0-9]+/g,'');
+ const hits=Object.keys(S.ledgers).filter(n=>norm(n)===norm(raw));
+ if(hits.length===1)return hits[0]; /* punctuation-only difference */
  const target=SYNC_ALIAS[low];if(!target)return raw;
  for(const n in S.ledgers)if(n.toLowerCase()===target.toLowerCase())return n;
  return target}
@@ -2888,7 +2940,7 @@ function handleSeqKey(e){
 loadCompany();
 
 /* Auto-update (Electron bridge; data stays in IndexedDB on this PC) */
-const APP_VERSION="2.8.73";
+const APP_VERSION="2.8.74";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 async function checkForUpdate(manual){
   if(window.shebaUpdater&&window.shebaUpdater.check){
@@ -3792,8 +3844,11 @@ function viewTrial(){
  const closing=ledgerBalances('0000-01-01',period.to);
  const mv=periodMovement(period.from,period.to);
  const rows=[];
- for(const n in closing){const l=S.ledgers[n];if(!l)continue;
+ for(const n in closing){const l=S.ledgers[n];
   if(n==='Profit & Loss A/c')continue;
+  if(!l){/* entry ledger not in Masters: show under Suspense, never drop
+     (a dropped Cr ledger unbalances the Trial Balance silently) */
+   if(Math.abs(closing[n])>0.005)rows.push({name:n,bal:closing[n],group:'Suspense A/c'});continue}
   const c=classify(l);
   const bal=(c==='income'||c==='expense')?(mv[n]||0):closing[n];
   if(Math.abs(bal)>0.005)rows.push({name:n,bal:bal,group:l.parent})}
