@@ -3812,7 +3812,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.4";
+const APP_VERSION="2.12.5";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3998,11 +3998,11 @@ function sapCompanies(){let a=[];try{const p=JSON.parse(localStorage.getItem("sa
 function sapSaveCompanies(a){localStorage.setItem("sap-companies",JSON.stringify(a))}
 /* Companies uploaded online from another PC (Lohagara/showrooms) must
    also appear in this PC's F3/Gateway list. */
-function sapMergeOnlineCompanies(rows){try{const list=sapCompanies();let changed=false;
+function sapMergeOnlineCompanies(rows){const added=[];try{const list=sapCompanies();
   for(const r of(rows||[])){const n=String((r&&r.company)||"").trim();
    if(n&&isOnlineCompany(n)&&!list.some(c=>c.name===n)){
-    list.push({name:n,code:Math.max(...list.map(c=>c.code),99999)+1});changed=true}}
-  if(changed)sapSaveCompanies(list)}catch(e){}}
+    list.push({name:n,code:Math.max(...list.map(c=>c.code),99999)+1});added.push(n)}}
+  if(added.length)sapSaveCompanies(list)}catch(e){}return added}
 function sapCompanyCode(n){const c=sapCompanies().find(x=>x.name===n);return c?c.code:""}
 const FEAT_DEF={showMore:true,showAll:false,maintainAccounts:true,billWise:true,costCentres:false,
  maintainInventory:true,integrateInv:true,priceLevels:false,batches:false,batchExpiry:false,
@@ -4078,6 +4078,7 @@ function acceptDate(){const v=$("curDateInp").value;if(v){curDateVal=v;
 /* ---- F3 Change Company ---- */
 let coSel=0;
 function companyModal(){stripTitle("Change Company",companyOpen?company:"");
+ try{if(typeof olDiscoverOnlineCompanies==="function")olDiscoverOnlineCompanies(false)}catch(e){}
  const list=sapCompanies();coSel=Math.max(0,list.findIndex(c=>c.name===company));
  openModal(`<div class="colist"><div class="coleft"><h2 style="font-size:14px;border-bottom:1px solid #b9c6cc;padding-bottom:6px">Change Company</h2>
  <p class="muted">Select a company, or Create / Alter / Shut Company from the right panel.</p>
@@ -10290,6 +10291,34 @@ async function olRefreshStorage(){let total=null,companies=[];
   const merged=[...new Set([...olMeta.archivedYears,...mine.archived_years])];
   if(merged.length!==olMeta.archivedYears.length){olMeta.archivedYears=merged;await olSaveMeta()}}
  return olStorage}
+/* v2.12.5 (Afia home PC: Lohagara came, showrooms did not): company
+   discovery only ran inside olRefreshStorage, which Sync Now skipped
+   when nothing changed — so showrooms uploaded from the office never
+   reached this PC's list. Discover explicitly on boot, on every manual
+   Sync Now, and when F3/Gateway opens (throttled). Union of the
+   companies meta table AND extra:company entity rows, so a showroom
+   whose meta row is missing still appears. New companies re-render
+   Gateway / F3 immediately. */
+let _olDiscoverAt=0,_olDiscoverBusy=false;
+async function olDiscoverOnlineCompanies(force){
+ if(_olDiscoverBusy)return[];
+ if(!force&&Date.now()-_olDiscoverAt<60000)return[];
+ if(!(await olEnsureToken()))return[];
+ _olDiscoverBusy=true;
+ try{
+  const rows=[];
+  try{const a=await olApi("apex_online_companies?select=company");if(Array.isArray(a))rows.push(...a)}catch(e){}
+  try{const b=await olApi("apex_online_entities?entity_id=eq."+encodeURIComponent("extra:company")+"&deleted=eq.false&select=company");
+   if(Array.isArray(b))rows.push(...b)}catch(e){}
+  _olDiscoverAt=Date.now();
+  const added=sapMergeOnlineCompanies(rows);
+  if(added.length){
+   toast("Online compan"+(added.length>1?"ies":"y")+" added: "+added.join(", "));
+   if(document.querySelector(".colist"))companyModal();
+   else if(view==="gateway")go("gateway");
+  }
+  return added;
+ }catch(e){return[]}finally{_olDiscoverBusy=false}}
 async function olRefreshOnlineYears(){
  /* Audit 8: scope must not depend only on extra:company. If that row is
     missing/stale but vouchers are online, derive the online years from
@@ -10587,6 +10616,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   try{localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
   try{await loadCompany()}catch(e){}}
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
+ try{await olDiscoverOnlineCompanies(!quiet)}catch(e){}
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
  let _syncLocked=false;
  /* v2.12.1 fast path (Afia: useless sync loop): quiet auto-sync with
@@ -11413,8 +11443,9 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,setStorage:s=>{olStorage=s}};
-try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…")})}catch(e){}
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,setStorage:s=>{olStorage=s}};
+try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…");
+ setTimeout(()=>{try{olDiscoverOnlineCompanies(true)}catch(e){}},1200)})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
 
