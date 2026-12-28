@@ -1648,7 +1648,7 @@ function chartNameRows(){const key=company+"|"+Object.keys(S.ledgers).length+"|"
 function renderChartRows(scrollSel){const body=$("chartBody");if(!body)return;
  const totals=ledgerTotals();const q=chartFilter.q.trim().toLowerCase();
  const names=chartNameRows()
-  .filter(r=>(!q||r.lower.includes(q))&&(!chartFilter.group||r.parent===chartFilter.group))
+  .filter(r=>(!q||dalMatch(r.lower,q))&&(!chartFilter.group||r.parent===chartFilter.group))
   .map(r=>r.n);
  chartShownNames=names;
  if(chartSel>=names.length)chartSel=Math.max(0,names.length-1);
@@ -3591,11 +3591,15 @@ function dalStatus(){try{
  if(q)return[navigator.onLine===false?"Offline — Pending "+q:"Pending "+q,navigator.onLine===false?"off":"warn"];
  if(typeof olMeta!=="undefined"&&olMeta&&olMeta.enabled)return["Saved Online",""];
  return["Loading accounts…","grey"]}catch(e){return["Saved Online",""]}}
+function dalNorm(x){return (x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
+function dalMatch(lower,q){const toks=dalNorm(q).split(" ").filter(Boolean);
+ if(!toks.length)return true;const hay=" "+dalNorm(lower)+" ";
+ return toks.every(t=>hay.includes(t))}
 function dalRows(q){q=(q||"").trim().toLowerCase();
  const all=chartNameRows();
  if(!q)return all.slice().sort((a,b)=>a.n<b.n?-1:a.n>b.n?1:0);
- const rank=r=>{const n=r.n.toLowerCase();return n===q?0:n.startsWith(q)?1:2};
- return all.filter(r=>r.lower.includes(q))
+ const rank=r=>{const n=r.n.toLowerCase();return n===q?0:n.startsWith(q)?1:dalNorm(n).startsWith(dalNorm(q))?2:3};
+ return all.filter(r=>dalMatch(r.lower,q))
   .sort((a,b)=>rank(a)-rank(b)||(a.n<b.n?-1:a.n>b.n?1:0))}
 function dalRender(){const box=$("dalRows");if(!box)return;
  const q=($("dalQ")||{}).value||"";
@@ -3821,7 +3825,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.9";
+const APP_VERSION="2.12.10";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
