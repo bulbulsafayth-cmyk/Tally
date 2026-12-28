@@ -2725,7 +2725,7 @@ function download(name,content,type){const a=document.createElement("a");
  a.href=URL.createObjectURL(new Blob([content],{type:type||"text/plain"}));a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
 function backupJSON(){ensureSettings();S.settings.backup.last=new Date().toISOString();
- download("Sanguine-Backup-"+company.replace(/\s+/g,"-")+"-"+today()+".json",
+ download("Sanguine-Backup-"+company.replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")+"-"+today()+".json",
  JSON.stringify({app:"Sanguine Accounting",company,exportedAt:new Date().toISOString(),state:S}),"application/json");
  audit("Backup",company);save();if(window.__remClear)__remClear();toast("Backup downloaded. Keep it in a safe place.")}
 async function restoreJSON(input){if(onlineViewBlock()){input.value="";return}const f=input.files[0];if(!f)return;
@@ -3121,6 +3121,20 @@ async function driveDecryptBackup(text,password){
  const data=JSON.parse(plain);if(!data.state||!data.state.ledgers)throw new Error("Backup file has no company data.");
  return{head,data}}
 function driveFileName(companyName,date){return "Sanguine-Backup-"+companyName.replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")+"-"+(date||today())+".sanguinebackup"}
+/* Installed Windows exe-এর পুরনো main.js শুধু Apex-Backup/*.apexbackup
+   নাম মানে; Sanguine- নামে "Invalid backup file name" দিলে একই file
+   Apex- নামে লেখা হয়, যাতে পুরনো exe-তেও backup আটকে না যায়।
+   Showroom নামের colon driveFileName-এই "-" হয়ে যায়। */
+async function driveWriteFile(folder,fname,content){
+ let r=await window.shebaDrive.writeFile(folder,fname,content);
+ if(r&&r.ok)return{ok:true,name:fname};
+ if(r&&/Invalid backup file name/i.test(r.error||"")&&/^Sanguine-/.test(fname)){
+  const alt=fname.replace(/^Sanguine-/,"Apex-")
+   .replace(/\.sanguinebackup$/,".apexbackup")
+   .replace(/\.sanguinearchive$/,".apexarchive");
+  r=await window.shebaDrive.writeFile(folder,alt,content);
+  if(r&&r.ok)return{ok:true,name:alt}}
+ return{ok:false,error:(r&&r.error)||"Could not write backup file."}}
 function drivePruneList(names,todayStr){const cutoff=new Date(todayStr+"T00:00:00");cutoff.setDate(cutoff.getDate()-30);
  return names.filter(n=>{const m=/^(?:Sanguine|Apex)-Backup-.+-(\d{4}-\d{2}-\d{2})\.(?:sanguinebackup|apexbackup)$/.exec(n);
   return m&&new Date(m[1]+"T00:00:00")<cutoff})}
@@ -3163,9 +3177,9 @@ async function driveRunBackup(manual){
    const content=await driveEncryptBackup(name,state,raw,cfg.salt);
    if(!await driveVerifyBackupContent(content,raw,name,(state.vouchers||[]).length))
     throw new Error("Backup verify failed for "+name+" — file was not written. Press Backup Now again.");
-   const fname=driveFileName(name);
-   if(window.shebaDrive&&cfg.folder){const r=await window.shebaDrive.writeFile(cfg.folder,fname,content);
-    if(!r||!r.ok)throw new Error((r&&r.error)||"Could not write backup file.")}
+   let fname=driveFileName(name);
+   if(window.shebaDrive&&cfg.folder){const r=await driveWriteFile(cfg.folder,fname,content);
+    if(!r.ok)throw new Error(r.error);fname=r.name}
    else download(fname,content,"application/json");
    written.push({name:fname,size:content.length,company:name,
     vouchers:(state.vouchers||[]).length});
@@ -3247,7 +3261,7 @@ function driveBackupModal(){const cfg=driveCfg();const hasBridge=!!(window.sheba
  <p class="muted">If you forget this password, the backup cannot be restored. Write it in a safe place.</p>
  <label style="display:flex;gap:8px;align-items:center"><input id="drvAuto" type="checkbox" ${cfg.enabled?"checked":""} onchange="driveSaveCfg({enabled:this.checked});toast(this.checked?'Auto backup ON — daily 10:00 PM':'Auto backup OFF')"> Auto backup daily at 10:00 PM (when software is open; missed backup runs next time you open)</label>
  <p class="muted mt">Last backup: ${cfg.last?esc(cfg.last.replace("T"," ").slice(0,16)):"never"}${cfg.lastSize?" • Size: "+(cfg.lastSize/1048576).toFixed(1)+" MB":""} • Status: <b>${esc(cfg.lastStatus||"—")}</b>${cfg.lastError?" • "+esc(cfg.lastError):""}<br>
- Separate file for each company (Sheba Distribution / Lohagara Office). Backups older than 30 days are removed from the Drive folder.</p>
+ Separate file for each company (${sapCompanies().map(c=>esc(c.name)).join(" / ")}). Backups older than 30 days are removed from the Drive folder.</p>
  <p class="row mt"><button class="btn" onclick="driveRunBackup(true).then(ok=>{if(ok)driveBackupModal()})">Backup Now</button>
  <button class="btn2" onclick="document.getElementById('driveRestoreFile').click()">Restore from Drive Backup</button>
  <button class="btn2" onclick="closeModal()">Close</button></p>`)}
@@ -3780,7 +3794,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.2";
+const APP_VERSION="2.12.3";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11116,13 +11130,13 @@ async function olEnsureDriveYearArchives(){
  const cfg=driveCfg();
  if(!(window.shebaDrive&&cfg.folder&&cfg.keyB64))return null;
  const stamp=today(),years=olArchiveYearsPresent(S);
- const yearFiles=years.map(y=>olYearArchiveName(y));
- const fullFile=olFullArchiveName(stamp);
+ let yearFiles=years.map(y=>olYearArchiveName(y));
+ let fullFile=olFullArchiveName(stamp);
  const cached=olMeta&&olMeta.lastYearArchives;
  if(cached&&cached.date===stamp&&cached.vouchers===S.vouchers.length&&
     JSON.stringify(cached.yearFiles)===JSON.stringify(yearFiles)){
   const list=await window.shebaDrive.list(cfg.folder);
-  if(list&&list.ok&&list.files.includes(cached.fullFile)&&yearFiles.every(f=>list.files.includes(f)))
+  if(list&&list.ok&&list.files.includes(cached.fullFile)&&(cached.yearFiles||yearFiles).every(f=>list.files.includes(f)))
    return{fullFile:cached.fullFile,yearFiles,years}}
  const raw=unb64(cfg.keyB64);
  const jobs=[{name:fullFile,label:company+" Full Archive",state:S,count:S.vouchers.length,year:0}];
@@ -11133,8 +11147,10 @@ async function olEnsureDriveYearArchives(){
   const content=await driveEncryptBackup(job.label,job.state,raw,cfg.salt);
   if(!await olVerifyArchiveContent(content,job.count,job.year))
    throw new Error("Drive archive verify failed ("+job.name+") — nothing was deleted from Supabase.");
-  const w=await window.shebaDrive.writeFile(cfg.folder,job.name,content);
-  if(!w||!w.ok)throw new Error((w&&w.error)||"Archive could not be written to the Drive folder ("+job.name+") — nothing was deleted from Supabase.")}
+  const w=await driveWriteFile(cfg.folder,job.name,content);
+  if(!w.ok)throw new Error(w.error+" ("+job.name+") — nothing was deleted from Supabase.");
+  job.name=w.name}
+ fullFile=jobs[0].name;yearFiles=jobs.slice(1).map(j=>j.name);
  olProgress="";
  const list=await window.shebaDrive.list(cfg.folder);
  const missing=jobs.map(j=>j.name).filter(n=>!(list&&list.ok&&list.files.includes(n)));
