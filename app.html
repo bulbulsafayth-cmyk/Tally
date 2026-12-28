@@ -3397,7 +3397,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.0";
+const APP_VERSION="2.10.1";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3465,10 +3465,32 @@ window.addEventListener("load",()=>{setTimeout(()=>checkForUpdate(false),7000);
 let curDateVal=localStorage.getItem("sap-current-date")||today();
 let companyOpen=localStorage.getItem("sap-company-open")!=="0";
 function curDate(){return curDateVal}
-function sapCompanies(){try{const a=JSON.parse(localStorage.getItem("sap-companies")||"null");
- if(Array.isArray(a)&&a.length)return a}catch(e){}
- return[{name:"Sheba Distribution",code:100000},{name:"Lohagara Office",code:100001}]}
+/* v2.10.1 heal (Afia: "lohagha to show korchena"): an old saved
+   sap-companies list (e.g. only Sheba Distribution, saved before
+   Lohagara existed / after creating a showroom) was returned as-is,
+   so Lohagara Office never showed in F3 or Gateway. Always merge the
+   two fixed companies + the open company into the saved list, keep
+   showrooms, dedupe, and persist the healed list. */
+function sapCompanies(){let a=[];try{const p=JSON.parse(localStorage.getItem("sap-companies")||"null");
+  if(Array.isArray(p))a=p}catch(e){}
+ const out=[],seen=new Set(),codes=new Set();
+ const add=(name,code)=>{name=String(name||"").trim();if(!name||seen.has(name))return;
+  let cd=+code||0;if(!cd||codes.has(cd))cd=Math.max(99999,...codes)+1;
+  seen.add(name);codes.add(cd);out.push({name,code:cd})};
+ add("Sheba Distribution",100000);add("Lohagara Office",100001);
+ for(const c of a)if(c)add(c.name,c.code);
+ if(typeof company!=="undefined"&&company)add(company,0);
+ try{const j=JSON.stringify(out);
+  if(localStorage.getItem("sap-companies")!==j)localStorage.setItem("sap-companies",j)}catch(e){}
+ return out}
 function sapSaveCompanies(a){localStorage.setItem("sap-companies",JSON.stringify(a))}
+/* Companies uploaded online from another PC (Lohagara/showrooms) must
+   also appear in this PC's F3/Gateway list. */
+function sapMergeOnlineCompanies(rows){try{const list=sapCompanies();let changed=false;
+  for(const r of(rows||[])){const n=String((r&&r.company)||"").trim();
+   if(n&&isOnlineCompany(n)&&!list.some(c=>c.name===n)){
+    list.push({name:n,code:Math.max(...list.map(c=>c.code),99999)+1});changed=true}}
+  if(changed)sapSaveCompanies(list)}catch(e){}}
 function sapCompanyCode(n){const c=sapCompanies().find(x=>x.name===n);return c?c.code:""}
 const FEAT_DEF={showMore:true,showAll:false,maintainAccounts:true,billWise:true,costCentres:false,
  maintainInventory:true,integrateInv:true,priceLevels:false,batches:false,batchExpiry:false,
@@ -3506,9 +3528,8 @@ function viewGateway(){view="gateway";renderSide();
   <div style="text-align:right"><div class="lbl2">CURRENT DATE</div>
    <div class="big">${days[d.getDay()]}, ${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}</div></div></div>
   <table><tr><th>NAME OF COMPANY</th><th style="text-align:right">DATE OF LAST ENTRY</th></tr>
-  ${companyOpen?`<tr><td>${esc(company)}</td><td style="text-align:center;font-weight:400">(Schedule Backup)</td>
-   <td style="text-align:right">${last?fmtDateShort(last):"No Vouchers Entered"}</td></tr>`
-  :`<tr><td colspan="3" style="font-weight:400">No company open. Press <b>F3</b> to select a company.</td></tr>`}
+  ${sapCompanies().map((co,i)=>`<tr class="click" onclick="selectCompanyRow(${i})" title="Open ${esc(co.name)}"><td>${esc(co.name)}${companyOpen&&co.name===company?' <span class="badge">OPEN</span>':""}</td><td style="text-align:center;font-weight:400">${companyOpen&&co.name===company?"(Schedule Backup)":""}</td>
+   <td style="text-align:right">${companyOpen&&co.name===company?(last?fmtDateShort(last):"No Vouchers Entered"):""}</td></tr>`).join("")}
   </table></div>
  <div class="gwcenter"><div class="gwpanel"><div class="gwh">Gateway of Sanguine Accounting</div>
  <div class="gwbody">${GW_ITEMS.map((it,i)=>it.sec?`<div class="sec">${it.sec}</div>`
@@ -9178,6 +9199,7 @@ async function olRefreshStorage(){let total=null,companies=[];
  try{const r=await olApi("rpc/apex_online_db_size",{method:"POST",body:{}});if(typeof r==="number")total=r}catch(e){}
  if(total===null)total=companies.reduce((t,c)=>t+(+c.storage_bytes||0),0);
  olStorage={totalBytes:total,companies,at:olNow()};
+ try{sapMergeOnlineCompanies(companies)}catch(e){}
  const mine=companies.find(c=>c.company===company);
  if(mine&&Array.isArray(mine.archived_years)&&mine.archived_years.length){
   const merged=[...new Set([...olMeta.archivedYears,...mine.archived_years])];
