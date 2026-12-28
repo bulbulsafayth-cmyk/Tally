@@ -3665,7 +3665,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.8";
+const APP_VERSION="2.10.9";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5660,6 +5660,260 @@ window.escBeep=escBeep;})();
 </script>
 
 
+<script>
+/* ===== v2.10.9 Day Book = approved Prime-style demo (Afia 2026-12-28) =====
+   Title bar Day Book — company, For date + sync badge, columns
+   Date | Particulars | Vch Type | Vch No. | Debit Amount (Inwards Qty) |
+   Credit Amount (Outwards Qty), selected row yellow, right rail and
+   bottom shortcut bar. Amounts/particulars/order unchanged (dayBookRow).
+   D-D opens on the LAST ENTRY date, not current date (Afia 2026-12-28). */
+(function(){
+const st=document.createElement('style');st.textContent=`
+.dbprime{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:0;margin:10px 14px 0;border:1px solid #b9cfe0;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 4px 18px rgba(11,58,92,.12)}
+.dbprime-main{min-width:0}
+.dbprime-title{background:linear-gradient(90deg,#0b3a5c,#2f6fb2);color:#fff;font-weight:800;font-size:16px;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.dbprime-title .dbx{cursor:pointer;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:6px;padding:1px 9px;font:inherit;font-weight:800}
+.dbprime-sub{display:flex;align-items:center;gap:12px;padding:7px 14px;background:#e8f1f8;border-bottom:1px solid #c9dcea;font-size:13px;flex-wrap:wrap}
+.dbprime-sub .for{font-weight:800;color:#0b2f47;cursor:pointer;text-decoration:underline dotted}
+.dbprime-badge{background:#15803d;color:#fff;font-weight:700;font-size:12px;border-radius:999px;padding:2px 11px}
+.dbprime-badge.warn{background:#d97706}.dbprime-badge.off{background:#b91c1c}
+.dbprime-badge.sync{background:#0369a1}.dbprime-badge.grey{background:#64748b}
+.dbprime-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.dbprime-tools label{font-size:12px;font-weight:700;color:#33566e}
+.dbprime-tools .inp{padding:4px 7px;font-size:13px;width:auto}
+.dbprime-tools #dbQ{width:190px}
+.dbprime table{width:100%;border-collapse:collapse;font-size:13.5px}
+.dbprime th{background:#eef4fa;color:#0b2f47;text-align:left;padding:6px 10px;border-bottom:2px solid #9dbfd8;font-size:12.5px;white-space:nowrap}
+.dbprime th small{display:block;font-weight:600;color:#5b7a90;font-size:11px}
+.dbprime td{padding:5px 10px;border-bottom:1px solid #e3edf5;vertical-align:top}
+.dbprime td.r,.dbprime th.r{text-align:right;white-space:nowrap}
+.dbprime td .qty{display:block;color:#5b7a90;font-size:11.5px}
+.dbprime tr.dbrow{cursor:pointer;outline:none}
+.dbprime tr.dbrow:nth-child(even){background:#f2f7fc}
+.dbprime tr.dbrow:focus,.dbprime tr.dbrow.sel{background:#fbbf24!important}
+.dbprime tr.dbrow.picked td:first-child{box-shadow:inset 4px 0 0 #0b3a5c}
+.dbprime tr.dbrow.cancelled td{color:#94a3b8;text-decoration:line-through}
+.dbprime tfoot th{background:#e8f1f8;border-top:2px solid #9dbfd8}
+.dbprime-rail{background:#e3edf6;border-left:1px solid #c3d5e4;padding:10px}
+.dbprime-rail button{display:block;width:100%;text-align:left;background:#fff;border:1px solid #8fb0c9;border-radius:4px;padding:5px 9px;margin-bottom:7px;font:inherit;font-size:12.5px;font-weight:700;color:#0b2f47;cursor:pointer}
+.dbprime-rail button:hover{background:#fff8dc}
+.dbprime-rail button.dim{color:#7d97ab;font-weight:600;cursor:default}
+.dbprime-rail .gap{height:14px}
+.dbprime-bar{display:flex;flex-wrap:wrap;gap:0;margin:0 14px 14px;border:1px solid #b9cfe0;border-top:none;border-radius:0 0 10px 10px;overflow:hidden;background:#e8f1f8}
+.dbprime-bar button{flex:1 1 auto;background:transparent;border:none;border-right:1px solid #c9dcea;padding:6px 8px;font:inherit;font-size:12px;font-weight:600;color:#33566e;cursor:pointer;white-space:nowrap}
+.dbprime-bar button b{color:#0369a1}
+.dbprime-bar button:hover{background:#fff8dc}
+@media(max-width:900px){.dbprime{grid-template-columns:1fr}.dbprime-rail{display:none}}
+`;document.head.appendChild(st);
+let dbSelId=null;const dbPicked=new Set(),dbRemoved=new Set();
+let dbDetail=false,dbExcept=false;
+function lastEntryDate(){
+ let m="";for(const v of (S.vouchers||[]))if(v.date&&v.date>m)m=v.date;
+ return m||dhakaToday()}
+window.dbLastEntryDate=lastEntryDate;
+/* D-D / every Day Book entry: last entry date, not current date */
+openDayBook=function(){const d=lastEntryDate();
+ dbFilter={from:d,to:d,q:"",type:""};dbSelId=null;dbPicked.clear();dbRemoved.clear();
+ dbExcept=false;go("daybook")};
+function primeDate(iso){const p=String(iso||"").split("-");
+ if(p.length!==3)return iso;
+ const M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+ return (+p[2])+"-"+M[+p[1]-1]+"-"+p[0].slice(2)}
+function qtyOf(v){return (v.inventory||[]).reduce((s,i)=>s+Math.abs(+i.qty||0),0)}
+function isInward(v){return ["Purchase","Credit Note"].includes(v.type)}
+function isOutward(v){return ["Sales","Debit Note"].includes(v.type)}
+function dbList(){
+ if(!dbFilter.from){const d=lastEntryDate();dbFilter={from:d,to:d,q:"",type:""}}
+ let list=S.vouchers.filter(v=>v.date>=dbFilter.from&&v.date<=dbFilter.to
+  &&(!dbFilter.type||v.type===dbFilter.type)
+  &&(!dbFilter.q||JSON.stringify(v).toLowerCase().includes(dbFilter.q.toLowerCase()))
+  &&!dbRemoved.has(v.id));
+ if(dbExcept)list=list.filter(v=>v.cancelled||v.optional||
+  Math.abs((v.entries||[]).reduce((s,e)=>s+(+e.amount||0),0))>0.005);
+ return dayBookSort(list)}
+function selVoucher(){return findVoucher(dbSelId)||dbList()[0]||null}
+window.dbPrimeSelect=function(id,tr){
+ dbSelId=id;
+ document.querySelectorAll(".dbprime tr.dbrow").forEach(r=>
+  r.classList.toggle("sel",r.dataset.vid===id));
+ if(tr)tr.focus({preventScroll:true})};
+window.dbPrimeOpen=function(id){
+ const v=findVoucher(id);if(!v)return;dbSelId=id;
+ if(typeof dbOpenVoucher==="function")dbOpenVoucher(v.type,v.id);
+ else voucherForm(v.type,v.id)};
+window.dbPrimeType=function(){
+ openModal(`<div class="prime"><h2>Voucher Type</h2>`+
+  ["",...VCH_TYPES].map(t=>`<p><button class="btn2" style="width:100%;text-align:left"
+   onclick="dbFilter.type='${t}';closeModal();go('daybook')">${t||"All Types"}</button></p>`).join("")+
+  popBar([["Q","Quit","closeModal()"]])+"</div>")};
+window.dbPrimeAction=function(act){
+ const v=selVoucher();
+ if(act==="quit"){go("gateway");return}
+ if(act==="add"){if(typeof dbNewVoucher==="function")dbNewVoucher();else voucherForm("Sales");return}
+ if(act==="configure"){featuresModal();return}
+ if(act==="filter"){const q=$("dbQ");if(q){q.focus();q.select()}return}
+ if(act==="details"){openModal(`<div class="prime"><h2>Filter Details</h2>
+   <p>Period: <b>${esc(dbFilter.from)} to ${esc(dbFilter.to)}</b></p>
+   <p>Voucher Type: <b>${esc(dbFilter.type||"All Types")}</b></p>
+   <p>Search: <b>${esc(dbFilter.q||"—")}</b></p>
+   <p>Exception Reports: <b>${dbExcept?"On":"Off"}</b></p>
+   ${popBar([["Q","Quit","closeModal()"]])}</div>`);return}
+ if(act==="basis"){openModal(`<div class="prime"><h2>Basis of Values</h2>
+   <p>Debit Amount / Credit Amount show the voucher total on the
+   Particulars ledger side, as in Tally Day Book. Inwards Qty is under
+   Debit, Outwards Qty under Credit.</p>
+   ${popBar([["Q","Quit","closeModal()"]])}</div>`);return}
+ if(act==="view"){dbDetail=!dbDetail;go("daybook");return}
+ if(act==="except"){dbExcept=!dbExcept;go("daybook");return}
+ if(act==="saveview"){try{localStorage.setItem("sap-daybook-view",
+   JSON.stringify({filter:dbFilter,detail:dbDetail}))}catch(e){}
+  toast("Day Book view saved");return}
+ if(!v){toast("No voucher selected");return}
+ if(act==="alter"){dbPrimeOpen(v.id);return}
+ if(act==="pick"){dbPicked.has(v.id)?dbPicked.delete(v.id):dbPicked.add(v.id);
+  go("daybook");return}
+ if(act==="remove"){dbRemoved.add(v.id);dbSelId=null;go("daybook");
+  toast("Line removed — U: Restore Line brings it back");return}
+ if(act==="restore"){dbRemoved.clear();go("daybook");return}
+ if(act==="duplicate"||act==="insert"){
+  if(typeof dbNewVoucher==="function")dbNewVoucher();
+  if(act==="duplicate"){voucherForm(v.type,v.id);
+   vf.id=null;vf.number="";vf.date=dbFilter.to||v.date;vf.dirty=true;
+   vf.cancelled=false;renderVoucherForm();
+   toast("Duplicate voucher — check and Accept to save")}
+  else voucherForm(v.type);
+  return}
+ if(act==="delete"){dbSelId=null;deleteVoucher(v.id);return}
+ if(act==="cancel"){
+  openModal(`<h3>${v.cancelled?"Restore":"Cancel"} this voucher?</h3>
+   <p>${esc(v.type)} ${esc(v.number||"")} — ${esc(v.party||"")}</p>
+   <p><button class="btn" onclick="dbPrimeCancelYes('${esc(v.id)}')">Yes</button>
+   <button class="btn2" onclick="closeModal()">No</button></p>`);
+  const b=document.querySelector(".modal .btn2");if(b)b.focus();return}};
+window.dbPrimeCancelYes=function(id){const v=findVoucher(id);closeModal();
+ if(!v)return;v.cancelled=!v.cancelled;
+ audit(v.cancelled?"Cancel Voucher":"Restore Voucher",v.type+" "+(v.number||""));
+ save();go("daybook")};
+const RAIL=[["F2: Date","dbDatePicker()"],["F3: Company","companyModal()"],
+ ["F4: Voucher Type","dbPrimeType()"],["F7: Show Profit","","dim"],
+ ["F8: Columnar","","dim"],["","gap"],
+ ["B: Basis of Values","dbPrimeAction('basis')"],
+ ["H: Change View","dbPrimeAction('view')"],
+ ["J: Exception Reports","dbPrimeAction('except')"],
+ ["L: Save View","dbPrimeAction('saveview')"],["","gap"],
+ ["F: Apply Filter","dbPrimeAction('filter')"],
+ ["E: Filter Details","dbPrimeAction('details')"]];
+const BAR=[["Q","Quit","quit"],["Enter","Alter","alter"],["Space","Select","pick"],
+ ["A","Add Vch","add"],["2","Duplicate Vch","duplicate"],["I","Insert Vch","insert"],
+ ["D","Delete","delete"],["X","Cancel Vch","cancel"],["R","Remove Line","remove"],
+ ["U","Restore Line","restore"],["F12","Configure","configure"]];
+viewDayBook=function(){
+ const list=dbList();
+ const shown=list.slice(0,500);
+ if(!shown.some(v=>v.id===dbSelId))dbSelId=shown.length?shown[0].id:null;
+ const forTxt=dbFilter.from===dbFilter.to?"For "+dbForDate(dbFilter.from)
+  :dbForDate(dbFilter.from)+" to "+dbForDate(dbFilter.to);
+ const badge=typeof dalStatus==="function"?dalStatus():["Saved Online",""];
+ let td=0,tc=0;
+ const rows=shown.map(v=>{const r=dayBookRow(v);td+=r.debit;tc+=r.credit;
+  const q=qtyOf(v);
+  const inQ=q&&isInward(v)?`<span class="qty">${q.toLocaleString()} qty</span>`:"";
+  const outQ=q&&isOutward(v)?`<span class="qty">${q.toLocaleString()} qty</span>`:"";
+  return `<tr class="dbrow${v.id===dbSelId?" sel":""}${dbPicked.has(v.id)?" picked":""}${v.cancelled?" cancelled":""}"
+   tabindex="0" data-vid="${esc(v.id)}" data-vtype="${esc(v.type)}"
+   onclick="dbPrimeOpen('${esc(v.id)}')" onfocus="dbPrimeSelect('${esc(v.id)}',this)">
+   <td style="white-space:nowrap">${primeDate(v.date)}</td>
+   <td><b>${esc(r.particulars)}</b>${v.cancelled?' <span class="badge" style="background:#fee2e2;color:#b91c1c">Cancelled</span>':""}
+   ${dbDetail&&v.narration?`<span class="qty">${esc(v.narration)}</span>`:""}</td>
+   <td style="white-space:nowrap"><b>${esc(v.type)}</b></td>
+   <td style="white-space:nowrap">${esc(v.number||"")}</td>
+   <td class="r">${r.debit?fmt(r.debit):""}${inQ}</td>
+   <td class="r">${r.credit?fmt(r.credit):""}${outQ}</td></tr>`}).join("");
+ $("main").innerHTML=`
+ <div class="dbprime"><div class="dbprime-main">
+  <div class="dbprime-title"><span>Day Book — ${esc(company)}</span>
+   <button class="dbx" title="Quit" onclick="go('gateway')">×</button></div>
+  <div class="dbprime-sub"><span class="for" title="Click to change date"
+    onclick="dbDatePicker()">${forTxt}</span>
+   <span class="dbprime-badge ${badge[1]}">${esc(badge[0])}</span>
+   <span class="muted">${list.length.toLocaleString()} vouchers${dbExcept?" • Exception Reports":""}${dbPicked.size?" • "+dbPicked.size+" selected":""}</span>
+   <span class="dbprime-tools noprint">
+    <label>From <input type="date" class="inp" id="dbFrom" value="${dbFilter.from}"></label>
+    <label>To <input type="date" class="inp" id="dbTo" value="${dbFilter.to}"></label>
+    <input class="inp" id="dbQ" placeholder="Search party, narration, number…"
+     value="${esc(dbFilter.q)}">
+    <select class="inp" onchange="dbFilter.type=this.value;go('daybook')">
+     <option value="">All Types</option>
+     ${VCH_TYPES.map(t=>`<option ${dbFilter.type===t?"selected":""}>${t}</option>`).join("")}
+    </select>
+    <button class="btn" style="padding:5px 13px" onclick="dbPrimeAction('add')">+ New Voucher</button>
+   </span></div>
+  <div style="overflow:auto;max-height:calc(100vh - 265px)">
+  <table><thead><tr><th>Date</th><th>Particulars</th><th>Vch Type</th><th>Vch No.</th>
+   <th class="r">Debit Amount<small>Inwards Qty</small></th>
+   <th class="r">Credit Amount<small>Outwards Qty</small></th></tr></thead>
+   <tbody>${rows||'<tr><td colspan="6" class="muted" style="padding:16px">No vouchers.</td></tr>'}</tbody>
+   ${shown.length?`<tfoot><tr><th colspan="4" style="text-align:right">Total</th>
+    <th class="r">${fmt(td)}</th><th class="r">${fmt(tc)}</th></tr></tfoot>`:""}
+  </table></div>
+  ${list.length>500?'<p class="muted" style="margin:8px 14px">Showing first 500 — narrow the date or search.</p>':""}
+ </div>
+ <div class="dbprime-rail noprint">${RAIL.map(r=>r[1]==="gap"
+   ?'<div class="gap"></div>'
+   :`<button class="${r[2]||""}" ${r[1]?`onclick="${r[1]}"`:""}>${r[0]}</button>`).join("")}
+ </div></div>
+ <div class="dbprime-bar noprint">${BAR.map(b=>
+   `<button onclick="dbPrimeAction('${b[2]}')"><b>${b[0]}:</b> ${b[1]}</button>`).join("")}
+ </div>`;
+ /* From/To: typeable dd-mm-yyyy + calendar, like before */
+ [["dbFrom","from"],["dbTo","to"]].forEach(([id,k])=>{
+  const el=$(id);if(!el)return;
+  if(window.apexMakeDateTypeable)apexMakeDateTypeable(el,()=>{
+   const iso=apexParseDateInput(el.value);
+   if(!iso){el.focus();el.select();return}
+   dbFilter[k]=iso;go("daybook")});
+  el.addEventListener("change",()=>{
+   const iso=window.apexParseDateInput?apexParseDateInput(el.value):el.value;
+   if(!iso)return;dbFilter[k]=iso;go("daybook")});
+  if(window.apexAttachCalendar)apexAttachCalendar(el)});
+ const q=$("dbQ");
+ if(q)q.addEventListener("input",()=>{
+  dbFilter.q=q.value;clearTimeout(window._dbt);
+  window._dbt=setTimeout(()=>{go("daybook");
+   const nq=$("dbQ");if(nq){nq.focus();
+    nq.setSelectionRange(nq.value.length,nq.value.length)}},350)});
+ const sel=document.querySelector(".dbprime tr.dbrow.sel");
+ if(sel&&!document.querySelector("input:focus,select:focus,textarea:focus"))
+  sel.focus({preventScroll:true})};
+/* Day Book keys: capture, so sequence/global handlers do not steal them */
+document.addEventListener("keydown",function(e){
+ if(view!=="daybook"||$("modal").innerHTML)return;
+ const t=e.target,typing=t&&t.closest&&
+  t.closest("input,textarea,select,[contenteditable]");
+ if(e.key==="F4"){e.preventDefault();e.stopPropagation();dbPrimeType();return}
+ if(e.key==="F12"){e.preventDefault();e.stopPropagation();
+  dbPrimeAction("configure");return}
+ if(typing)return;
+ const rows=[...document.querySelectorAll(".dbprime tr.dbrow")];
+ const cur=rows.findIndex(r=>r.dataset.vid===dbSelId);
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+  e.preventDefault();e.stopPropagation();
+  const n=rows[Math.min(Math.max(cur+(e.key==="ArrowDown"?1:-1),0),rows.length-1)];
+  if(n){dbPrimeSelect(n.dataset.vid,n);n.scrollIntoView({block:"nearest"})}
+  return}
+ if(e.key==="Enter"){e.preventDefault();e.stopPropagation();
+  if(dbSelId)dbPrimeOpen(dbSelId);return}
+ if(e.key===" "){e.preventDefault();e.stopPropagation();
+  dbPrimeAction("pick");return}
+ const k=(e.key||"").toLowerCase();
+ const map={q:"quit",a:"add","2":"duplicate",i:"insert",d:"delete",
+  x:"cancel",r:"remove",u:"restore",b:"basis",h:"view",j:"except",
+  l:"saveview",f:"filter",e:"details"};
+ if(map[k]&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  e.preventDefault();e.stopPropagation();dbPrimeAction(map[k])}
+},true);
+})();
+</script>
 </body></html>
 <script>
 /* ===== v2.8 Simple ERP9-style voucher entry (Afia) =====
