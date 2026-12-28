@@ -269,6 +269,28 @@ body{font-size:13.5px;background:#fff}
 .dalempty{padding:16px;text-align:center;color:#7a8a99;font-size:14px}
 .dalfoot{background:#0b2239;color:#b9d2e8;display:flex;gap:14px;justify-content:center;flex-wrap:wrap;padding:9px 12px;font-size:12px}
 .dalfoot b{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:7px;padding:2px 9px;margin-right:6px;font-size:12px}
+/* D-I-M-I stock item picker (v2.10.8, Afia approved narrow demo 2026-12-28):
+   340px, smaller text than D-A-L */
+.box.dimibox{width:min(340px,96vw)}
+.dimibox .dalhead{padding:8px 12px 7px;gap:8px}
+.dimibox .dalhead img{width:30px;height:30px}
+.dimibox .dalhead .co{font-size:15px;white-space:normal}
+.dimibox .dalhead .sub{font-size:10.5px;max-width:120px}
+.dimibox .dalbadge{font-size:10px;padding:4px 8px}
+.dimibox .dalbody{padding:10px 12px 4px}
+.dimibox .daltitle{font-size:19px}
+.dimibox .dalsearch{margin:9px 0;padding:3px 10px}
+.dimibox .dalsearch .mag{font-size:15px}
+.dimibox .dalsearch input{font-size:14px;padding:4px 0}
+.dimibox .dalsearch .cnt{font-size:11px}
+.dimibox .dallisthead{padding:6px 11px;font-size:13.5px}
+.dimibox .dalcreate{font-size:12px;padding:4px 10px}
+.dimibox .dalrow{font-size:13px;padding:5px 10px;gap:7px}
+.dimibox .dalrow .grp{font-size:11px}
+.dimibox .dalenter{font-size:11px;padding:2px 9px}
+.dimibox .dalempty{font-size:13px}
+.dimibox .dalfoot{gap:9px;padding:7px 8px;font-size:11px}
+.dimibox .dalfoot b{font-size:11px;padding:1px 7px;margin-right:4px}
 /* premium Master Creation / Alteration list (approved demo, no top pill) */
 .mastacts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin:-2px 0 8px}
 .mastacts button{background:#e7f0f8;color:#10406e;border:1px solid #c3d5e2;border-radius:999px;
@@ -794,7 +816,7 @@ function alterMenu(){openModal(`<h2>Alter</h2>
  ${[["Accounts Ledger Alter (A-L-A)","openLedgerAlter()"],["Accounts Group Alter (A-G-A)","go('groupalter')"],["Master Alteration (I-I-A)","openMasterList('alter')"],["Chart of Accounts (D-A-L)","openLedgerSearch()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function moreReports(){openModal(`<h2>Display More Reports</h2>
- ${[["Trial Balance (D-T)","go('trial')"],["Day Book (D-D)","openDayBook()"],["Cash / Bank Book (D-A-C)","cbSummary()"],["Group Summary","viewReportHub('group')"],["Sales Register","viewReportHub('salesreg')"],["Purchase Register","viewReportHub('purchasereg')"],["Outstanding / Due","go('outstanding')"],["Ageing Analysis","viewReportHub('ageing')"],["Cash Flow","viewReportHub('cashflow')"],["Funds Flow","viewReportHub('fundsflow')"],["Banking Activities","go('bankrec')"],["Stock Item Analysis (D-I-M-I)","viewStockAnalysis()"],["Ratio Analysis","go('ratio')"],["VAT Summary — Estimate","viewReportHub('vat')"],["TDS / VDS Summary — Estimate","viewReportHub('tds')"],["Smart Dashboard","go('dashboard')"],["Edit Log","go('editlog')"],["Verify Data","viewReportHub('verify')"]]
+ ${[["Trial Balance (D-T)","go('trial')"],["Day Book (D-D)","openDayBook()"],["Cash / Bank Book (D-A-C)","cbSummary()"],["Group Summary","viewReportHub('group')"],["Sales Register","viewReportHub('salesreg')"],["Purchase Register","viewReportHub('purchasereg')"],["Outstanding / Due","go('outstanding')"],["Ageing Analysis","viewReportHub('ageing')"],["Cash Flow","viewReportHub('cashflow')"],["Funds Flow","viewReportHub('fundsflow')"],["Banking Activities","go('bankrec')"],["Stock Item Analysis (D-I-M-I)","openStockItemPicker()"],["Ratio Analysis","go('ratio')"],["VAT Summary — Estimate","viewReportHub('vat')"],["TDS / VDS Summary — Estimate","viewReportHub('tds')"],["Smart Dashboard","go('dashboard')"],["Edit Log","go('editlog')"],["Verify Data","viewReportHub('verify')"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function quitApp(){if(confirm("Quit Sanguine Accounting? Your data is saved on this PC.")){try{window.close()}catch(e){}toast("You can close this window now. Data is saved.")}}
 function viewRatio(){const bal=ledgerBalances("0000-01-01",period.to),mv=periodMovement(period.from,period.to);
@@ -1999,7 +2021,7 @@ function viewStockAnalysis(name,from,to){
  <label>TO DATE<input type="date" id="stockTo" class="inp" value="${t}"></label>
  <button class="btn" onclick="stockAnalysisShow()">Show</button>
  <button class="btn2" onclick="viewStockAnalysis('${js}','2000-01-01',today())">All</button>
- <button class="btn2" onclick="stockPickQ='';viewStockAnalysis('')">All Items</button>
+ <button class="btn2" onclick="openStockItemPicker()">All Items</button>
  <button class="btn2" onclick="window.print()">Print</button></div>
  <div class="sumgrid">
  <div class="sumcard" style="background:#eff6ff"><div class="lbl">OPENING (${f})</div><div class="v">${fmt(openQtyAtFrom)} ${esc(it.unit||"")}<br><span style="font-size:14px">৳ ${fmt(openValAtFrom)}</span></div></div>
@@ -3462,6 +3484,54 @@ function openLedgerSearch(){chartMode="search";dalSel=0;
  </div></div>`;
  dalRender();
  [0,60,200].forEach(ms=>setTimeout(()=>{const q=$("dalQ");if(q&&document.activeElement!==q)q.focus()},ms))}
+/* ---------- D-I-M-I stock item picker (Afia approved narrow demo
+   2026-12-28: 340px popup like D-A-L, Esc back to main page) ---------- */
+let dimiSel=0,dimiShown=[];
+function dimiRows(q){q=(q||"").trim().toLowerCase();
+ const all=stockItemNames();
+ if(!q)return all.slice();
+ const rank=n=>{const l=n.toLowerCase();return l===q?0:l.startsWith(q)?1:2};
+ return all.filter(n=>n.toLowerCase().includes(q))
+  .sort((a,b)=>rank(a)-rank(b)||(a<b?-1:a>b?1:0))}
+function dimiRender(){const box=$("dimiRows");if(!box)return;
+ const q=($("dimiQ")||{}).value||"";
+ const rows=dimiRows(q);dimiShown=rows.slice(0,200);
+ if(dimiSel>=dimiShown.length)dimiSel=Math.max(0,dimiShown.length-1);
+ const total=stockItemNames().length;
+ const cnt=$("dimiCount");
+ if(cnt)cnt.textContent=q?rows.length.toLocaleString()+" of "+total.toLocaleString()+" items":total.toLocaleString()+" items";
+ box.innerHTML=dimiShown.map((n,i)=>{const it=S.stock[n]||{};
+  const meta=[it.parent,it.unit].filter(Boolean).join(" \u2022 ");
+  return `<div class="dalrow${i===dimiSel?" sel":""}" onclick="dimiSel=${i};dimiOpen()"><span>${esc(n)}</span>${i===dimiSel?'<span class="grp"></span><span class="dalenter">Enter</span>':`<span class="grp">${esc(meta)}</span>`}</div>`}).join("")
+  ||'<div class="dalempty">No stock item found. Press Alt+C or + Create to add it.</div>';
+ const sel=box.querySelector(".dalrow.sel");if(sel)sel.scrollIntoView({block:"nearest"})}
+function dimiOpen(){const n=dimiShown[dimiSel]||dimiShown[0];if(!n)return;
+ closeModal();viewStockAnalysis(n)}
+function dimiQuit(){closeModal();if(view!=="gateway")go("gateway")}
+function dimiKey(e){e.stopPropagation();
+ if(e.altKey&&(e.key==="c"||e.key==="C")){e.preventDefault();stockForm();return}
+ if(e.key==="Escape"){e.preventDefault();dimiQuit();return}
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
+  dimiSel=Math.min(Math.max(dimiSel+(e.key==="ArrowDown"?1:-1),0),Math.max(0,dimiShown.length-1));
+  dimiRender();return}
+ if(e.key==="Enter"){e.preventDefault();dimiOpen()}}
+function openStockItemPicker(){dimiSel=0;
+ const[st,cls]=dalStatus();
+ const logo=document.querySelector(".logo img");
+ $("modal").innerHTML=`<div class="modal dalwrap" onclick="if(event.target===this)dimiQuit()"><div class="box dalbox dimibox">
+ <div class="dalhead">${logo?`<img src="${logo.src}" alt="">`:""}<div><div class="co">${esc(company)}</div>
+ <div class="sub">One Accounts</div></div>
+ <span class="dalbadge ${cls}">\u25cf ${esc(st)}</span></div>
+ <div class="dalbody"><div class="daltitle">Name of Item</div>
+ <div class="dalsearch"><span class="mag">\u2315</span><input id="dimiQ" autocomplete="off" placeholder="Type item name\u2026"
+  oninput="dimiSel=0;dimiRender()" onkeydown="dimiKey(event)"><span class="cnt" id="dimiCount"></span></div>
+ <div class="dallisthead">List of Stock Items<button class="dalcreate" onclick="stockForm()">+ Create</button></div>
+ <div class="dalrows" id="dimiRows"></div></div>
+ <div class="dalfoot"><span><b>Up / Down</b>Select</span><span><b>Enter</b>Open</span><span><b>Alt+C</b>Create</span><span><b>Esc</b>Quit</span></div>
+ </div></div>`;
+ dimiRender();
+ [0,60,200].forEach(ms=>setTimeout(()=>{const q=$("dimiQ");if(q&&document.activeElement!==q)q.focus()},ms))}
+window.openStockItemPicker=openStockItemPicker;
 /* ---------- premium Master Creation / Alteration (Afia approved demo
    2026-12-28; no I-I-C / I-I-A pill on top, as she asked) ---------- */
 let mastMode="create",mastSel=0,mastShown=[],mastMore=false;
@@ -3559,7 +3629,7 @@ document.addEventListener("keydown",e=>{
  e.preventDefault();q.focus();chartFilter.q+=e.key;q.value=chartFilter.q;chartSel=0;renderChartRows()},true);
 const SEQ_ACTIONS={"S":()=>go("stock"),"DAL":()=>openLedgerSearch(),
  "DT":()=>go("trial"),"DB":()=>go("bs"),"DP":()=>go("pl"),"DS":()=>go("stock"),
- "DD":()=>openDayBook(),"DIMI":()=>viewStockAnalysis(),"IIA":()=>openMasterList("alter"),
+ "DD":()=>openDayBook(),"DIMI":()=>openStockItemPicker(),"IIA":()=>openMasterList("alter"),
  "AGA":()=>go("groupalter"),"ALA":()=>openLedgerAlter(),"V":()=>openVoucherDirect()};
 const SEQ_HINTS={"D":"<b>Display</b> › press <b>A</b> Account Books &nbsp;•&nbsp; <b>I</b> Inventory Books &nbsp;•&nbsp; <b>T</b> Trial Balance &nbsp;•&nbsp; <b>B</b> Balance Sheet &nbsp;•&nbsp; <b>P</b> Profit &amp; Loss &nbsp;•&nbsp; <b>S</b> Stock &nbsp;•&nbsp; <b>D</b> Day Book &nbsp;•&nbsp; Esc cancel",
  "DA":"<b>Display › Account Books</b> › press <b>L</b> Ledger &nbsp;•&nbsp; Esc cancel",
@@ -3595,7 +3665,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.7";
+const APP_VERSION="2.10.8";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
