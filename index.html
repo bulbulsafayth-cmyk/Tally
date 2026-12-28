@@ -535,7 +535,7 @@ let company=localStorage.getItem("sap-company")||"Sheba Distribution";
 let period=(()=>{const y=new Date().getFullYear();return{from:y+"-01-01",to:y+"-12-31"}})();
 let S=null, view="gateway";let ledgerOpen=false;
 const BUILTIN_GROUPS={"Primary":"","Capital Account":"Primary","Reserves & Surplus":"Capital Account","Current Assets":"Primary","Bank Accounts":"Current Assets","Cash-in-Hand":"Current Assets","Sundry Debtors":"Current Assets","Stock-in-Hand":"Current Assets","Deposits (Asset)":"Current Assets","Loans & Advances (Asset)":"Current Assets","Fixed Assets":"Primary","Investments":"Primary","Misc. Expenses (ASSET)":"Primary","Suspense A/c":"Primary","Current Liabilities":"Primary","Sundry Creditors":"Current Liabilities","Duties & Taxes":"Current Liabilities","Provisions":"Current Liabilities","Loans (Liability)":"Primary","Bank OD A/c":"Loans (Liability)","Secured Loans":"Loans (Liability)","Unsecured Loans":"Loans (Liability)","Sales Accounts":"Primary","Purchase Accounts":"Primary","Direct Incomes":"Primary","Direct Expenses":"Primary","Indirect Incomes":"Primary","Indirect Expenses":"Primary","Branch / Divisions":"Primary"};
-function blankState(){return{groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],modules:{}}}
+function blankState(){return{groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],bankImports:[],modules:{}}}
 /* IndexedDB */
 let dbp=new Promise((res,rej)=>{const r=indexedDB.open("sheba-accounts-prime",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function idbGet(k){const db=await dbp;return new Promise(res=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}
@@ -2841,7 +2841,7 @@ async function deleteAllVouchers(){if(onlineViewBlock())return;const n=(S.vouche
 function ensureSettings(){if(!S.settings)S.settings={};const d={tiles:{sales:1,purchase:1,cashflow:1,receivable:1,payable:1,stock:1,profit:1,cashbank:1},
  invoice:{template:"classic",logo:"",watermark:"",font:"Segoe UI"},backup:{schedule:"off",last:""},tryDismissed:false,used:{},currentUser:"Admin"};
  for(const k in d)if(S.settings[k]===undefined)S.settings[k]=d[k];
- if(!S.bankLines)S.bankLines=[];if(!S.modules)S.modules={};return S.settings}
+ if(!S.bankLines)S.bankLines=[];if(!S.bankImports)S.bankImports=[];if(!S.modules)S.modules={};return S.settings}
 function markUsed(f){ensureSettings();S.settings.used[f]=1}
 function canDo(action){if(onlineViewOnly())return action==="view";ensureSettings();const users=(S.modules.users||[]);const u=users.find(x=>x.name===S.settings.currentUser);
  if(!u)return true;if(u.role==="Admin")return true;if(u.role==="Viewer")return action==="view";
@@ -2979,78 +2979,310 @@ function splitCSVLine(line){const out=[];let cur="",q=false;
   if(q){if(c==='"'){if(line[i+1]==='"'){cur+='"';i++}else q=false}else cur+=c}
   else if(c==='"')q=true;else if(c===","||c===";"||c==="\t"){out.push(cur.trim());cur=""}else cur+=c}
  out.push(cur.trim());return out}
-function parseBankCSV(text,bankLedger){const rows=text.split(/\r?\n/).filter(r=>r.trim());if(!rows.length)return[];
- let hi=rows.findIndex(r=>/date/i.test(r)&&/(amount|debit|credit|deposit|withdraw)/i.test(r));if(hi<0)hi=0;
- const head=splitCSVLine(rows[hi]).map(h=>h.toLowerCase());
- const col=(names)=>head.findIndex(h=>names.some(n=>h.includes(n)));
- const ci={date:col(["date"]),desc:col(["description","narration","particular","details","remarks"]),
-  debit:col(["debit","withdraw","payment"]),credit:col(["credit","deposit","receipt"]),amount:col(["amount"]),bal:col(["balance"])};
+let bankStage=null,bankStageMsg="";
+function bankNum(v){if(typeof v==="number")return v;let t=String(v??"").trim();if(!t||t==="-")return 0;
+ const neg=/^\(.*\)$/.test(t)||/\bdr\.?$/i.test(t)||/^-/.test(t);t=t.replace(/[(),]/g,"").replace(/\b(dr|cr)\.?$/i,"");
+ const m=t.match(/\d+(?:\.\d+)?/);return m?(neg?-1:1)*parseFloat(m[0]):0}
+function bankLineKey(l){return [l.date,String(l.desc||"").toLowerCase().replace(/\s+/g," ").trim(),Number(l.amount||0).toFixed(2),l.bankLedger].join("|")}
+function parseBankRows(rows,bankLedger){rows=(rows||[]).map(r=>(r||[]).map(c=>c??"")).filter(r=>r.some(c=>String(c).trim()!==""));
+ if(!rows.length)return[];
+ let hi=rows.findIndex(r=>{const h=r.map(c=>String(c).toLowerCase()).join(" ");
+  return /date/.test(h)&&/(amount|debit|credit|deposit|withdraw|paid in|paid out)/.test(h)});
+ if(hi<0)hi=0;
+ const head=rows[hi].map(h=>String(h).toLowerCase().trim());
+ const col=(names,exclude=[])=>head.findIndex(h=>names.some(n=>h.includes(n))&&!exclude.some(n=>h.includes(n)));
+ const ci={date:col(["transaction date","value date","posting date","date"]),
+  desc:col(["description","narration","particular","details","remarks","transaction"]),
+  debit:col(["debit","withdraw","paid out","payment amount"],["balance"]),
+  credit:col(["credit","deposit","paid in","receipt amount"],["balance"]),
+  amount:col(["transaction amount","amount"],["balance","debit","credit"])};
+ if(ci.date<0)ci.date=0;
  const out=[];
- for(let i=hi+1;i<rows.length;i++){const c=splitCSVLine(rows[i]);const date=parseBankDate(c[ci.date>=0?ci.date:0]);if(!date)continue;
-  let amt=0;const numAt=j=>j>=0?num(c[j]):0;
-  if(ci.credit>=0||ci.debit>=0)amt=Math.abs(numAt(ci.credit))-Math.abs(numAt(ci.debit));
-  else amt=numAt(ci.amount>=0?ci.amount:2);
+ for(let i=hi+1;i<rows.length;i++){const c=rows[i];let rawDate=c[ci.date];
+  if(typeof rawDate==="number"||/^\d{5}(\.\d+)?$/.test(String(rawDate).trim())){
+   const n=Number(rawDate);if(n>20000&&n<90000)rawDate=new Date(Date.UTC(1899,11,30)+Math.floor(n)*864e5).toISOString().slice(0,10)}
+  const date=parseBankDate(rawDate);if(!date)continue;
+  let amt=0;const at=j=>j>=0?bankNum(c[j]):0;
+  if(ci.credit>=0||ci.debit>=0)amt=Math.abs(at(ci.credit))-Math.abs(at(ci.debit));
+  if(!amt&&ci.amount>=0)amt=at(ci.amount);
+  if(!amt&&ci.credit<0&&ci.debit<0&&ci.amount<0)amt=at(2);
   if(!amt)continue;
-  out.push({id:"bl-"+Date.now()+"-"+i,date,desc:ci.desc>=0?c[ci.desc]:"",amount:amt,bankLedger,status:"unmatched",matchedVoucherId:""})}
+  let desc=ci.desc>=0?String(c[ci.desc]||"").trim():"";
+  if(!desc)desc=c.filter((x,j)=>j!==ci.date&&j!==ci.debit&&j!==ci.credit&&j!==ci.amount&&!/balance/i.test(head[j]||""))
+   .map(x=>String(x).trim()).filter(Boolean).join(" ");
+  if(/opening balance|closing balance|balance brought forward|balance carried forward/i.test(desc))continue;
+  out.push({id:"bl-"+Date.now()+"-"+i+"-"+Math.random().toString(36).slice(2,7),date,desc,amount:amt,bankLedger,status:"unmatched",matchedVoucherId:""})}
  return out}
-function bankMatchCandidates(line){const banks=bankLedgers();const out=[];
- for(const v of S.vouchers){if(v.cleared)continue;
+function parseBankCSV(text,bankLedger){return parseBankRows(text.split(/\r?\n/).filter(r=>r.trim()).map(splitCSVLine),bankLedger)}
+function parseBankText(text,bankLedger){const out=[];const dateRe=/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s,]+\d{2,4})/i;
+ for(const raw of String(text||"").split(/\r?\n/)){const line=raw.replace(/\s+/g," ").trim();const dm=line.match(dateRe);if(!dm)continue;
+  const date=parseBankDate(dm[1]);if(!date)continue;
+  if(/opening balance|closing balance|balance brought forward|balance carried forward/i.test(line))continue;
+  const rest=line.slice(dm.index+dm[0].length);
+  const toks=[...rest.matchAll(/\(?-?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})\)?\s*(?:Dr|Cr)?\.?|\(?-?\d+\.\d{1,2}\)?\s*(?:Dr|Cr)?\.?/gi)]
+   .map(m=>({raw:m[0],value:bankNum(m[0]),index:m.index})).filter(x=>x.value!==0);
+  if(!toks.length)continue;
+  let tok=toks.length>=2?toks[toks.length-2]:toks[0];
+  if(toks.length>=3&&Math.abs(toks[toks.length-3].value)>0&&Math.abs(toks[toks.length-2].value)>0)tok=toks[toks.length-3];
+  let amt=Math.abs(tok.value),signKnown=false;
+  if(/\bdr\.?$/i.test(tok.raw.trim())||/^\(/.test(tok.raw.trim())){amt=-amt;signKnown=true}
+  else if(/\bcr\.?$/i.test(tok.raw.trim()))signKnown=true;
+  else if(/bank charge|charge|fee|vat|excise|sms charge|maintenance|withdraw|payment|cheque paid|transfer out|debit|purchase/i.test(line)){amt=-amt;signKnown=true}
+  else if(/deposit|credit|interest|received|transfer in|cash in|collection|refund|salary/i.test(line))signKnown=true;
+  let desc=rest;for(const t of toks)desc=desc.replace(t.raw," ");
+  desc=desc.replace(/\b(balance|debit|credit|dr|cr)\b/gi," ").replace(/\s+/g," ").trim();
+  out.push({id:"bl-"+Date.now()+"-"+out.length+"-"+Math.random().toString(36).slice(2,7),date,desc:desc||"Bank statement line",amount:amt,signKnown,bankLedger,status:"unmatched",matchedVoucherId:""})}
+ return out}
+async function bankInflate(bytes,format){if(typeof DecompressionStream==="undefined")throw new Error("This browser cannot unzip the statement file. Please update the app/browser.");
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format));
+ return new Uint8Array(await new Response(stream).arrayBuffer())}
+async function bankZipEntries(buffer){const u=new Uint8Array(buffer),dv=new DataView(buffer);let eocd=-1;
+ for(let i=u.length-22;i>=Math.max(0,u.length-66000);i--)if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}
+ if(eocd<0)throw new Error("Excel file is not a valid .xlsx file.");
+ const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);const entries={};
+ for(let n=0;n<count;n++){if(dv.getUint32(off,true)!==0x02014b50)break;
+  const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true),
+   nlen=dv.getUint16(off+28,true),elen=dv.getUint16(off+30,true),clen=dv.getUint16(off+32,true),
+   lho=dv.getUint32(off+42,true),name=new TextDecoder().decode(u.subarray(off+46,off+46+nlen));
+  const lnlen=dv.getUint16(lho+26,true),lelen=dv.getUint16(lho+28,true),start=lho+30+lnlen+lelen;
+  const comp=u.subarray(start,start+csize);
+  entries[name]=method===0?comp:method===8?await bankInflate(comp,"deflate-raw"):null;
+  off+=46+nlen+elen+clen}
+ return entries}
+function bankXml(bytes){return new DOMParser().parseFromString(new TextDecoder().decode(bytes),"application/xml")}
+async function parseBankXLSX(buffer,bankLedger){const z=await bankZipEntries(buffer);
+ const shared=z["xl/sharedStrings.xml"]?[...bankXml(z["xl/sharedStrings.xml"]).getElementsByTagName("si")].map(x=>x.textContent):[];
+ const wb=bankXml(z["xl/workbook.xml"]),rels=z["xl/_rels/workbook.xml.rels"]?bankXml(z["xl/_rels/workbook.xml.rels"]):null;
+ const relMap={};if(rels)for(const r of rels.getElementsByTagName("Relationship"))relMap[r.getAttribute("Id")]=r.getAttribute("Target");
+ let paths=[...wb.getElementsByTagName("sheet")].map(sh=>{
+  let target=relMap[sh.getAttribute("r:id")]||"";target=target.replace(/^\//,"");
+  return target.startsWith("xl/")?target:"xl/"+target.replace(/^\.\//,"")}).filter(x=>z[x]);
+ if(!paths.length)paths=Object.keys(z).filter(x=>/^xl\/worksheets\/sheet\d+\.xml$/.test(x));
+ let best=[];
+ for(const path of paths){const doc=bankXml(z[path]),rows=[];
+  for(const row of doc.getElementsByTagName("row")){const cells=[];
+   for(const c of row.getElementsByTagName("c")){const ref=c.getAttribute("r")||"",letters=(ref.match(/^[A-Z]+/)||[""])[0];
+    let idx=0;for(const ch of letters)idx=idx*26+(ch.charCodeAt(0)-64);idx=Math.max(0,idx-1);
+    const t=c.getAttribute("t"),v=c.getElementsByTagName("v")[0],is=c.getElementsByTagName("is")[0];
+    let val=is?is.textContent:v?v.textContent:"";
+    if(t==="s")val=shared[Number(val)]||"";else if(t!=="str"&&val!==""&&!isNaN(Number(val)))val=Number(val);
+    cells[idx]=val}
+   rows.push(cells)}
+  const lines=parseBankRows(rows,bankLedger);if(lines.length>best.length)best=lines}
+ return best}
+function parseBankExcelText(text,bankLedger){
+ if(/<table/i.test(text)){const doc=new DOMParser().parseFromString(text,"text/html");
+  let best=[];for(const table of doc.querySelectorAll("table")){
+   const rows=[...table.querySelectorAll("tr")].map(tr=>[...tr.querySelectorAll("th,td")].map(td=>td.textContent.trim()));
+   const lines=parseBankRows(rows,bankLedger);if(lines.length>best.length)best=lines}
+  return best}
+ if(/<Workbook/i.test(text)){const doc=new DOMParser().parseFromString(text,"application/xml");let best=[];
+  for(const ws of doc.getElementsByTagName("Worksheet")){const rows=[];
+   for(const row of ws.getElementsByTagName("Row"))rows.push([...row.getElementsByTagName("Cell")].map(c=>{
+    const d=c.getElementsByTagName("Data")[0];return d?d.textContent:""}));
+   const lines=parseBankRows(rows,bankLedger);if(lines.length>best.length)best=lines}
+  return best}
+ return[]}
+function bankPdfLiteral(s,i){let out="",depth=1;i++;
+ for(;i<s.length&&depth;i++){const c=s[i];
+  if(c==="\\"){const n=s[++i];
+   if(n==="n")out+="\n";else if(n==="r")out+="\r";else if(n==="t")out+=" ";else if(/[0-7]/.test(n)){
+    let oct=n;for(let k=0;k<2&&/[0-7]/.test(s[i+1]||"");k++)oct+=s[++i];out+=String.fromCharCode(parseInt(oct,8))}
+   else if(n!=="\n"&&n!=="\r")out+=n}
+  else if(c==="("){depth++;out+=c}else if(c===")"){depth--;if(depth)out+=c}else out+=c}
+ return[out,i]}
+function bankPdfHex(hex){hex=hex.replace(/\s/g,"");if(hex.length%2)hex+="0";const bytes=[];
+ for(let i=0;i<hex.length;i+=2)bytes.push(parseInt(hex.slice(i,i+2),16));
+ if(bytes[0]===0xfe&&bytes[1]===0xff){let out="";for(let i=2;i+1<bytes.length;i+=2)out+=String.fromCharCode(bytes[i]*256+bytes[i+1]);return out}
+ return String.fromCharCode(...bytes)}
+function bankPdfStreamText(s){let out="",i=0;
+ while(i<s.length){
+  if(s[i]==="("){const[val,next]=bankPdfLiteral(s,i);i=next;
+   const op=s.slice(i,i+12);if(/^\s*(Tj|'|")/.test(op))out+=val+" ";continue}
+  if(s[i]==="<"&&s[i+1]!=="<"){const end=s.indexOf(">",i);if(end<0)break;
+   const val=bankPdfHex(s.slice(i+1,end)),op=s.slice(end+1,end+14);
+   if(/^\s*(Tj|'|")/.test(op))out+=val+" ";i=end+1;continue}
+  if(s[i]==="["){let j=i+1,parts=[];
+   while(j<s.length&&s[j]!=="]"){if(s[j]==="("){const[val,next]=bankPdfLiteral(s,j);parts.push(val);j=next}
+    else if(s[j]==="<"&&s[j+1]!=="<"){const end=s.indexOf(">",j);parts.push(bankPdfHex(s.slice(j+1,end)));j=end+1}
+    else{const m=s.slice(j).match(/^-?\d+(?:\.\d+)?/);if(m){if(Number(m[0])<-180)parts.push(" ");j+=m[0].length}else j++}}
+   if(/^\s*TJ/.test(s.slice(j+1,j+10)))out+=parts.join("")+" ";i=j+1;continue}
+  const op=s.slice(i).match(/^(?:-?\d+(?:\.\d+)?\s+){1,2}(Td|TD)\b|^T\*|^ET\b/);
+  if(op){out+="\n";i+=op[0].length;continue}
+  i++}
+ return out}
+async function parseBankPDF(buffer,bankLedger){const u=new Uint8Array(buffer);
+ let raw="";for(let i=0;i<u.length;i+=8192)raw+=String.fromCharCode.apply(null,u.subarray(i,i+8192));
+ if(/\/Encrypt\b/.test(raw))throw new Error("This PDF is password protected. Please upload an unlocked PDF statement.");
+ let text="";const re=/stream\r?\n/g;let m;
+ while((m=re.exec(raw))){const start=m.index+m[0].length,end=raw.indexOf("endstream",start);if(end<0)break;
+  const dict=raw.slice(Math.max(0,m.index-500),m.index);let bytes=u.subarray(start,end);
+  while(bytes.length&&[10,13].includes(bytes[bytes.length-1]))bytes=bytes.subarray(0,bytes.length-1);
+  try{if(/FlateDecode/.test(dict))bytes=await bankInflate(bytes,"deflate");
+   let content="";for(let i=0;i<bytes.length;i+=8192)content+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+   if(/\b(Tj|TJ|BT)\b/.test(content))text+=bankPdfStreamText(content)+"\n"}catch(e){}}
+ const lines=parseBankText(text,bankLedger);
+ if(!lines.length)throw new Error("No statement lines could be read from this PDF. It may be a scanned image. Please upload Excel/CSV or a text PDF.");
+ return lines}
+function bankMatchCandidates(line,reserved){const out=[];
+ const used=new Set((S.bankLines||[]).filter(l=>l.status==="matched"&&l.matchedVoucherId&&l.id!==line.id).map(l=>l.matchedVoucherId));
+ if(reserved)for(const id of reserved)used.add(id);
+ for(const v of S.vouchers){if(v.cleared||used.has(v.id))continue;
   for(const e of v.entries){if(e.ledger!==line.bankLedger)continue;
-   const vAmt=-e.amount; /* debit entry = money into bank */
-   const diff=Math.abs(vAmt-line.amount),days=Math.abs((new Date(v.date)-new Date(line.date))/864e5);
-   if(diff<0.01&&days<=3)out.push({v,kind:"exact",days,diff});
-   else if(diff<0.01&&days<=31)out.push({v,kind:"potential",days,diff});
+   const vAmt=-e.amount;
+   const diff=line.signKnown===false?Math.abs(Math.abs(vAmt)-Math.abs(line.amount)):Math.abs(vAmt-line.amount);
+   const days=Math.abs((new Date(v.date)-new Date(line.date))/864e5);
+   if(diff<0.01&&days<=3)out.push({v,kind:"exact",days,diff,amount:vAmt});
+   else if(diff<0.01&&days<=31)out.push({v,kind:"potential",days,diff,amount:vAmt});
    else if(diff>0&&diff<=Math.max(50,Math.abs(line.amount)*0.02)&&days<=7&&
-    (line.desc||"").toLowerCase().includes((v.party||"###").toLowerCase().slice(0,6)))out.push({v,kind:"potential",days,diff})}}
+    (line.desc||"").toLowerCase().includes((v.party||"###").toLowerCase().slice(0,6)))out.push({v,kind:"potential",days,diff,amount:vAmt})}}
  return out.sort((a,b)=>(a.kind===b.kind?a.days-b.days:a.kind==="exact"?-1:1)).slice(0,3)}
-function viewBankRec(){ensureSettings();const bal=ledgerBalances("0000-01-01",period.to),banks=bankLedgers();
- const lines=S.bankLines||[],matched=lines.filter(l=>l.status==="matched"),un=lines.filter(l=>l.status!=="matched");
- const dep=lines.filter(l=>l.amount>0).reduce((s,l)=>s+l.amount,0),wd=lines.filter(l=>l.amount<0).reduce((s,l)=>s-l.amount,0);
+function bankStageAutoMatch(){if(!bankStage)return 0;const reserved=new Set();let n=0;
+ for(const l of bankStage.lines){l.matchedVoucherId="";l.matchKind="";l.includeMatch=true;
+  if(l.duplicate)continue;
+  const c=bankMatchCandidates(l,reserved).find(x=>x.kind==="exact");
+  if(c){l.matchedVoucherId=c.v.id;l.matchKind="exact";l.amount=c.amount;l.signKnown=true;reserved.add(c.v.id);n++}}
+ return n}
+function bankDateLabel(d){const x=new Date(d+"T00:00:00");return isNaN(x)?d:x.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}
+function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBalances("0000-01-01",period.to);
+ const lines=S.bankLines||[],existingMatched=lines.filter(l=>l.status==="matched"),existingUn=lines.filter(l=>l.status!=="matched");
+ const stageLines=bankStage?bankStage.lines:[];
+ const matchedStage=stageLines.filter(l=>l.matchedVoucherId&&l.includeMatch!==false);
+ const reviewStage=stageLines.filter(l=>!l.matchedVoucherId||l.includeMatch===false);
+ const dupStage=stageLines.filter(l=>l.duplicate);
+ const shownMatched=bankStage?matchedStage:existingMatched.slice(-100).reverse();
+ const shownUn=bankStage?reviewStage:existingUn;
  const unmatchedV=S.vouchers.filter(v=>v.date>=period.from&&v.date<=period.to&&!v.cleared&&
   v.entries.some(e=>banks.includes(e.ledger))).sort((a,b)=>a.date<b.date?-1:1);
- $("main").innerHTML=head("Banking Activities","Statement import, auto-reconciliation and cheque register")+
- `<div class="tiles mb">${banks.map(n=>`<div class="tile"><div class="lbl">${esc(n).toUpperCase()}</div><div class="v">৳ ${fmt(-(bal[n]||0))}</div></div>`).join("")||'<div class="tile">No bank/cash ledgers yet.</div>'}
- <div class="tile"><div class="lbl">STATEMENT DEPOSITS</div><div class="v">৳ ${fmt(dep)}</div><div class="sub2">${lines.length} statement lines</div></div>
- <div class="tile"><div class="lbl">STATEMENT WITHDRAWALS</div><div class="v">৳ ${fmt(wd)}</div></div>
- <div class="tile"><div class="lbl">MATCHED / UNMATCHED</div><div class="v">${matched.length} / ${un.length}</div></div></div>
- <div class="card mb"><h2>Import Bank Statement (CSV)</h2>
- <p class="muted">CSV columns: Date, Description, Debit, Credit (or Amount). Excel file: Save As CSV first, then import.</p>
- <div class="row"><select id="bankSel" class="inp" style="width:260px">${banks.map(n=>`<option>${esc(n)}</option>`).join("")}</select>
- <input type="file" id="bankFile" accept=".csv,.txt" class="inp" style="width:280px">
- <button class="btn" onclick="importBankStatement()">Import Statement</button>
- <button class="btn2" onclick="autoMatchBank()">Auto-Match Exact</button>
- <button class="btn2" onclick="viewModule('cheques')">Cheque Register</button>
- <button class="btn2" onclick="depositSlip()">Deposit Slip</button></div>
- <label class="mt" style="display:block">Or paste statement rows<textarea id="bankPaste" class="inp" rows="3" placeholder="Date,Description,Debit,Credit"></textarea></label>
- <div id="bankMsg" class="mt"></div></div>
- <div class="card mb"><h2>Unmatched Statement Lines (${un.length})</h2>
- ${un.length?`<div class="tblwrap"><table><tr><th>Date</th><th>Description</th><th>Bank</th><th class="r">Amount</th><th>Suggested Match</th><th>Action</th></tr>
- ${un.slice(0,300).map(l=>{const c=bankMatchCandidates(l)[0];
-  return `<tr><td>${l.date}</td><td>${esc(l.desc)}</td><td>${esc(l.bankLedger)}</td><td class="r">${fmt(l.amount)}</td>
-  <td>${c?`<span class="badge">${c.kind}</span> ${c.v.date} ${esc(c.v.type)} ${esc(c.v.party||"")} (${c.days} days)`:'<span class="muted">No suggestion</span>'}</td>
-  <td class="row">${c?`<button class="btn2" onclick="acceptBankMatch('${l.id}','${c.v.id}')">Accept Match</button>`:""}
-  <button class="btn2" onclick="createVoucherFromBank('${l.id}')">Create Voucher</button></td></tr>`}).join("")}</table></div>`
- :'<p class="muted">No unmatched statement lines. Import a statement above.</p>'}</div>
- <div class="card"><h2>Unmatched Book Entries (${unmatchedV.length})</h2>
- ${unmatchedV.length?`<table><tr><th>Cleared</th><th>Date</th><th>Type</th><th>Party</th><th class="r">Amount</th></tr>
+ const periodLabel=bankStage&&stageLines.length?bankDateLabel(stageLines.map(l=>l.date).sort()[0])+" – "+bankDateLabel(stageLines.map(l=>l.date).sort().slice(-1)[0]):bankDateLabel(period.from)+" – "+bankDateLabel(period.to);
+ const step=(n,t,sub,green)=>`<div style="flex:1;min-width:150px;background:#fff;border:1px solid #d7e2ec;border-radius:14px;padding:14px 16px;display:flex;gap:12px;align-items:center">
+  <span style="width:38px;height:38px;border-radius:50%;background:${green?"#159947":"#075b9a"};color:#fff;display:grid;place-items:center;font-weight:800;font-size:18px">${n}</span>
+  <span><b style="color:#073763;font-size:17px">${t}</b><br><span class="muted">${sub}</span></span></div>`;
+ const matchedRows=shownMatched.slice(0,100).map(l=>{const v=l.matchedVoucherId?findVoucher(l.matchedVoucherId):null;
+  return `<tr><td style="text-align:center"><input type="checkbox" checked ${bankStage?`onchange="toggleBankStageMatch('${l.id}',this.checked)"`:"disabled"} style="width:20px;height:20px;accent-color:#159947"></td>
+  <td>${bankDateLabel(l.date)}</td><td>${esc(v?v.type:"Statement")}</td><td>${esc(v?(v.party||l.desc):l.desc)}</td>
+  <td class="r"><b>${fmt(l.amount)}</b></td><td><span style="background:#dcf5e3;color:#08752f;border-radius:999px;padding:3px 10px;font-weight:700">✓ Matched</span></td></tr>`}).join("");
+ const reserved=new Set(matchedStage.map(l=>l.matchedVoucherId));
+ const unRows=shownUn.slice(0,100).map(l=>{const c=bankStage?bankMatchCandidates(l,reserved)[0]:bankMatchCandidates(l)[0];
+  const title=l.duplicate?"Duplicate line":(l.desc||"Bank statement line");
+  return `<div style="background:#fff;border:1px solid #d7e2ec;border-radius:14px;padding:14px;margin:12px 0">
+   <div style="display:flex;justify-content:space-between;gap:12px"><b style="color:#073763">! ${esc(title)}</b><b>${fmt(l.amount)}</b></div>
+   <div class="muted">${bankDateLabel(l.date)} • ${esc(l.bankLedger)}</div>
+   <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:8px">
+   <span style="color:#d32f2f;font-weight:600">${l.duplicate?"Already imported — blocked":c?("Possible match: "+c.v.date+" "+esc(c.v.type)+" ("+c.days+" days)"):"Not in books"}</span>
+   ${bankStage?'<span class="muted">Review after Accept</span>':`<span class="row">${c?`<button class="btn2" onclick="acceptBankMatch('${l.id}','${c.v.id}')">Accept Match</button>`:""}
+   <button class="btn2" onclick="createVoucherFromBank('${l.id}')">${l.amount<0?"Create Payment":"Create Receipt"}</button></span>`}
+   </div></div>`}).join("");
+ $("main").innerHTML=`<div tabindex="0" onkeydown="bankStageKey(event)" style="outline:none">
+ <div style="display:flex;justify-content:space-between;gap:16px;align-items:start;flex-wrap:wrap">
+  <div><div class="muted">Gateway of Sanguine Accounting</div>
+  <h1 style="color:#073763;margin:4px 0">Bank Statement Auto Reconciliation</h1>
+  <p class="muted" style="margin-top:-6px">Upload the bank statement — matching entries are ticked Cleared automatically.</p></div>
+  <span style="border:2px solid #f2b705;background:#fff8df;color:#8a6100;border-radius:999px;padding:10px 28px;font-weight:800">SMART MATCH</span></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;margin:14px 0 18px">${step(1,"Upload Statement","Excel, PDF or CSV")}${step(2,"Auto Match","Date + Amount")}${step(3,"Review","Cleared ticks")}${step(4,"Accept","Save safely",true)}</div>
+ ${bankStageMsg?`<div style="background:#fff3cd;border:1px solid #f2c94c;border-radius:12px;padding:12px 16px;margin-bottom:14px"><b>${esc(bankStageMsg)}</b></div>`:""}
+ <div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(320px,1fr);gap:18px;align-items:start" class="bankrec-grid">
+ <section class="card" style="border-radius:18px">
+  <h2 style="color:#073763">1&nbsp; Upload bank statement</h2>
+  <div style="display:grid;grid-template-columns:1.2fr 1fr auto;gap:14px;align-items:end" class="bankrec-upload">
+   <label>Bank account<select id="bankSel" class="inp">${banks.map(n=>`<option ${bankStage&&bankStage.bank===n?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
+   <label>Statement period<input class="inp" readonly value="${esc(periodLabel)}"></label>
+   <label style="background:#075b9a;color:#fff;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;text-align:center">⇪ Upload Excel / PDF
+    <input type="file" id="bankFile" accept=".xlsx,.xls,.pdf,.csv,.txt" style="display:none" onchange="importBankStatement()"></label>
+  </div>
+  <div class="row mt"><button class="btn2" onclick="autoMatchBank()">Auto Match</button>
+   <button class="btn2" onclick="viewModule('cheques')">Cheque Register</button>
+   <button class="btn2" onclick="depositSlip()">Deposit Slip</button>
+   <span class="muted">CSV also supported. Nothing changes until Accept.</span></div>
+  <details class="mt"><summary style="cursor:pointer;font-weight:700;color:#075b9a">Or paste statement rows</summary>
+   <textarea id="bankPaste" class="inp mt" rows="3" placeholder="Date,Description,Debit,Credit"></textarea>
+   <button class="btn2 mt" onclick="importBankStatement()">Read Pasted Rows</button></details>
+  ${bankStage?`<div style="background:${bankStage.duplicateFile?"#fde8e8":"#e3f7e8"};border:1px solid ${bankStage.duplicateFile?"#ef9a9a":"#8bd49b"};border-radius:12px;padding:13px 16px;margin:16px 0;display:flex;justify-content:space-between;gap:12px">
+   <b>${bankStage.duplicateFile?"✕":"✓"} ${esc(bankStage.fileName)}</b><span>${stageLines.length} lines read${dupStage.length?" • "+dupStage.length+" duplicate blocked":""}</span></div>`:
+   `<div class="muted" style="margin:16px 0">Bank balances: ${banks.map(n=>esc(n)+" ৳ "+fmt(-(bal[n]||0))).join(" &nbsp;•&nbsp; ")||"No bank ledger yet"}</div>`}
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px" class="bankrec-stats">
+   ${[["Statement lines",bankStage?stageLines.length:lines.length,"#075b9a"],["Auto matched",bankStage?matchedStage.length:existingMatched.length,"#159947"],["Cleared ready",bankStage?matchedStage.length:existingMatched.length,"#159947"],["Need review",bankStage?reviewStage.length:existingUn.length,"#d32f2f"]]
+    .map(x=>`<div style="border:1px solid #d7e2ec;border-left:6px solid ${x[2]};border-radius:12px;padding:12px"><div class="muted">${x[0]}</div><div style="font-size:28px;font-weight:800;color:${x[2]}">${x[1]}</div></div>`).join("")}
+  </div>
+  <h2 style="color:#073763;margin-top:24px">2&nbsp; Matched entries — Cleared ticked automatically</h2>
+  ${shownMatched.length?`<div class="tblwrap"><table><tr><th>Cleared</th><th>Date</th><th>Type</th><th>Party</th><th class="r">Amount</th><th>Status</th></tr>${matchedRows}</table></div>
+   <p class="muted">Showing ${Math.min(100,shownMatched.length)} of ${shownMatched.length} matched entries</p>`
+   :'<p class="muted">Upload a statement to see matched entries here.</p>'}
+ </section>
+ <aside style="background:#fffaf0;border:1px solid #f0d48a;border-radius:18px;padding:18px">
+  <h2 style="color:#073763;margin:0">⚠ ${shownUn.length} Unmatched — review only</h2>
+  <p style="color:#8a6100;margin-top:4px">These will NOT be ticked automatically.</p>
+  ${unRows||'<p class="muted">No unmatched statement lines.</p>'}
+  ${shownUn.length>100?`<p class="muted">Showing 100 of ${shownUn.length} unmatched lines.</p>`:""}
+  <div style="background:#eef6ff;border:1px solid #b9d6f2;border-radius:14px;padding:14px;margin-top:14px">
+   <b style="color:#073763">✓ Safe by design</b><br>
+   <span class="muted">Duplicate statement upload is blocked.<br>Nothing changes until you press Accept.</span></div>
+ </aside></div>
+ ${bankStage?`<div style="display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap;margin-top:18px">
+  <span class="muted">Review the unmatched list, then accept. Matched entries become Cleared in one click.</span>
+  <span class="row"><button class="btn2" onclick="cancelBankStage()">Cancel&nbsp; Esc</button>
+  <button class="btn" style="background:#159947" ${bankStage.duplicateFile||!stageLines.length?"disabled":""} onclick="acceptBankStage()">✓ Accept&nbsp; Enter</button></span></div>`:""}
+ <div class="card mt"><h2>Unmatched Book Entries (${unmatchedV.length})</h2>
+ ${unmatchedV.length?`<div class="tblwrap"><table><tr><th>Cleared</th><th>Date</th><th>Type</th><th>Party</th><th class="r">Amount</th></tr>
  ${unmatchedV.slice(0,300).map(v=>`<tr><td><input type="checkbox" onchange="toggleCleared('${v.id}',this.checked)"></td>
  <td>${v.date}</td><td>${esc(v.type)}</td><td>${esc(v.party||"")}</td>
- <td class="r">${fmt(v.entries.filter(e=>banks.includes(e.ledger)).reduce((s,e)=>s-e.amount,0))}</td></tr>`).join("")}</table>`
- :'<p class="muted">All bank entries in period are cleared.</p>'}</div>`}
+ <td class="r">${fmt(v.entries.filter(e=>banks.includes(e.ledger)).reduce((s,e)=>s-e.amount,0))}</td></tr>`).join("")}</table></div>`
+ :'<p class="muted">All bank entries in period are cleared.</p>'}</div>
+ <style>@media(max-width:1000px){.bankrec-grid{grid-template-columns:1fr!important}.bankrec-upload{grid-template-columns:1fr!important}.bankrec-stats{grid-template-columns:repeat(2,1fr)!important}}</style>
+ </div>`}
 function toggleCleared(id,on){const v=findVoucher(id);if(v){v.cleared=on;save();setTimeout(()=>go("bankrec"),200)}}
+function toggleBankStageMatch(id,on){const l=bankStage&&bankStage.lines.find(x=>x.id===id);if(l){l.includeMatch=on;go("bankrec")}}
+function bankStageKey(e){if(!bankStage||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(e.key==="Enter"){e.preventDefault();acceptBankStage()}else if(e.key==="Escape"){e.preventDefault();cancelBankStage()}}
+function cancelBankStage(){bankStage=null;bankStageMsg="";go("bankrec")}
+async function bankFileHash(buffer){try{const h=await crypto.subtle.digest("SHA-256",buffer);
+ return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){
+ const u=new Uint8Array(buffer);let a=2166136261,b=42424242;
+ for(const x of u){a=Math.imul(a^x,16777619);b=Math.imul(b+x,2654435761)}
+ return "fallback-"+u.length+"-"+(a>>>0).toString(16)+"-"+(b>>>0).toString(16)}}
 async function importBankStatement(){if(onlineViewBlock())return;markUsed("bankimport");const bank=$("bankSel").value;
  if(!bank)return alert("Create/select a bank ledger first.");
- let text=$("bankPaste").value.trim();const f=$("bankFile").files[0];
- if(f)text=await f.text();if(!text)return alert("Select a CSV file or paste statement rows.");
- const lines=parseBankCSV(text,bank);
- const seen=new Set((S.bankLines||[]).map(l=>[l.date,l.desc,l.amount,l.bankLedger].join("|")));
- let added=0;for(const l of lines){const k=[l.date,l.desc,l.amount,l.bankLedger].join("|");
-  if(!seen.has(k)){S.bankLines.push(l);seen.add(k);added++}}
- audit("Import Bank Statement",added+" lines "+bank);save();go("bankrec");
- setTimeout(()=>toast(added+" statement lines imported. Use Auto-Match Exact."),100)}
-function autoMatchBank(){let n=0;for(const l of S.bankLines){if(l.status==="matched")continue;
-  const c=bankMatchCandidates(l).find(x=>x.kind==="exact");
-  if(c){l.status="matched";l.matchedVoucherId=c.v.id;c.v.cleared=true;n++}}
+ const f=$("bankFile").files[0],paste=$("bankPaste")?$("bankPaste").value.trim():"";
+ try{let lines=[],fileName="Pasted statement rows",hash="";
+  if(f){fileName=f.name;const buffer=await f.arrayBuffer();hash=await bankFileHash(buffer);
+   const ext=(f.name.split(".").pop()||"").toLowerCase(),magic=new Uint8Array(buffer.slice(0,4));
+   if(ext==="xlsx"||(magic[0]===0x50&&magic[1]===0x4b))lines=await parseBankXLSX(buffer,bank);
+   else if(ext==="pdf"||new TextDecoder().decode(magic)==="%PDF")lines=await parseBankPDF(buffer,bank);
+   else{const text=new TextDecoder().decode(buffer);
+    lines=ext==="xls"?parseBankExcelText(text,bank):parseBankCSV(text,bank);
+    if(ext==="xls"&&!lines.length)throw new Error("This old binary .xls file could not be read. Please save it as .xlsx or CSV and upload again.")}}
+  else if(paste){lines=parseBankCSV(paste,bank);hash=await bankFileHash(new TextEncoder().encode(paste).buffer)}
+  else return alert("Select an Excel, PDF or CSV statement file.");
+  if(!lines.length)throw new Error("No statement lines found. Please check the Date, Debit/Credit or Amount columns.");
+  const existingCounts={};for(const l of S.bankLines||[])existingCounts[bankLineKey(l)]=(existingCounts[bankLineKey(l)]||0)+1;
+  const stagedCounts={};
+  for(const l of lines){const k=bankLineKey(l);stagedCounts[k]=(stagedCounts[k]||0)+1;
+   l.duplicate=stagedCounts[k]<=(existingCounts[k]||0)}
+  const duplicateFile=!!hash&&(S.bankImports||[]).some(x=>x.hash===hash&&x.bankLedger===bank);
+  bankStage={fileName,bank,lines,hash,duplicateFile};
+  const n=bankStageAutoMatch();
+  bankStageMsg=duplicateFile?"Duplicate statement blocked — this exact file was already accepted for "+bank+".":
+   lines.length+" lines read. "+n+" auto matched. Review, then press Accept.";
+  go("bankrec")}
+ catch(e){bankStage=null;bankStageMsg=e.message||String(e);go("bankrec")}}
+function acceptBankStage(){if(!bankStage||bankStage.duplicateFile)return;if(onlineViewBlock())return;
+ let added=0,matched=0,duplicates=0;
+ for(const l of bankStage.lines){if(l.duplicate){duplicates++;continue}
+  const isMatched=!!l.matchedVoucherId&&l.includeMatch!==false;
+  const saved={...l,status:isMatched?"matched":"unmatched",matchedVoucherId:isMatched?l.matchedVoucherId:""};
+  delete saved.duplicate;delete saved.includeMatch;delete saved.matchKind;
+  S.bankLines.push(saved);added++;
+  if(isMatched){const v=findVoucher(l.matchedVoucherId);if(v)v.cleared=true;matched++}}
+ S.bankImports=S.bankImports||[];
+ if(bankStage.hash)S.bankImports.push({hash:bankStage.hash,fileName:bankStage.fileName,bankLedger:bankStage.bank,at:new Date().toISOString(),lines:added});
+ audit("Bank Statement Accept",bankStage.fileName+" • "+added+" lines • "+matched+" matched • "+duplicates+" duplicates blocked");
+ bankStage=null;bankStageMsg="Accepted: "+matched+" entries Cleared. "+(added-matched)+" lines need review.";
+ save();go("bankrec");setTimeout(()=>toast(matched+" entries Cleared."),100)}
+function autoMatchBank(){if(bankStage){const n=bankStageAutoMatch();bankStageMsg=n+" exact matches ready. Review, then press Accept.";go("bankrec");return}
+ let n=0;const reserved=new Set();
+ for(const l of S.bankLines){if(l.status==="matched")continue;
+  const c=bankMatchCandidates(l,reserved).find(x=>x.kind==="exact");
+  if(c){l.status="matched";l.matchedVoucherId=c.v.id;l.amount=c.amount;l.signKnown=true;c.v.cleared=true;reserved.add(c.v.id);n++}}
  audit("Bank Auto-Match",n+" exact matches");save();go("bankrec");setTimeout(()=>toast(n+" exact matches done."),100)}
 function acceptBankMatch(lineId,voucherId){const l=S.bankLines.find(x=>x.id===lineId),v=findVoucher(voucherId);
  if(l&&v){l.status="matched";l.matchedVoucherId=voucherId;v.cleared=true;audit("Bank Match",l.date+" "+fmt(l.amount));save();go("bankrec")}}
@@ -3825,7 +4057,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.10";
+const APP_VERSION="2.12.11";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -9619,7 +9851,7 @@ function olEntities(state,archivedYears,selectedYears){
  for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
  for(const k in (st.units||{}))push("unit",k,st.units[k]);
  for(const v of st.vouchers)push("voucher",v.id,v,olYearOf(v)||null);
- push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],syncPosted:st.syncPosted||[],
+ push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
   scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
    yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
  return out}
@@ -9655,7 +9887,7 @@ async function olEntitiesAsync(state,archivedYears,selectedYears){
  for(let i=0;i<vs.length;i++){const v=vs[i];push("voucher",v.id,v,olYearOf(v)||null);
   if((i&1023)===1023&&_now()-sliceStart>8){
    await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
- push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],syncPosted:st.syncPosted||[],
+ push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
   scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
    yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
  return out}
@@ -9669,7 +9901,7 @@ function olStateFromEntities(rows){
   else if(r.kind==="godown")st.godowns[d.name||r.entity_key]=d;
   else if(r.kind==="unit")st.units[d.name||r.entity_key]=d;
   else if(r.kind==="voucher")st.vouchers.push(d);
-  else if(r.kind==="extra"){st.seq=d.seq||1;st.demo=!!d.demo;st.settings=d.settings;st.modules=d.modules||{};st.bankLines=d.bankLines||[];st.syncPosted=d.syncPosted||[]}}
+  else if(r.kind==="extra"){st.seq=d.seq||1;st.demo=!!d.demo;st.settings=d.settings;st.modules=d.modules||{};st.bankLines=d.bankLines||[];st.bankImports=d.bankImports||[];st.syncPosted=d.syncPosted||[]}}
  st.vouchers.sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.number||"").localeCompare(String(b.number||""),undefined,{numeric:true}));
  return st}
 function olDiff(entities,baseHashes){
@@ -10287,7 +10519,7 @@ function olApplyRow(r){const d=r.data;
    const j=S.vouchers.findIndex(v=>!(olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])&&
     (olVchIdentity(v)===idn||(d.syncId&&v.syncId&&nk&&olVchNumKey(v)===nk)));
    if(j>=0)S.vouchers[j]=d;else S.vouchers.push(d)}}
- else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.syncPosted=d.syncPosted||[]}}
+ else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.bankImports=d.bankImports||[];S.syncPosted=d.syncPosted||[]}}
 async function olUpdateCompanyMeta(prebuilt){const entities=prebuilt||olEntities(S,olMeta.archivedYears);
  const bytes=entities.reduce((t,e)=>t+e.bytes+120,0);
  const sc=olScopedState(S);const t=olTrial(sc.state); /* scoped trial = full trial (opening carry) */
