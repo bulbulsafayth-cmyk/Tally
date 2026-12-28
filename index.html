@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.2";
+const APP_VERSION="2.11.3";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -10617,7 +10617,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
   :"<b>Setup needed (one time)</b> — choose this PC type below. Old local accounts will not be deleted."}</p>
  <p class="row mt"><button class="btn" onclick="olSyncNow(false)">Sync Now</button>
  ${olMode()==="drive"?'<button class="btn2" onclick="olSetMode(\'local\')">Back to Live Accounts</button>':""}
- <button class="btn2" onclick="olDriveViewPick()">Open Drive Backup (Old Years)</button>
+ <button class="btn2" onclick="olDriveViewPick()">Open Google Drive Backup (Old Years)</button>
  <span class="muted">Auto-sync on. Without internet, entry stays Pending; when internet returns it syncs automatically.</span></p>
  ${!olOnlineBlockedCompany()&&olMode()!=="drive"?`<p class="row">
   <button class="btn2" onclick="olOneSetup('live')">Use Live Online Accounts on this PC</button>
