@@ -238,6 +238,38 @@ body{font-size:13.5px;background:#fff}
 .vtrow:hover,.vtrow.sel{background:#f2c14e}
 .popbar{display:flex;background:#b9d9ee;margin:14px -20px -16px;padding:0}
 .popbar .cell{flex:1;background:#fff;margin:3px;border:1px solid #c3d5e2;padding:4px 8px;cursor:pointer;font-size:12.5px}
+/* premium D-A-L ledger picker (approved demo) */
+.modal.dalwrap{background:rgba(10,32,54,.66)}
+.box.dalbox{width:min(760px,96vw);max-height:94vh;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:22px;background:#f4f8fc;box-shadow:0 24px 70px rgba(4,24,46,.5)}
+.dalhead{background:linear-gradient(135deg,#0b2c4d,#10406e);color:#fff;padding:16px 24px 14px;display:flex;align-items:center;gap:14px;border-bottom:4px solid #f5b301}
+.dalhead img{width:52px;height:52px;border-radius:50%;background:#fff;padding:2px;object-fit:contain}
+.dalhead .co{font-size:25px;font-weight:800;line-height:1.1}
+.dalhead .sub{color:#b9d2e8;font-size:14px;margin-top:2px}
+.dalbadge{margin-left:auto;background:#159947;color:#fff;font-weight:700;font-size:14px;padding:8px 16px;border-radius:999px;white-space:nowrap}
+.dalbadge.warn{background:#d97706}.dalbadge.off{background:#b91c1c}.dalbadge.grey{background:#64748b}.dalbadge.sync{background:#2563eb}
+.dalbody{padding:20px 34px 8px;overflow:hidden;display:flex;flex-direction:column}
+.daltitle{text-align:center;font-size:31px;font-weight:800;color:#12283f}
+.daltitle:after{content:"";display:block;width:150px;height:5px;border-radius:3px;background:#f5b301;margin:8px auto 0}
+.dalsearch{margin:20px 0 18px;display:flex;align-items:center;gap:12px;background:#fff7dd;border:2px solid #0f5b8f;border-radius:14px;padding:6px 18px}
+.dalsearch .mag{font-size:26px;color:#0b2c4d;font-weight:800}
+.dalsearch input{flex:1;border:0;outline:0;background:transparent;font-size:25px;padding:8px 0;color:#12283f;min-width:0}
+.dalsearch .cnt{color:#7a8a99;font-size:15px;white-space:nowrap}
+.dallisthead{background:linear-gradient(90deg,#10406e,#1663a6);color:#fff;border-radius:12px 12px 0 0;padding:12px 20px;display:flex;align-items:center;font-size:21px;font-weight:800}
+.dalcreate{margin-left:auto;background:#f5b301;color:#12283f;border:0;border-radius:9px;font-size:16px;font-weight:800;padding:7px 18px;cursor:pointer}
+.dalcreate:hover{background:#ffc61a}
+.dalrows{overflow-y:auto;padding:8px 0 14px;min-height:120px}
+.dalrow{display:flex;align-items:center;gap:14px;padding:11px 20px;border-radius:12px;cursor:pointer;font-size:20px;color:#1c344d;margin:2px 0}
+.dalrow:nth-child(even){background:#e7f0f8}
+.dalrow:hover{background:#fdeec0}
+.dalrow.sel{background:#f5b301;color:#12283f;font-weight:800;box-shadow:inset 6px 0 0 #0b2c4d}
+.dalrow .grp{margin-left:auto;color:#8496a8;font-size:15px;font-weight:400;white-space:nowrap}
+.dalrow.sel .grp{color:#5b4a00}
+.dalenter{background:#0b2c4d;color:#fff;font-size:14px;font-weight:700;border-radius:8px;padding:5px 18px}
+.dalempty{padding:26px;text-align:center;color:#7a8a99;font-size:17px}
+.dalfoot{background:#0b2239;color:#b9d2e8;display:flex;gap:26px;justify-content:center;flex-wrap:wrap;padding:14px 18px;font-size:15px}
+.dalfoot b{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:8px;padding:3px 14px;margin-right:8px;font-size:14px}
+@media(max-width:640px){.dalbody{padding:14px 14px 4px}.daltitle{font-size:24px}.dalrow{font-size:17px}.dalhead .co{font-size:19px}.dalsearch input{font-size:20px}}
+
 .popbar b{color:#2f6fb2}
 @media print{.bottombar,.selpanel{display:none!important}}
 /* exact Gateway top bar */
@@ -3367,7 +3399,57 @@ document.addEventListener("keydown",e=>{
  if(e.key==="Escape"){if($("modal").innerHTML)closeModal();else if(view==="gateway")quitDialog();else go("gateway")}});
 /* ---------- Tally-style keyboard menu navigation (D-A-L etc.) ---------- */
 function focusChartQ(){[0,60,200,500].forEach(ms=>setTimeout(()=>{const q=$("chartQ");if(q&&document.activeElement!==q){q.focus();q.select()}},ms))}
-function openLedgerSearch(){chartMode="search";chartFilter={q:"",group:""};go("chart");focusChartQ()}
+/* ---------- premium D-A-L ledger picker (Afia approved demo 2026-12-28) ---------- */
+let dalSel=0,dalShown=[];
+function dalStatus(){try{
+ if(typeof olOnlineBlockedCompany==="function"&&olOnlineBlockedCompany())return["Online blocked","off"];
+ if(typeof olMode==="function"&&olMode()==="drive")return["Drive View (read-only)","grey"];
+ if(typeof olConflicts!=="undefined"&&olConflicts.length)return["Conflict — check Online","off"];
+ if(typeof olBusy!=="undefined"&&olBusy)return["Syncing…","sync"];
+ const q=(typeof olMeta!=="undefined"&&olMeta&&olMeta.queue)?olMeta.queue.length:0;
+ if(q)return[navigator.onLine===false?"Offline — Pending "+q:"Pending "+q,navigator.onLine===false?"off":"warn"];
+ if(typeof olMeta!=="undefined"&&olMeta&&olMeta.enabled)return["Saved Online",""];
+ return["One Accounts — setup needed","grey"]}catch(e){return["Saved Online",""]}}
+function dalRows(q){q=(q||"").trim().toLowerCase();
+ const all=chartNameRows();
+ if(!q)return all.slice().sort((a,b)=>a.n<b.n?-1:a.n>b.n?1:0);
+ const rank=r=>{const n=r.n.toLowerCase();return n===q?0:n.startsWith(q)?1:2};
+ return all.filter(r=>r.lower.includes(q))
+  .sort((a,b)=>rank(a)-rank(b)||(a.n<b.n?-1:a.n>b.n?1:0))}
+function dalRender(){const box=$("dalRows");if(!box)return;
+ const q=($("dalQ")||{}).value||"";
+ const rows=dalRows(q);dalShown=rows.slice(0,200).map(r=>r.n);
+ if(dalSel>=dalShown.length)dalSel=Math.max(0,dalShown.length-1);
+ const cnt=$("dalCount");if(cnt)cnt.textContent=q?rows.length.toLocaleString()+" of "+Object.keys(S.ledgers).length.toLocaleString()+" ledgers":Object.keys(S.ledgers).length.toLocaleString()+" ledgers";
+ box.innerHTML=rows.slice(0,200).map((r,i)=>{
+  const js=esc(r.n).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+  return `<div class="dalrow${i===dalSel?" sel":""}" onclick="dalSel=${i};dalOpen()"><span>${esc(r.n)}</span>${i===dalSel?'<span class="grp"></span><span class="dalenter">Enter</span>':`<span class="grp">${esc(r.parent)}</span>`}</div>`}).join("")
+  ||'<div class="dalempty">No ledger found. Press Alt+C or + Create to add it.</div>';
+ const sel=box.querySelector(".dalrow.sel");if(sel)sel.scrollIntoView({block:"nearest"})}
+function dalOpen(){const n=dalShown[dalSel]||dalShown[0];if(!n)return;closeModal();ledgerStatement(n)}
+function dalKey(e){e.stopPropagation();
+ if(e.altKey&&(e.key==="c"||e.key==="C")){e.preventDefault();ledgerForm();return}
+ if(e.key==="Escape"){e.preventDefault();const q=$("dalQ");
+  if(q&&q.value){q.value="";dalSel=0;dalRender();q.focus()}else closeModal();return}
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
+  dalSel=Math.min(Math.max(dalSel+(e.key==="ArrowDown"?1:-1),0),Math.max(0,dalShown.length-1));dalRender();return}
+ if(e.key==="Enter"){e.preventDefault();dalOpen()}}
+function openLedgerSearch(){chartMode="search";dalSel=0;
+ const[st,cls]=dalStatus();
+ const logo=document.querySelector(".logo img");
+ $("modal").innerHTML=`<div class="modal dalwrap" onclick="if(event.target===this)closeModal()"><div class="box dalbox">
+ <div class="dalhead">${logo?`<img src="${logo.src}" alt="">`:""}<div><div class="co">${esc(company)}</div>
+ <div class="sub">One Accounts • ${esc(st)}</div></div>
+ <span class="dalbadge ${cls}">● ${esc(st)}</span></div>
+ <div class="dalbody"><div class="daltitle">Name of Ledger</div>
+ <div class="dalsearch"><span class="mag">⌕</span><input id="dalQ" autocomplete="off" placeholder="Type ledger name…"
+  oninput="dalSel=0;dalRender()" onkeydown="dalKey(event)"><span class="cnt" id="dalCount"></span></div>
+ <div class="dallisthead">List of Ledgers<button class="dalcreate" onclick="ledgerForm()">+ Create</button></div>
+ <div class="dalrows" id="dalRows"></div></div>
+ <div class="dalfoot"><span><b>Up / Down</b>Select</span><span><b>Enter</b>Open</span><span><b>Alt+C</b>Create</span><span><b>Esc</b>Quit</span></div>
+ </div></div>`;
+ dalRender();
+ [0,60,200].forEach(ms=>setTimeout(()=>{const q=$("dalQ");if(q&&document.activeElement!==q)q.focus()},ms))}
 function openVoucherDirect(){const ok=["Contra","Payment","Receipt","Journal","Sales","Purchase","Credit Note","Debit Note"];
  let t="Contra";try{const last=localStorage.getItem("sap-last-vch-type");if(ok.includes(last))t=last}catch(e){}
  voucherForm(t)}
@@ -3431,7 +3513,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.3";
+const APP_VERSION="2.10.4";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
