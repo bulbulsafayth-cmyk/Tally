@@ -1058,21 +1058,35 @@ function plOpeningBalance(to){let p=netProfit('0000-01-01',to);
    set it No once for Lohagara Office so its TB matches Tally. Stock
    Summary still shows computed stock; F11 can turn it back Yes. */
 function integrateInvOn(){try{return sapFeatures().integrateInv!==false}catch(e){return true}}
-/* v2.12.2 Showroom TB (Sheba Smartphone Cafe, 28 Dec): Tally showroom
-   books also Integrate Accounts with Inventory = No, so Trial Balance
-   excludes Stock-in-Hand. Sanguine added opening stock 31,07,573.51 to
-   Current Assets Dr + Profit & Loss Cr (Grand 3,47,52,809.51 vs Tally
-   3,31,72,363.00). Heal once for Lohagara + Showroom companies; F11
-   manual Yes afterwards persists (flag stops re-forcing). Sheba
-   Distribution stays Yes (matched Tally). */
+/* Integrate Accounts with Inventory is PER COMPANY in Tally F11 --
+   never blanket by company type. Verified against Afia's Tally Trial
+   Balances (28 Dec 2026): Lohagara Office = No, Showroom: Sheba
+   Smartphone Cafe = No (Grand 3,31,72,363.00), Showroom: Sheba Brand
+   Shop Cafe Honor = Yes (stock 5,26,413 in Current Assets, Grand
+   82,67,541.00), Sheba Distribution = Yes. v2.12.2 wrongly forced
+   every Showroom to No, breaking Honor. Masters XML carries no F11
+   company features, so: known-No companies heal No once, other
+   showrooms heal back to the Tally default Yes once (undoing the
+   v2.12.2 blanket), and a manual F11 choice or a COMPANY tag in an
+   imported Masters file always wins afterwards. */
+const INTEGRATE_INV_NO_COMPANIES=["lohagara office","showroom: sheba smartphone cafe"];
 function healLohagaraIntegrateInv(){try{
- if(!(/lohagara/i.test(company||"")||/^Showroom:/i.test(company||"")))return 0;ensureSettings();
- if(S.settings._lohagaraIntegrateOff||S.settings._integrateInvDefaultOff)return 0;
- S.settings._integrateInvDefaultOff=true;
+ const co=String(company||"").trim().toLowerCase();
+ const isShowroom=/^showroom:/i.test(co),knownNo=INTEGRATE_INV_NO_COMPANIES.includes(co);
+ if(!knownNo&&!isShowroom)return 0;ensureSettings();
+ if(S.settings._integrateInvManual||S.settings._integrateInvFromTally)return 0;
+ /* A Yes already present on a known-No company after its old heal flag
+    can only be a deliberate manual F11 Yes -- respect it. */
+ if(knownNo&&(S.settings._lohagaraIntegrateOff||S.settings._integrateInvDefaultOff)
+  &&S.settings.features&&S.settings.features.integrateInv===true){
+  S.settings._integrateInvManual=true;return 0}
+ if(S.settings._integrateInvCompanyFix2124)return 0;
+ S.settings._integrateInvCompanyFix2124=true;
  if(!S.settings.features)S.settings.features={};
- if(S.settings.features.integrateInv!==false){
-  S.settings.features.integrateInv=false;
-  audit('Stock integration default v2.12.2','Integrate Accounts with Inventory set No (Tally TB excludes Stock-in-Hand for this company); change in F11 if needed');
+ const want=!knownNo; /* known No -> false; other showrooms -> Yes */
+ if(S.settings.features.integrateInv!==want){
+  S.settings.features.integrateInv=want;
+  audit('Stock integration per-company v2.12.4','Integrate Accounts with Inventory set '+(want?'Yes':'No')+' for '+company+' (matches its Tally F11 / Trial Balance); change in F11 if needed');
   return 1}
  return 0}catch(e){return 0}}
 function stockValueAsOn(date){if(!integrateInvOn())return 0;
@@ -2713,6 +2727,10 @@ function importChunk(c,total,existing){
    openingQty:_oq||(_ex?+_ex.openingQty||0:0),
    openingRate:num(tag(c,"OPENINGRATE"))||(_ex?+_ex.openingRate||0:0),
    openingValue:_ov||(_ex?+_ex.openingValue||0:0)};total.stock++});
+ master("COMPANY",()=>{const v=tag(c,"ISINTEGRATEDACCOUNTSWITHINVENTORY")||tag(c,"INTEGRATEACCOUNTSWITHINVENTORY")||tag(c,"ISINVENTORYINTEGRATED")||tag(c,"ISINTEGRATED");
+  if(v==="Yes"||v==="No"){ensureSettings();if(!S.settings.features)S.settings.features={};
+   S.settings.features.integrateInv=(v==="Yes");S.settings._integrateInvFromTally=true;
+   audit('Stock integration from Tally Masters','Integrate Accounts with Inventory = '+v+' for '+company);total.integrateInv=v}});
  master("GODOWN",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(name)S.godowns[name]={name,parent:tag(c,"PARENT")}});
  master("UNIT",()=>{const name=attr(c,"NAME")||tag(c,"NAME");if(name)S.units[name]={name}})}
 /* ---------- utilities: backup, export, demo ---------- */
@@ -3794,7 +3812,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.3";
+const APP_VERSION="2.12.4";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4292,7 +4310,7 @@ function renderFeatures(){const f=featDraft;
  ${yn("Mark modified vouchers","markModified")}</div></div>
  ${popBar([["Q","Quit","closeModal()"],["A","Accept","acceptFeatures()"]])}</div>`)}
 function toggleFeature(k){featDraft[k]=!featDraft[k];renderFeatures()}
-function acceptFeatures(){ensureSettings();S.settings.features={...featDraft};
+function acceptFeatures(){ensureSettings();S.settings.features={...featDraft};S.settings._integrateInvManual=true;
  audit("Company Features","F11 updated");sapApplyFeatureSideEffects();save();closeModal();
  toast("Company features saved");
  if(view==="voucher"&&vf)renderVoucherForm();else go(view)}
