@@ -3443,7 +3443,7 @@ function dalStatus(){try{
  const q=(typeof olMeta!=="undefined"&&olMeta&&olMeta.queue)?olMeta.queue.length:0;
  if(q)return[navigator.onLine===false?"Offline — Pending "+q:"Pending "+q,navigator.onLine===false?"off":"warn"];
  if(typeof olMeta!=="undefined"&&olMeta&&olMeta.enabled)return["Saved Online",""];
- return["One Accounts — setup needed","grey"]}catch(e){return["Saved Online",""]}}
+ return["Loading accounts…","grey"]}catch(e){return["Saved Online",""]}}
 function dalRows(q){q=(q||"").trim().toLowerCase();
  const all=chartNameRows();
  if(!q)return all.slice().sort((a,b)=>a.n<b.n?-1:a.n>b.n?1:0);
@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.4";
+const APP_VERSION="2.11.5";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -9368,7 +9368,7 @@ function olRenderChip(){try{let el=document.getElementById("olChip");const strip
   :olConflicts.length?"Conflict — tap to choose"
   :olBusy?"Syncing…"
   :q?(navigator.onLine===false?"Offline — Pending "+q:"Pending "+q)
-  :(olMeta&&olMeta.enabled?"Saved Online":"One Accounts — setup needed"))
+  :(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…"))
   +(olMeta&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online Sanguine (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
@@ -9445,8 +9445,7 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
    kore shudhu changed record sync hobe. Internet na thakle entry
    Pending thakbe, internet firlei nije sync hobe. Sync Now-o ache. */
 let _olAutoT=null,_olAutoRunning=false;
-function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&(typeof oneAccountsPc!=="function"||oneAccountsPc()!=="")
- &&olMeta&&olMeta.enabled&&olHasSession()}
+function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&olMeta&&olMeta.enabled&&olHasSession()}
 function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return}
  clearTimeout(_olAutoT);
@@ -10031,27 +10030,99 @@ async function olOneSetup(kind){
     Stale PC vul kore office choose korle mass push atkanor guard
     olSyncNow-te ache (large change = manual review). */
  const local=await idbGet(company);
- const n=local?(local.vouchers||[]).length:0;
- if(!confirm("This is the Office PC?\n\nFull history on this PC ("+n.toLocaleString()+" vouchers) will stay here and live years will auto-sync online.\n\nIf this is a Manager / Boss / Home PC, press Cancel and choose Live Online Accounts — otherwise old accounts could go online."))return;
+ if(!olStateHasData(local))return olAutoDataSource();
  try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("office");else localStorage.setItem("sap-one-accounts","office");
   localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
  closeModal();await loadCompany();await olLoadMeta();
  olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"One Accounts — login needed");
- toast("Office PC ready — full history here, auto-sync + Sync Now on.");
+ toast("Local data found — full history here, auto-sync + Sync Now on.");
  olScheduleScan()}
-async function olOneSetupModal(){
- if(olOnlineBlockedCompany()||oneAccountsPc())return;
- const local=await idbGet(company),live=await idbGet(company+"::one-live"),view=await idbGet(company+"::online-view");
- const ln=local?(local.vouchers||[]).length:0;
- openModal(`<h2>One Accounts — Setup (one time)</h2><div id="olBody">
- <p><b>${esc(company)}</b> live accounts will now be the same on every PC — Office, Manager, Boss, Home. No Local / Online View choice.</p>
- <p class="muted">Local vouchers on this PC now: <b>${ln.toLocaleString()}</b>. Old local accounts will not be deleted — they stay separate.</p>
- <div style="display:grid;gap:10px;margin:12px 0">
-  <button class="btn" style="padding:14px;text-align:left" onclick="olOneSetup('live')"><b>Live Online Accounts</b><br><span style="font-weight:400">Manager / Boss / Home PC — online live accounts will download here, entry + auto-sync will work. Recommended.</span></button>
-  <button class="btn2" style="padding:14px;text-align:left" onclick="olOneSetup('office')"><b>Office PC — Full History</b><br><span style="font-weight:400">Main office PC only — all years stay on this PC, live years auto-sync.</span></button>
- </div>
- <p class="muted">Without internet, entry continues and stays Pending. When internet returns, auto-sync runs. This company stays separate online — it never mixes with other companies. Old years can be opened from Drive backup.</p>
- </div>`)}
+function olStateHasData(st){if(!st)return false;
+ return (st.vouchers||[]).length>0||Object.keys(st.ledgers||{}).length>=2||Object.keys(st.stock||{}).length>0}
+let _olAutoSourceBusy="";
+/* v2.11.5 Auto data source (Afia approved demo): same app on every PC,
+   no Office/Home setup choice. Local data on this PC -> open local full
+   history + auto-sync online. No local data for this company -> message
+   + download live accounts from Online automatically. Local data is
+   never overwritten or deleted; double-upload/conflict guards unchanged. */
+async function olAutoDataSource(){
+ if(olOnlineBlockedCompany()||olViewOnly())return "";
+ if(_olAutoSourceBusy===company)return "";
+ _olAutoSourceBusy=company;
+ try{
+  if(!olMeta)await olLoadMeta();
+  const kind=(typeof oneAccountsPc==="function")?oneAccountsPc():"";
+  const local=await idbGet(company),live=await idbGet(company+"::one-live");
+  const hasLocal=olStateHasData(local),hasLive=olStateHasData(live);
+  const useLocal=async()=>{
+   try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("office");
+    localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
+   if(kind!=="office")await loadCompany();
+   await olLoadMeta();
+   try{await olEstablishBaselineIfNeeded()}catch(e){}
+   olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Local data found");
+   olScheduleScan();return "local"};
+  const useLiveCache=async()=>{
+   try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("live");
+    localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
+   if(kind!=="live")await loadCompany();
+   await olLoadMeta();olSetStatus("Saved Online");olScheduleScan();return "live"};
+  if(kind==="office"&&hasLocal)return useLocal();
+  if(kind==="live"&&hasLive)return useLiveCache();
+  if(!kind&&hasLive)return useLiveCache(); /* downloaded live cache is current; old local stays separate, untouched */
+  if(!kind&&hasLocal)return useLocal();
+  if(kind==="office"&&!hasLocal&&hasLive)return useLiveCache();
+  /* No usable data on this PC for this company: load from Online. */
+  olSetStatus("Loading accounts from Online…");
+  openModal(`<h2>Loading Accounts</h2><div id="olAutoBody">
+   <p><b>No local data found on this PC.</b></p>
+   <p>Loading your accounts from Online…</p>
+   <p class="muted">${esc(company)} — please wait. Nothing on this PC will be deleted.</p>
+   </div>`);
+  if(navigator.onLine===false){
+   openModal(`<h2>Loading Accounts</h2><div id="olAutoBody">
+    <p><b>No local data found on this PC.</b></p>
+    <p>No internet — accounts will load from Online when internet returns.</p>
+    <p class="row"><button class="btn" onclick="olAutoDataSource()">Retry</button>
+    <button class="btn2" onclick="closeModal()">Close</button></p></div>`);
+   olSetStatus("Offline — no local data");return "offline"}
+  const okDl=await olOneLiveDownload();
+  if(okDl){closeModal();return "online"}
+  openModal(`<h2>Loading Accounts</h2><div id="olAutoBody">
+   <p><b>No local data found on this PC.</b></p>
+   <p>Accounts could not be loaded from Online yet. Check internet/login, then Retry. If this is a new company, import its accounts first, then it will sync online.</p>
+   <p class="row"><button class="btn" onclick="olAutoDataSource()">Retry</button>
+   <button class="btn2" onclick="closeModal()">Close</button></p></div>`);
+  return "failed";
+ }finally{if(_olAutoSourceBusy===company)_olAutoSourceBusy=""}}
+async function olOneSetupModal(){return olAutoDataSource()}
+/* v2.11.5 baseline guard (Afia): a PC with existing/old local data must
+   never upload that old data to Supabase. First sync on such a PC only
+   snapshots current local hashes as the baseline + pulls online changes;
+   after that, only genuinely new/changed entries (hash differs from
+   baseline) push. Same entity_id upsert + conflict CAS stay as before,
+   so online data cannot grow with duplicates. First-ever year upload
+   remains the deliberate "Add year to Online" action only. */
+function olBaselineNeeded(){
+ if(!olMeta||!S||!olStateHasData(S))return false;
+ const keys=Object.keys(olMeta.hashes||{});
+ if(!keys.length)return true;
+ if(!olMeta.baselineAt&&!keys.some(k=>k.startsWith("voucher:"))&&(S.vouchers||[]).length)return true;
+ return false}
+async function olEstablishBaselineIfNeeded(){
+ if(!olMeta)await olLoadMeta();
+ if(!olBaselineNeeded()){
+  if(olMeta&&!olMeta.baselineAt&&Object.keys(olMeta.hashes||{}).some(k=>k.startsWith("voucher:"))){
+   olMeta.baselineAt=olMeta.lastSync||olNow();await olSaveMeta()}
+  return false}
+ await olRefreshOnlineYears();
+ const scope=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
+ if(!scope.length)return false; /* not online yet: deliberate year upload first */
+ olMeta.uploadedYears=scope;olMeta.selectedYears=scope;olMeta.enabled=true;
+ const entities=await olEntitiesAsync(S,olMeta.archivedYears);
+ for(const e of entities)olMeta.hashes[e.entity_id]=e.hash;
+ olMeta.baselineAt=olNow();olMeta.queue=[];olMeta.baselinePullPending=true;
+ await olSaveMeta();return true}
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
@@ -10064,7 +10135,26 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
  let _syncLocked=false;
  try{await olAcquireUploadLock("Sync Now");_syncLocked=true;
+  const _baselineMade=await olEstablishBaselineIfNeeded();
+  if(olBaselineNeeded()){
+   /* Old local data, company not online yet: Sync Now must not upload
+      the old accounts. Deliberate year upload adds it online once. */
+   olMeta.queue=[];await olSaveMeta();
+   olSetStatus("Local data found — add a year online once");
+   if(!quiet)toast("Local data found on this PC. Old accounts were not uploaded. Tick a year below and press Add to Online once; after that only new entries sync.",9000);
+   return}
   const applied=await olPull(false,!quiet); /* tombstone age: duplicate copy sore gele checking-e porbe na */
+  if(_baselineMade||olMeta.baselinePullPending){
+   /* Baseline sync = pull only, push nothing. Re-snapshot after pull so
+      pulled online records / scoped openings are not pushed back. From
+      now on only entries created/changed after this baseline will sync. */
+   const _ents=await olEntitiesAsync(S,olMeta.archivedYears);
+   olMeta.hashes={};for(const e of _ents)olMeta.hashes[e.entity_id]=e.hash;
+   olMeta.baselineAt=olNow();olMeta.queue=[];olMeta.baselinePullPending=false;olMeta.lastSync=olNow();
+   _olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
+   olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
+   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, 0 pending. Old local accounts were not uploaded.");
+   return}
   const d=await olScan(true);
   /* One Accounts safety: stale PC theke ekbare hajar hajar change/delete
      auto-sync-e jabe na. Manual Sync Now-te review confirm lagbe. */
@@ -10609,19 +10699,17 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${olMeta.lastSync?" • Last synced: "+esc(olFmtSyncTime(olMeta.lastSync)):""}
  • Pending: <b>${olMeta.queue.length.toLocaleString()}</b></p>
  <div style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:#f4fbfb">
- <p style="margin:0 0 8px"><b>One Accounts</b> <span class="muted">— same live accounts on Office, Manager, Boss and Home PC. No Local / Online View choice.</span></p>
+ <p style="margin:0 0 8px"><b>One Accounts</b> <span class="muted">— same app on every PC. Local data opens here; no local data loads from Online automatically.</span></p>
  <p style="margin:0 0 8px"> ${olOnlineBlockedCompany()?"<b>Online blocked for this company name.</b> Use Sheba Distribution, Lohagara Office, or F3 → Create Showroom Company (Showroom: &lt;name&gt;). Each company stays separate."
   :olMode()==="drive"?"<b>Drive View (read-only)</b> — old years from Drive backup. Live accounts are safe."
-  :oneAccountsPc()==="office"?"<b>Office PC — Full History.</b> All years on this PC, live years auto-sync."
-  :oneAccountsPc()==="live"?"<b>Live Online Accounts.</b> Entry + auto-sync on this PC."
-  :"<b>Setup needed (one time)</b> — choose this PC type below. Old local accounts will not be deleted."}</p>
+  :oneAccountsPc()==="office"?"<b>Local data found on this PC.</b> Full history here, live years auto-sync online."
+  :oneAccountsPc()==="live"?"<b>Accounts loaded from Online.</b> Entry + auto-sync on this PC."
+  :"<b>Checking this PC…</b> Local data will open here; if there is no local data, accounts will load from Online automatically."}</p>
  <p class="row mt"><button class="btn" onclick="olSyncNow(false)">Sync Now</button>
  ${olMode()==="drive"?'<button class="btn2" onclick="olSetMode(\'local\')">Back to Live Accounts</button>':""}
  <button class="btn2" onclick="olDriveViewPick()">Open Google Drive Backup (Old Years)</button>
  <span class="muted">Auto-sync on. Without internet, entry stays Pending; when internet returns it syncs automatically.</span></p>
- ${!olOnlineBlockedCompany()&&olMode()!=="drive"?`<p class="row">
-  <button class="btn2" onclick="olOneSetup('live')">Use Live Online Accounts on this PC</button>
-  <button class="btn2" onclick="olOneSetup('office')">This is Office PC (Full History)</button></p>`:""}
+
  </div>
  <p class="muted"><b>Auto-sync is on</b> — only changed records sync, double upload is blocked, and the same record changed on two PCs shows a conflict warning. <b>No year is ticked by default.</b> Tick only a new year to add it online; re-upload is blocked. Old years stay in Google Drive archive, with opening balance carry so Trial/ledger/stock stay correct. Sheba Distribution, Lohagara Office and each Showroom company sync separately and never mix. Without internet, entry continues and stays Pending; when internet returns it syncs automatically.</p>
  <p class="row"><b>Upload years:</b>
@@ -10697,9 +10785,8 @@ window.__rem={remCheck,remMarkDirty,remClear,remLoad,REM_MS,setReady:t=>{_remRea
 const _olSave=save;save=function(){_olSave();if(!olViewOnly()&&!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}};
 const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!olViewOnly()&&!_olApplying&&!olSuppress){olScheduleScan();remMarkDirty()}return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- olSetStatus(olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olMeta.enabled?"Saved Online":"One Accounts — setup needed");
- if(!olOnlineBlockedCompany()&&!oneAccountsPc())setTimeout(()=>olOneSetupModal(),800);
- else setTimeout(()=>olAutoSync("open"),2500)}catch(e){}};
+ olSetStatus(olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olMeta.enabled?"Saved Online":"Loading accounts…");
+ if(!olOnlineBlockedCompany())setTimeout(()=>olAutoDataSource(),800)}catch(e){}};
 window.addEventListener("online",()=>{toast("Internet back — auto-sync starting…");olScheduleScan()});
 window.addEventListener("offline",()=>olSetStatus("Offline — Pending"));
 setInterval(()=>{try{if(document.visibilityState==="visible")olAutoSync("interval")}catch(e){}},90000);
@@ -10708,7 +10795,7 @@ window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
 window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
-window.olNotify=olNotify;window.olOneSetup=olOneSetup;window.olOneSetupModal=olOneSetupModal;window.olOneLiveDownload=olOneLiveDownload;window.OL_SQL=OL_SQL;window.OL_HARDEN_SQL=OL_HARDEN_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
+window.olNotify=olNotify;window.olOneSetup=olOneSetup;window.olOneSetupModal=olOneSetupModal;window.olAutoDataSource=olAutoDataSource;window.olOneLiveDownload=olOneLiveDownload;window.OL_SQL=OL_SQL;window.OL_HARDEN_SQL=OL_HARDEN_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
 window.deleteVouchersByDateModal=deleteVouchersByDateModal;window.deleteVouchersByDatePreview=deleteVouchersByDatePreview;
 window.deleteVouchersByDateConfirm=deleteVouchersByDateConfirm;window.__olClearDeletedVch=olClearDeletedVch;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
@@ -10716,8 +10803,8 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,setStorage:s=>{olStorage=s}};
-try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"One Accounts — setup needed")})}catch(e){}
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,setStorage:s=>{olStorage=s}};
+try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…")})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
 
