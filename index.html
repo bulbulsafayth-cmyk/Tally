@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.0";
+const APP_VERSION="2.11.1";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11011,4 +11011,279 @@ document.addEventListener("keypress",function(e){
  if((e.key||"").toLowerCase()==="q"&&Date.now()-(window._qQuit64||0)<700){
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation()}
 },true);
+</script>
+
+<script>
+/* ===== v2.11.1 Ledger F7 Monthly Summary, Prime style (Afia demo) =====
+   F7 in a ledger: Ledger Voucher Monthly Summary — Opening Balance,
+   every month Debit / Credit / Closing Balance, Grand Total and
+   Closing Balance Graph. Same entries as Daily (F6), so totals match;
+   cancelled / optional vouchers are excluded, like Trial Balance.
+   F7 opens the calendar year (1-Jan to the ledger To date), F6 goes
+   back to the daily range she was on. Apex colours, English UI. */
+(function(){
+const st=document.createElement('style');st.textContent=`
+.ledmon .lm-open td{font-style:italic;color:#33566e}
+.ledmon tr.lmrow{cursor:pointer;outline:none}
+.ledmon tr.lmrow:nth-child(even){background:#f2f7fc}
+.ledmon tr.lmrow:focus,.ledmon tr.lmrow.sel{background:#fbbf24!important}
+.ledmon tr.lmrow.picked td:first-child{box-shadow:inset 4px 0 0 #0b3a5c}
+.ledmon .lm-grand th{background:#e8f1f8;border-top:2px solid #9dbfd8;font-size:14px}
+.ledmon .lm-grand th.r{border-bottom:4px double #2f6fb2}
+.ledmon-rail button.on{background:#fbbf24;border-color:#b45309}
+.ledmon-graph{padding:8px 14px 2px;border-top:1px solid #e3edf5}
+.ledmon-graph .gt{font-size:12px;font-weight:800;color:#33566e;letter-spacing:.4px}
+@media print{.ledmon-rail,.ledmon-bar{display:none}}`;
+document.head.appendChild(st);
+
+/* Ledger entries: cancelled / optional excluded (Trial Balance basis),
+   so Daily, Monthly and Trial Balance totals agree. */
+let _lmIdx={key:"",name:"",list:null,dates:null,cum:null};
+ledgerEntryIndex=function(name){
+ const key=company+"|"+_dataVer+"|"+S.vouchers.length;
+ if(_lmIdx.key===key&&_lmIdx.name===name&&_lmIdx.list)return _lmIdx;
+ const list=[];
+ for(const v of S.vouchers){if(v.cancelled||v.optional)continue;
+  for(const e of(v.entries||[]))if(e.ledger===name)list.push({v,e})}
+ list.sort((a,b)=>a.v.date<b.v.date?-1:a.v.date>b.v.date?1:0);
+ const dates=list.map(x=>x.v.date),cum=new Array(list.length);
+ let run=0;for(let i=0;i<list.length;i++){run+=+list[i].e.amount||0;cum[i]=run}
+ _lmIdx={key,name,list,dates,cum};return _lmIdx};
+
+let picked=new Set(),removed=new Set(),showGraph=true,netCol=false;
+let colWide=0,prevDaily=null,expanded=null,lastKey="";
+const MN=["January","February","March","April","May","June","July",
+ "August","September","October","November","December"];
+const MS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function hideSide(){const a=document.querySelector(".side");
+ const wrap=document.querySelector(".wrap");
+ if(a)a.style.display="none";
+ if(wrap)wrap.style.gridTemplateColumns="1fr"}
+const _stmtLm=ledgerStatement;
+ledgerStatement=function(name,from,to){
+ _stmtLm(name,from,to);
+ /* monthly screen owns its Prime keys (R/U/B/H/C...): view must not
+    stay "gateway", or gateway hotkeys (R=Ratio, B=BS...) steal them */
+ if(ledgerOpen&&ledgerViewMode==="monthly"){view="ledger";hideSide()}
+ else if(ledgerOpen)view="gateway"};
+
+/* F7: calendar year Jan-Dec; F6: back to the daily range before F7 */
+const _setViewLm=ledgerSetView;
+ledgerSetView=function(mode){
+ if(!ledgerOpen||!ledgerRange.name)return;
+ if(mode==="monthly"&&ledgerViewMode!=="monthly"){
+  const to=ledgerRange.to,jan=to.slice(0,4)+"-01-01";
+  if(ledgerRange.from>jan){
+   prevDaily={from:ledgerRange.from,to:to};
+   expanded={from:jan,to:to};
+   ledgerRange={name:ledgerRange.name,from:jan,to:to};
+  }else{prevDaily=null;expanded=null}
+ }
+ if(mode==="daily"&&prevDaily&&expanded
+    &&ledgerRange.from===expanded.from&&ledgerRange.to===expanded.to){
+  ledgerRange={name:ledgerRange.name,from:prevDaily.from,to:prevDaily.to};
+  prevDaily=null;expanded=null;
+ }
+ ledgerViewMode=mode;ledgerMonthlyReturn=null;
+ ledgerStatement(ledgerRange.name,ledgerRange.from,ledgerRange.to)};
+
+function lmData(name,f,t){
+ const l=S.ledgers[name]||{opening:0,parent:""};
+ const idx=ledgerEntryIndex(name);
+ const i0=_lb(idx.dates,f),i1=_ub(idx.dates,t);
+ const opening=(+l.opening||0)+(i0>0?idx.cum[i0-1]:0);
+ const byMonth={};
+ for(const{v,e}of idx.list.slice(i0,i1)){const m=v.date.slice(0,7);
+  byMonth[m]=byMonth[m]||{dr:0,cr:0};
+  if(e.amount<0)byMonth[m].dr+=-e.amount;else byMonth[m].cr+=+e.amount}
+ let startM=f.slice(0,7);
+ const months=[];let y=+startM.slice(0,4),mo=+startM.slice(5,7);
+ const ey=+t.slice(0,4),em=+t.slice(5,7);
+ while((y<ey||(y===ey&&mo<=em))&&months.length<600){
+  months.push(y+"-"+String(mo).padStart(2,"0"));mo++;if(mo>12){mo=1;y++}}
+ let run=opening,totalDr=0,totalCr=0;
+ const rows=months.map(m=>{const d=byMonth[m]||{dr:0,cr:0};
+  totalDr+=d.dr;totalCr+=d.cr;run+=d.cr-d.dr;
+  return{m,dr:d.dr,cr:d.cr,closing:run}});
+ return{opening,rows,totalDr,totalCr,closing:run,parent:l.parent||""}}
+window.ledgerMonthlyData=lmData;
+
+function lmGraph(rows){
+ if(!rows.length)return"";
+ const vals=rows.map(r=>r.closing);
+ const max=Math.max(1,...vals.map(Math.abs));
+ const W=920,H=170,mid=78,scale=62/max;
+ const step=(W-80)/rows.length,bw=Math.min(56,Math.max(8,step-10));
+ let bars="";
+ rows.forEach((r,i)=>{const v=vals[i],h=Math.max(v?2:0,Math.abs(v)*scale);
+  const x=64+i*step+(step-bw)/2,y=v>=0?mid-h:mid;
+  const fill=i===rows.length-1?"#f2c14e":(v<0?"#dc2626":"#2f6fb2");
+  const lbl=MS[+r.m.slice(5,7)-1];
+  bars+=`<rect x="${x}" y="${y}" width="${bw}" height="${h}" fill="${fill}">`
+   +`<title>${MN[+r.m.slice(5,7)-1]} ${r.m.slice(0,4)}: ${fmt(Math.abs(v))}${v<0?" Dr":v>0?" Cr":""}</title></rect>`
+   +`<text x="${x+bw/2}" y="${H-6}" font-size="11" text-anchor="middle" fill="#33566e">${lbl}</text>`});
+ return `<div class="ledmon-graph"><div class="gt">Closing Balance Graph</div>
+ <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:170px">
+ <text x="58" y="16" font-size="11" text-anchor="end" fill="#5b7a90">${fmt(max)}</text>
+ <text x="58" y="${mid+4}" font-size="11" text-anchor="end" fill="#5b7a90">0</text>
+ <line x1="62" y1="8" x2="62" y2="${H-22}" stroke="#9dbfd8"/>
+ <line x1="62" y1="${mid}" x2="${W-8}" y2="${mid}" stroke="#9dbfd8"/>${bars}</svg></div>`}
+
+function lmVisible(){return[...document.querySelectorAll(".ledmon tr.lmrow")]}
+ledgerMonthHighlight=function(){
+ const rows=lmVisible();
+ ledgerMonthSel=Math.min(Math.max(ledgerMonthSel,0),Math.max(0,rows.length-1));
+ rows.forEach((r,i)=>r.classList.toggle("sel",i===ledgerMonthSel));
+ if(rows[ledgerMonthSel])rows[ledgerMonthSel].focus({preventScroll:true})};
+
+ledgerMonthlyView=function(name){
+ const f=ledgerRange.from,t=ledgerRange.to;
+ const key=[company,name,f,t].join("|");
+ if(key!==lastKey){lastKey=key;picked=new Set();removed=new Set();ledgerMonthSel=0}
+ if(expanded&&(f!==expanded.from||t!==expanded.to)){prevDaily=null;expanded=null}
+ const d=lmData(name,f,t);
+ const badge=typeof dalStatus==="function"?dalStatus():["Saved Online",""];
+ const multiYear=f.slice(0,4)!==t.slice(0,4);
+ const amtW=170+colWide*40;
+ const rows=d.rows.filter(r=>!removed.has(r.m)).map(r=>
+  `<tr class="lmrow led-month-row${picked.has(r.m)?" picked":""}" tabindex="0" data-m="${r.m}"
+    onclick="ledgerMonthOpen('${r.m}')"
+    onmouseenter="ledgerMonthSel=lmRowIndex(this);ledgerMonthHighlight()">
+   <td>${MN[+r.m.slice(5,7)-1]}${multiYear?" "+r.m.slice(0,4):""}</td>
+   <td class="r" style="width:${amtW}px">${r.dr?fmt(r.dr):""}</td>
+   <td class="r" style="width:${amtW}px">${r.cr?fmt(r.cr):""}</td>
+   ${netCol?`<td class="r" style="width:${amtW}px">${fmt(r.dr-r.cr)}</td>`:""}
+   <td class="r" style="width:${amtW+20}px">${balText(r.closing)}</td></tr>`).join("");
+ const RAIL=[["F2: Period","periodModal()"],["F3: Company","companyModal()"],
+  ["F4: Ledger","openLedgerSearch()"],["F7: Monthly","","on"],["","gap"],
+  ["B: Basis of Values","ledMonAction('basis')"],
+  ["H: Change View","ledMonAction('view')"],
+  ["J: Exception Reports","ledMonAction('except')"],
+  ["L: Save View","ledMonAction('saveview')"],["","gap"],
+  ["F: Apply Filter","ledMonAction('filter')"],
+  ["E: Filter Details","ledMonAction('details')"],["","gap"],
+  ["C: New Column","ledMonAction('newcol')"],
+  ["A: Alter Column","ledMonAction('altercol')"],
+  ["D: Delete Column","ledMonAction('delcol')"],
+  ["N: Auto Column","ledMonAction('autocol')"]];
+ const BAR=[["Q","Quit","quit"],["Space","Select","pick"],
+  ["R","Remove Line","remove"],["U","Restore Line","restore"],
+  ["F12","Configure","configure"]];
+ if(typeof stripTitle==="function")
+  stripTitle("Ledger Voucher Monthly Summary",company);
+ $("main").innerHTML=`
+ <div class="dbprime ledmon"><div class="dbprime-main">
+  <div class="dbprime-title"><span>Ledger Voucher Monthly Summary — ${esc(company)}</span>
+   <button class="dbx" title="Quit" onclick="ledMonAction('quit')">×</button></div>
+  <div class="dbprime-sub"><span><b>${esc(name)}</b>${d.parent?' <span class="muted">'+esc(d.parent)+"</span>":""}</span>
+   <span class="for">${_fmtPeriod(f,t)}</span>
+   <span class="dbprime-badge ${badge[1]}">${esc(badge[0])}</span>
+   ${picked.size?`<span class="muted">${picked.size} selected</span>`:""}
+   ${removed.size?`<span class="muted">${removed.size} line removed — U: Restore Line</span>`:""}
+   <span class="dbprime-tools noprint">
+    <label>From <input type="date" class="inp" id="lmFrom" value="${f}"></label>
+    <label>To <input type="date" class="inp" id="lmTo" value="${t}"></label>
+    <button class="btn" style="padding:5px 13px" onclick="ledMonShow()">Show</button>
+    <button class="btn2" style="padding:5px 13px" onclick="window.print()">Print</button>
+   </span></div>
+  <div style="overflow:auto;max-height:calc(100vh - 250px)">
+  <table><thead><tr><th>Particulars</th>
+   <th class="r" style="width:${amtW}px">Transactions<small>Debit</small></th>
+   <th class="r" style="width:${amtW}px">Transactions<small>Credit</small></th>
+   ${netCol?`<th class="r" style="width:${amtW}px">Net<small>Debit − Credit</small></th>`:""}
+   <th class="r" style="width:${amtW+20}px">Closing Balance</th></tr></thead>
+   <tbody>
+   <tr class="lm-open"><td>Opening Balance</td><td class="r"></td><td class="r"></td>
+    ${netCol?'<td class="r"></td>':""}
+    <td class="r"><b>${balText(d.opening)}</b></td></tr>
+   ${rows||'<tr><td colspan="5" class="muted" style="padding:16px">No months in this period.</td></tr>'}
+   </tbody>
+   <tfoot><tr class="lm-grand"><th>Grand Total</th>
+    <th class="r">${fmt(d.totalDr)}</th><th class="r">${fmt(d.totalCr)}</th>
+    ${netCol?`<th class="r">${fmt(d.totalDr-d.totalCr)}</th>`:""}
+    <th class="r">${balText(d.closing)}</th></tr></tfoot>
+  </table></div>
+  ${showGraph?lmGraph(d.rows):""}
+ </div>
+ <div class="dbprime-rail ledmon-rail noprint">${RAIL.map(r=>r[1]==="gap"
+   ?'<div class="gap"></div>'
+   :`<button class="${r[2]||""}" ${r[1]?`onclick="${r[1]}"`:""}>${r[0]}</button>`).join("")}
+ </div></div>
+ <div class="dbprime-bar ledmon-bar noprint">${BAR.map(b=>
+   `<button onclick="ledMonAction('${b[2]}')"><b>${b[0]}:</b> ${b[1]}</button>`).join("")}
+ </div>`;
+ ["lmFrom","lmTo"].forEach(id=>{const el=$(id);if(!el)return;
+  if(window.apexMakeDateTypeable)apexMakeDateTypeable(el,ledMonShow);
+  if(window.apexAttachCalendar)apexAttachCalendar(el)});
+ hideSide();ledgerMonthHighlight();window.scrollTo(0,0)};
+
+window.lmRowIndex=function(tr){return lmVisible().indexOf(tr)};
+window.ledMonShow=function(){
+ const fEl=$("lmFrom"),tEl=$("lmTo");if(!fEl||!tEl)return;
+ const parse=v=>window.apexParseDateInput?apexParseDateInput(v):v;
+ const f=parse(fEl.value),t=parse(tEl.value);
+ if(!f||!t)return alert("Select both From Date and To Date.");
+ if(f>t)return alert("From Date cannot be after To Date.");
+ ledgerStatement(ledgerRange.name,f,t)};
+function lmRerender(){ledgerStatement(ledgerRange.name,ledgerRange.from,ledgerRange.to)}
+function lmSelMonth(){const r=lmVisible()[ledgerMonthSel];return r?r.dataset.m:""}
+window.ledMonAction=function(act){
+ const name=ledgerRange.name,f=ledgerRange.from,t=ledgerRange.to;
+ if(act==="quit"){go("chart");return}
+ if(act==="configure"){featuresModal();return}
+ if(act==="pick"){const m=lmSelMonth();if(!m)return;
+  picked.has(m)?picked.delete(m):picked.add(m);lmRerender();return}
+ if(act==="remove"){const m=lmSelMonth();if(!m)return;
+  removed.add(m);picked.delete(m);lmRerender();
+  toast("Line removed — U: Restore Line brings it back. Grand Total unchanged.");return}
+ if(act==="restore"){removed.clear();lmRerender();return}
+ if(act==="view"){showGraph=!showGraph;lmRerender();return}
+ if(act==="newcol"){netCol=true;lmRerender();return}
+ if(act==="delcol"){netCol=false;lmRerender();return}
+ if(act==="altercol"){colWide=(colWide+1)%3;lmRerender();return}
+ if(act==="autocol"){netCol=false;colWide=0;lmRerender();return}
+ if(act==="filter"){const el=$("lmFrom");if(el){el.focus();el.select&&el.select()}return}
+ if(act==="saveview"){try{localStorage.setItem("sap-ledger-monthly-view",
+   JSON.stringify({ledger:name,from:f,to:t,graph:showGraph,netCol}))}catch(e){}
+  toast("Monthly view saved");return}
+ if(act==="basis"){openModal(`<div class="prime"><h2>Basis of Values</h2>
+   <p>Debit and Credit are the month's transactions for <b>${esc(name)}</b>.
+   Closing Balance = Opening Balance + Credit − Debit, carried month by month.
+   Cancelled and optional vouchers are not counted, as in Trial Balance.</p>
+   ${popBar([["Q","Quit","closeModal()"]])}</div>`);return}
+ if(act==="details"){openModal(`<div class="prime"><h2>Filter Details</h2>
+   <p>Ledger: <b>${esc(name)}</b></p>
+   <p>Period: <b>${esc(f)} to ${esc(t)}</b></p>
+   <p>Selected lines: <b>${picked.size}</b> • Removed lines: <b>${removed.size}</b></p>
+   ${popBar([["Q","Quit","closeModal()"]])}</div>`);return}
+ if(act==="except"){
+  let canc=0,opt=0;
+  for(const v of S.vouchers){if(v.date<f||v.date>t)continue;
+   if(!(v.entries||[]).some(e=>e.ledger===name))continue;
+   if(v.cancelled)canc++;else if(v.optional)opt++}
+  openModal(`<div class="prime"><h2>Exception Reports — ${esc(name)}</h2>
+   <p>Cancelled vouchers in period (not counted): <b>${canc}</b></p>
+   <p>Optional vouchers in period (not counted): <b>${opt}</b></p>
+   ${popBar([["Q","Quit","closeModal()"]])}</div>`);return}};
+
+/* Monthly keys: F4 Ledger, F12 Configure, Q/Space/R/U + rail letters.
+   F6 Daily / F7 Monthly / arrows / Enter / Esc stay with the original
+   ledger handler. */
+document.addEventListener("keydown",function(e){
+ if(!ledgerOpen||ledgerViewMode!=="monthly"||!ledgerRange.name)return;
+ if($("modal").innerHTML)return;
+ if(e.key==="F4"){e.preventDefault();e.stopPropagation();openLedgerSearch();return}
+ if(e.key==="F12"){e.preventDefault();e.stopPropagation();featuresModal();return}
+ const t=e.target,typing=t&&t.closest&&
+  t.closest("input,textarea,select,[contenteditable]");
+ if(typing||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(e.key===" "){e.preventDefault();e.stopPropagation();ledMonAction("pick");return}
+ const map={q:"quit",r:"remove",u:"restore",b:"basis",h:"view",
+  j:"except",l:"saveview",f:"filter",e:"details",c:"newcol",
+  a:"altercol",d:"delcol",n:"autocol"};
+ const k=(e.key||"").toLowerCase();
+ if(map[k]){e.preventDefault();e.stopPropagation();ledMonAction(map[k])}
+},true);
+})();
 </script>
