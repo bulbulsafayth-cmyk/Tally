@@ -1951,6 +1951,7 @@ function stockMovements(name){const out=[];
   out.push({v,dir,qty,value,rate:Math.abs(+i.rate||0)||(qty?value/qty:0)})}
  return out.sort((a,b)=>a.v.date<b.v.date?-1:a.v.date>b.v.date?1:0)}
 function viewStockAnalysis(name,from,to){
+ view="stockanalysis"; /* opened directly (D-I-M-I/menu/search): Esc must go back to Gateway, not Quit (2026-12-28) */
  if(name===undefined)name=stockRange.name||"";
  if(from===undefined||stockRange.name!==name)stockRange={name,from:period.from,to:period.to};
  else stockRange={name,from,to};
@@ -3594,7 +3595,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.6";
+const APP_VERSION="2.10.7";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
