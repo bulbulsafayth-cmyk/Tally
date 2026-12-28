@@ -530,7 +530,9 @@ const $=id=>document.getElementById(id), esc=s=>String(s??"").replace(/[&<>"']/g
 const fmt=n=>{n=Math.round((+n||0)*100)/100;return n.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})};
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 let company=localStorage.getItem("sap-company")||"Sheba Distribution";
-let period=JSON.parse(localStorage.getItem("sap-period")||'{"from":"2026-01-01","to":"2026-12-31"}');
+/* v2.12.7 (Afia): Current Period is always the current year,
+   1 Jan to 31 Dec (e.g. 2026). A stored/company period never sticks. */
+let period=(()=>{const y=new Date().getFullYear();return{from:y+"-01-01",to:y+"-12-31"}})();
 let S=null, view="gateway";let ledgerOpen=false;
 const BUILTIN_GROUPS={"Primary":"","Capital Account":"Primary","Reserves & Surplus":"Capital Account","Current Assets":"Primary","Bank Accounts":"Current Assets","Cash-in-Hand":"Current Assets","Sundry Debtors":"Current Assets","Stock-in-Hand":"Current Assets","Deposits (Asset)":"Current Assets","Loans & Advances (Asset)":"Current Assets","Fixed Assets":"Primary","Investments":"Primary","Misc. Expenses (ASSET)":"Primary","Suspense A/c":"Primary","Current Liabilities":"Primary","Sundry Creditors":"Current Liabilities","Duties & Taxes":"Current Liabilities","Provisions":"Current Liabilities","Loans (Liability)":"Primary","Bank OD A/c":"Loans (Liability)","Secured Loans":"Loans (Liability)","Unsecured Loans":"Loans (Liability)","Sales Accounts":"Primary","Purchase Accounts":"Primary","Direct Incomes":"Primary","Direct Expenses":"Primary","Indirect Incomes":"Primary","Indirect Expenses":"Primary","Branch / Divisions":"Primary"};
 function blankState(){return{groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],modules:{}}}
@@ -3812,7 +3814,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.6";
+const APP_VERSION="2.12.7";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3975,8 +3977,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    with F2 on an earlier day must not stick forever. Current date is
    today on open; an F2 change applies only for that same day. */
 let curDateVal=(localStorage.getItem("sap-current-date-set")===today()&&localStorage.getItem("sap-current-date"))||today();
-try{if(period&&period.to&&period.to<today()){period={from:period.from,to:today().slice(0,4)+"-12-31"};
- localStorage.setItem("sap-period",JSON.stringify(period))}}catch(e){}
+
 let companyOpen=localStorage.getItem("sap-company-open")!=="0";
 function curDate(){return curDateVal}
 /* v2.10.1 heal (Afia: "lohagha to show korchena"): an old saved
@@ -4214,8 +4215,7 @@ function coApplyDates(profile){
  try{const from=profile.booksFrom||profile.finYear;if(!from)return;
   const to=coFyEnd(profile.finYear||from,from);
   profile.fyEnd=to;
-  if(typeof period!=="undefined"){period={from,to};
-   localStorage.setItem("sap-period",JSON.stringify(period))}}catch(e){}}
+  /* period stays current year 1 Jan-31 Dec (Afia v2.12.7) */}catch(e){}}
 async function submitCreateCompany(){const d=coReadDraft(),raw=(d.name||"").trim();
  const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;
   const el=$("newCoName");if(el)el.focus()};
