@@ -3397,7 +3397,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.1";
+const APP_VERSION="2.10.2";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3584,27 +3584,54 @@ function companyModal(){stripTitle("Change Company",companyOpen?company:"");
 async function selectCompanyRow(i){const c=sapCompanies()[i];if(!c)return;
  companyOpen=true;localStorage.setItem("sap-company-open","1");
  await switchCompany(c.name)}
-function createShowroomCompany(){const raw=prompt("Showroom Name:\n\nExample: Sheba Brand Shop _vivo\nIt will be saved as a separate online company: Showroom: <name>");if(!raw||!raw.trim())return;
- const name=/^Showroom:/i.test(raw.trim())?raw.trim():"Showroom: "+raw.trim();
- const list=sapCompanies();if(list.some(c=>c.name===name))return alert("Company already exists.");
- const code=Math.max(...list.map(c=>c.code),99999)+1;
+/* window.prompt() does not work in the Windows (Electron) app - it silently
+   returns nothing, so Create Company looked dead. Use an in-app form. */
+let _createCoShowroom=false;
+function createCompanyForm(showroom){_createCoShowroom=!!showroom;
+ openModal(`<div class="prime" style="width:min(520px,96%)"><h2>${showroom?"Create Showroom Company":"Create Company"}</h2>
+ <p class="muted">${showroom?"Example: Sheba Brand Shop _vivo<br>It will be saved as a separate online company: <b>Showroom: &lt;name&gt;</b>":"Each company has completely separate data."}</p>
+ <label style="display:block;margin:12px 0 6px"><b>${showroom?"Showroom Name":"Company Name"}</b></label>
+ <input id="newCoName" class="inp" style="width:100%;box-sizing:border-box" autocomplete="off"
+   placeholder="${showroom?"Sheba Brand Shop _vivo":"Company Name"}"
+   onkeydown="if(event.key==='Enter'){event.preventDefault();submitCreateCompany()}">
+ <div id="newCoErr" style="color:#b00020;min-height:20px;margin-top:8px"></div>
+ <p class="row mt" style="display:flex;gap:10px"><button class="btn" onclick="submitCreateCompany()">Create</button>
+ <button class="btn2" onclick="companyModal()">Cancel</button></p></div>`);
+ setTimeout(()=>{const el=$("newCoName");if(el)el.focus()},50)}
+function submitCreateCompany(){const el=$("newCoName"),raw=el?el.value.trim():"";
+ const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;if(el)el.focus()};
+ if(!raw)return err("Please type a name first.");
+ const name=_createCoShowroom?(/^Showroom:/i.test(raw)?raw:"Showroom: "+raw):raw;
+ const list=sapCompanies();
+ if(list.some(c=>c.name.toLowerCase()===name.toLowerCase()))return err("Company already exists: "+name);
+ const code=Math.max(...list.map(c=>c.code||0),99999)+1;
  list.push({name,code});sapSaveCompanies(list);
- companyOpen=true;localStorage.setItem("sap-company-open","1");switchCompany(name)}
-function createCompany(){const name=prompt("Company Name:");if(!name||!name.trim())return;
- const list=sapCompanies();if(list.some(c=>c.name===name.trim()))return alert("Company already exists.");
- const code=Math.max(...list.map(c=>c.code),99999)+1;
- list.push({name:name.trim(),code});sapSaveCompanies(list);
- companyOpen=true;localStorage.setItem("sap-company-open","1");switchCompany(name.trim())}
-async function alterCompany(){const list=sapCompanies(),cur=list[coSel];if(!cur)return;
- const name=prompt("Alter Company Name:",cur.name);if(!name||!name.trim()||name.trim()===cur.name)return;
- if(list.some(c=>c.name===name.trim()))return alert("Company already exists.");
+ companyOpen=true;localStorage.setItem("sap-company-open","1");
+ switchCompany(name);toast("Company created: "+name)}
+function createShowroomCompany(){createCompanyForm(true)}
+function createCompany(){createCompanyForm(false)}
+function alterCompany(){const list=sapCompanies(),cur=list[coSel];if(!cur)return;
+ openModal(`<div class="prime" style="width:min(520px,96%)"><h2>Alter Company</h2>
+ <label style="display:block;margin:12px 0 6px"><b>Company Name</b></label>
+ <input id="newCoName" class="inp" style="width:100%;box-sizing:border-box" autocomplete="off" value="${esc(cur.name)}"
+   onkeydown="if(event.key==='Enter'){event.preventDefault();submitAlterCompany()}">
+ <div id="newCoErr" style="color:#b00020;min-height:20px;margin-top:8px"></div>
+ <p class="row mt" style="display:flex;gap:10px"><button class="btn" onclick="submitAlterCompany()">Save</button>
+ <button class="btn2" onclick="companyModal()">Cancel</button></p></div>`);
+ setTimeout(()=>{const el=$("newCoName");if(el){el.focus();el.select&&el.select()}},50)}
+async function submitAlterCompany(){const list=sapCompanies(),cur=list[coSel];if(!cur)return;
+ const el=$("newCoName"),name=el?el.value.trim():"";
+ const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;if(el)el.focus()};
+ if(!name)return err("Please type a name first.");
+ if(name===cur.name)return companyModal();
+ if(list.some(c=>c.name.toLowerCase()===name.toLowerCase()))return err("Company already exists: "+name);
  for(const suf of ["","::one-live","::one-live-prev","::online","::drive-view","::online-view"]){
-  const st=await idbGet(cur.name+suf);if(st)await idbSet(name.trim()+suf,st)}
- try{const m=oneAccountsMap();if(m[cur.name]){m[name.trim()]=m[cur.name];delete m[cur.name];
+  const st=await idbGet(cur.name+suf);if(st)await idbSet(name+suf,st)}
+ try{const m=oneAccountsMap();if(m[cur.name]){m[name]=m[cur.name];delete m[cur.name];
   localStorage.setItem("sap-one-accounts-map",JSON.stringify(m))}}catch(e){}
- list[coSel]={...cur,name:name.trim()};sapSaveCompanies(list);
- if(company===cur.name){company=name.trim();localStorage.setItem("sap-company",company)}
- companyOpen=true;localStorage.setItem("sap-company-open","1");await loadCompany();toast("Company altered: "+name.trim())}
+ list[coSel]={...cur,name};sapSaveCompanies(list);
+ if(company===cur.name){company=name;localStorage.setItem("sap-company",company)}
+ companyOpen=true;localStorage.setItem("sap-company-open","1");closeModal();await loadCompany();toast("Company altered: "+name)}
 function shutCompany(){companyOpen=false;localStorage.setItem("sap-company-open","0");
  vf=null;closeModal();go("gateway");toast("Company shut. Press F3 to select a company.")}
 const _switch22=switchCompany;switchCompany=async function(c){companyOpen=true;
