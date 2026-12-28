@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.6";
+const APP_VERSION="2.11.7";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -6529,7 +6529,12 @@ window.apexFetchPriceList=async function(manual){
   const j=await r.json().catch(()=>null);
   if(!r.ok)throw new Error((j&&(j.message||j.hint))||("HTTP "+r.status));
   const rows=(Array.isArray(j)?j:[]).map(normalizeRow).filter(x=>x.model&&x.rp>0);
-  if(!rows.length)throw new Error("No RP price rows found in Sheba Sales yet.");
+  if(!rows.length){
+   if(window.olRpAutoSync){const r=await window.olRpAutoSync(true);
+    if(r&&r.uploaded){const local=((S.priceList||{}).rows||[]).length;
+     if(manual){toast("RP price list uploaded online: "+r.uploaded+" prices.");apexPriceListModal()}
+     return {rows:local,matched:0,uploaded:r.uploaded}}}
+   throw new Error("No RP price rows online yet. Open Sanguine Accounting once on the office PC (RP uploads automatically), or open Sheba Sales Administration > Products once. This PC will then receive the prices automatically.");}
   const updatedAt=rows.map(x=>x.updatedAt).filter(Boolean).sort().pop()
     ||new Date().toISOString();
   const res=apexSetPriceList(rows,"Sheba Sales",updatedAt);
@@ -10152,6 +10157,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
    olMeta.hashes={};for(const e of _ents)olMeta.hashes[e.entity_id]=e.hash;
    olMeta.baselineAt=olNow();olMeta.queue=[];olMeta.baselinePullPending=false;olMeta.lastSync=olNow();
    _olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
+   await olRpAutoSync(true);
    olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
    if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, 0 pending. Old local accounts were not uploaded.");
    return}
@@ -10181,6 +10187,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   if(_olLastPushAt&&_olLastPushAt>(olMeta.lastPull||""))olMeta.lastPull=_olLastPushAt;
   olMeta.lastSync=olNow();_olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
   olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
+  await olRpAutoSync(true);
   if(olConflicts.length)toast("Conflict warning: same record changed on two PCs. Tap the cloud status and choose which version stays.",9000);
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
@@ -10375,6 +10382,69 @@ async function olUploadRp(){
   if(_olCancel)toast("RP upload cancelled — press Upload RP Only again to continue (no duplicates).");
   else alert("RP upload failed: "+e.message+"\nPress Upload RP Only again to continue (no duplicates).")}
  finally{await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal()}}
+
+/* v2.11.7 RP auto-sync (Afia: office-e RP ache, basay ashe na).
+   Karon: 27 Dec Supabase truncate-e apex_price_list 0 rows hoye jay,
+   RP shudhu manual Upload RP Only / Sales Products page khulle uthoto,
+   tai online khali-i theke jay ar home Fetch-e kichu pay na.
+   Ekhon normal auto-sync/Sync Now-er bhetorei: online RP thakle ei PC
+   fetch kore nebe; online khali ar ei PC-te RP thakle nije upload
+   kore debe (office PC ekbar khullei home peye jabe). Manual RP edit
+   online product_id miliye upload hobe, duplicate row hobe na.
+   RP fail hole voucher sync atkabe na. */
+let _rpSyncing=false,_rpLastSync=0;
+function olRpKey(brand,model,variant){return [brand,model,variant].map(x=>String(x||"").trim().toLowerCase()).join("|")}
+async function olRpAutoSync(force){
+ if(_rpSyncing)return null;
+ if(company!=="Sheba Distribution"||olViewOnly()||olOnlineBlockedCompany())return null;
+ if(!force&&Date.now()-_rpLastSync<60000)return null;
+ _rpSyncing=true;
+ try{
+  const online=await olApi("apex_price_list?select=product_id,brand,model,item_name,variant,rp,mrp,is_active,updated_at&limit=5000");
+  const onRows=(Array.isArray(online)?online:[]).filter(r=>r&&r.is_active!==false&&(+r.rp>0)&&(r.model||r.brand));
+  const localRows=((S.priceList||{}).rows||[]).filter(r=>r&&(+r.rp>0)&&(r.model||r.brand));
+  const manualRows=localRows.filter(r=>r.manual);
+  let uploaded=0;
+  if(!onRows.length&&localRows.length){
+   const rows=olRpRows();
+   for(let i=0;i<rows.length;i+=100)
+    await olApi("apex_price_list?on_conflict=product_id",{method:"POST",body:rows.slice(i,i+100),
+     headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+   uploaded=rows.length;
+   toast("RP price list uploaded online: "+uploaded.toLocaleString()+" prices. Other PCs will get them automatically.",7000);
+   audit("RP Auto Upload",uploaded+" price rows");
+  }else if(onRows.length&&manualRows.length){
+   const byKey=new Map(onRows.map(r=>[olRpKey(r.brand,r.model,r.variant),r]));
+   const push=[];
+   for(const r of manualRows){
+    const hit=byKey.get(olRpKey(r.brand,r.model,r.variant));
+    if(hit&&+hit.rp===+r.rp)continue;
+    push.push({product_id:hit?hit.product_id:olRpUuid(olRpKey(r.brand,r.model,r.variant)),
+     brand:String(r.brand||"").trim(),model:String(r.model||"").trim(),
+     item_name:(String(r.brand||"")+" "+String(r.model||"")+" "+String(r.variant||"")).trim(),
+     variant:String(r.variant||"").trim()||null,rp:+r.rp,mrp:+r.mrp||null,
+     is_active:true,updated_at:olNow()})}
+   for(let i=0;i<push.length;i+=100)
+    await olApi("apex_price_list?on_conflict=product_id",{method:"POST",body:push.slice(i,i+100),
+     headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+   uploaded=push.length;
+   if(uploaded)audit("RP Manual Auto Upload",uploaded+" price rows");
+  }
+  let fetched=0;
+  if(onRows.length&&typeof apexSetPriceList==="function"){
+   const rows=onRows.map(r=>({brand:r.brand||"",model:r.model||r.item_name||"",
+    variant:r.variant||"",rp:+r.rp||0,mrp:+r.mrp||0,updatedAt:r.updated_at||""}));
+   const updatedAt=rows.map(x=>x.updatedAt).filter(Boolean).sort().pop()||olNow();
+   const before=localRows.length;
+   const res=apexSetPriceList(rows,"Sheba Sales",updatedAt);
+   fetched=res?res.rows:rows.length;
+   if(!before&&fetched)toast("RP price list received: "+fetched.toLocaleString()+" prices.",7000);
+  }
+  _rpLastSync=Date.now();
+  return {online:onRows.length,local:localRows.length,uploaded,fetched};
+ }catch(e){return null}
+ finally{_rpSyncing=false}}
+window.olRpAutoSync=olRpAutoSync;
 async function olUploadFull(selectedArg){if(olOnlineBlockedCompany())return alert(olLohagaraMsg());if(olViewOnly())return alert("Drive View is ON — upload is off here. Back to Live Accounts first.");if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
  if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years need no tick or re-upload — press Sync Now for changes.");return}
