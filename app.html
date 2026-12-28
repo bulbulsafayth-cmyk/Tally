@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.5";
+const APP_VERSION="2.11.6";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11514,4 +11514,352 @@ const _goDB=go;
 go=function(v,arg){_goDB(v,arg);dbFullSync()};
 dbFullSync();
 })();
+</script>
+<script>
+/* ===== v2.11.6 Unknown ledger warning (Afia approved demo v2) =====
+   Typed/imported ledger name not in Masters: Smart check dialog with
+   similar ledgers + match %, Use this, Create New only on confirm,
+   Cancel/Esc creates nothing. Covers voucher entry (Enter/Accept/Save,
+   incl. split lines), Day-End Sync post, Tally XML voucher import,
+   JSON exchange import and Ledgers CSV import. Masters defined inside
+   an import file are explicit masters, not unknowns. */
+(function(){
+const st=document.createElement('style');st.textContent=`
+.ulbox{max-width:560px;margin:0 auto;text-align:left}
+.ulhead{background:linear-gradient(135deg,#06283f,#0b4f7c);color:#fff;border-radius:14px 14px 0 0;padding:16px 20px;border-bottom:3px solid #d9a441}
+.ulhead h2{margin:0;color:#fff;font-size:21px}.ulhead .smart{color:#f3c96b;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.ulbody{padding:16px 20px}.ultyped{background:#fff7e0;border:1px solid #e5c15c;border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.ultyped small{display:block;color:#8a6d1f;font-weight:700;letter-spacing:.07em}.ultyped b{font-size:17px}
+.ulbadge{background:#b91c1c;color:#fff;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:800;white-space:nowrap}
+.ulrow{display:flex;justify-content:space-between;gap:10px;align-items:center;border:1px solid #d7e2ec;border-radius:10px;padding:9px 12px;margin-top:8px}
+.ulrow.best{border-color:#d9a441;background:#fffaf0}.ulmatch{color:#0b6e4f;font-weight:800;font-size:12px}
+.ulfoot{display:flex;justify-content:space-between;gap:10px;padding:0 20px 18px}
+.ulcreate{background:#0b6e4f!important;color:#fff!important;border-color:#0b6e4f!important;font-weight:800}
+`;document.head.appendChild(st);
+const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+const toks=s=>norm(s).split(" ").filter(Boolean);
+function lev(a,b){const m=a.length,n=b.length;if(!m)return n;if(!n)return m;
+ let prev=[...Array(n+1).keys()];
+ for(let i=1;i<=m;i++){const cur=[i];
+  for(let j=1;j<=n;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+  prev=cur}return prev[n]}
+function score(typed,name){
+ const a=norm(typed),b=norm(name);if(!a||!b)return 0;
+ const ta=new Set(toks(typed)),tb=new Set(toks(name));
+ const inter=[...ta].filter(t=>tb.has(t)).length;
+ let s=inter?2*inter/(ta.size+tb.size)*100:0;
+ if(inter===ta.size&&ta.size)s=Math.max(s,88+8*(ta.size/Math.max(tb.size,1)));
+ if(b.startsWith(a)||a.startsWith(b))s=Math.max(s,90);
+ const lr=100*(1-lev(a.replace(/ /g,""),b.replace(/ /g,""))/Math.max(a.length,b.length,1));
+ return Math.min(99,Math.round(Math.max(s,lr)))}
+function exactName(name,pool){
+ const q=String(name||"").trim().toLowerCase();if(!q)return "";
+ return (pool||Object.keys(S.ledgers||{})).find(n=>n.toLowerCase()===q)||""}
+function similar(name,pool){
+ return (pool||Object.keys(S.ledgers||{}))
+  .filter(n=>n.toLowerCase()!==String(name).trim().toLowerCase())
+  .map(n=>({name:n,score:score(name,n),parent:(S.ledgers[n]||{}).parent||""}))
+  .filter(x=>x.score>=45).sort((x,y)=>y.score-x.score).slice(0,4)}
+let ulState=null;
+function ask(name,opts){
+ opts=opts||{};
+ const pool=opts.pool||Object.keys(S.ledgers||{});
+ const ex=exactName(name,pool);
+ if(ex)return Promise.resolve({action:"use",name:ex});
+ return new Promise(resolve=>{
+  const sim=similar(name,pool);
+  ulState={name:String(name).trim(),resolve,sim,opts};
+  openModal(`<div class="ulbox"><div class="ulhead"><div class="smart">Smart check</div>
+   <h2>Ledger not found</h2><div style="opacity:.85;font-size:13px">${esc(opts.context||"This name is not in Masters. Use a similar ledger, or create it as a new ledger.")}</div></div>
+   <div class="ulbody"><div class="ultyped"><div><small>YOU TYPED</small><b>${esc(ulState.name)}</b></div>
+   <span class="ulbadge">Not in Masters</span></div>
+   ${sim.length?`<p class="muted" style="margin:14px 0 2px">Similar ledgers already in Masters:</p>`+
+    sim.map((x,i)=>`<div class="ulrow ${i===0?"best":""}"><div><b>${esc(x.name)}</b>
+     ${x.parent?`<div class="muted" style="font-size:12px">${esc(x.parent)}</div>`:""}
+     <span class="ulmatch">${x.score}% match${i===0?" • Best match":""}</span></div>
+     <button class="btn2" onclick="ulUse(${i})">Use this</button></div>`).join("")
+    :`<p class="muted" style="margin:14px 0 2px">No similar ledger found in Masters.</p>`}
+   </div><div class="ulfoot"><button class="btn2" onclick="ulCancel()">Cancel (Esc)</button>
+   <button class="btn ulcreate" onclick="ulCreate()">+ Create New (Enter)</button></div></div>`);
+  const b=document.querySelector(".ulcreate");if(b)b.focus();
+ })}
+function finish(r){const s=ulState;ulState=null;closeModal();if(s)s.resolve(r)}
+window.ulUse=i=>{if(ulState&&ulState.sim[i])finish({action:"use",name:ulState.sim[i].name})};
+window.ulCreate=()=>{if(ulState)finish({action:"create",name:ulState.name})};
+window.ulCancel=()=>finish({action:"cancel",name:ulState?ulState.name:""});
+document.addEventListener("keydown",e=>{
+ if(!ulState)return;
+ if(e.key==="Escape"){e.preventDefault();e.stopPropagation();window.ulCancel()}
+ else if(e.key==="Enter"){e.preventDefault();e.stopPropagation();window.ulCreate()}
+},true);
+/* Queue for imports: decisions first, creates applied only after every
+   name is decided — Cancel anywhere creates nothing and imports nothing. */
+async function decideUnknowns(names,parentFor,context){
+ const map={},creates=[];
+ for(const name of [...new Set(names.map(x=>String(x||"").trim()).filter(Boolean))]){
+  if(exactName(name))continue;
+  const r=await ask(name,{context});
+  if(r.action==="cancel")return null;
+  if(r.action==="use")map[name]=r.name;
+  else creates.push({name,parent:(parentFor&&parentFor(name))||"Suspense A/c"})}
+ return{map,creates}}
+function applyCreates(creates){
+ for(const c of creates||[])if(!S.ledgers[c.name]){
+  S.ledgers[c.name]={name:c.name,parent:c.parent||"Suspense A/c",opening:0};
+  audit("Create Ledger",c.name+" ("+(c.parent||"Suspense A/c")+")")}}
+window.__ul={ask,similar,score,decideUnknowns,applyCreates,exactName};
+
+/* ---------- voucher entry ---------- */
+function vfTargets(){
+ const out=[];
+ const add=(t,kind)=>out.push({target:t,kind:kind||"ledger"});
+ ["party","accountLedger","fromAcc","toAcc"].forEach(t=>{
+  if(document.querySelector(`[data-target="${t}"]`))add(t,
+   (vf&&["Receipt","Payment","Contra"].includes(vf.type)&&vf.mode==="single"&&t!=="party")?"cashbank":"ledger")});
+ (vf.addLines||[]).forEach((_,i)=>add("add-"+i));
+ (vf.parts||[]).forEach((_,i)=>add("part-"+i));
+ (vf.lines||[]).forEach((_,i)=>add("line-"+i));
+ (vf.splitLines||[]).forEach((_,i)=>add("split-"+i));
+ return out}
+function vfValue(t){
+ if(t==="party")return vf.party;if(t==="accountLedger")return vf.accountLedger;
+ if(t==="fromAcc")return vf.fromAcc;if(t==="toAcc")return vf.toAcc;
+ const m=t.match(/^(add|part|line|split)-(\d+)$/);if(!m)return "";
+ const arr={add:vf.addLines,part:vf.parts,line:vf.lines,split:vf.splitLines}[m[1]];
+ const row=arr&&arr[+m[2]];return row?(row.ledger||""):""}
+function vfSet(t,name){ /* direct set: vfSetPick would prefix-resolve a
+   typed unknown name to a similar ledger before the warning can run */
+ if(t==="party")vf.party=name;
+ else if(t==="accountLedger")vf.accountLedger=name;
+ else if(t==="fromAcc")vf.fromAcc=name;
+ else if(t==="toAcc")vf.toAcc=name;
+ else{const m=t.match(/^(add|part|line|split)-(\d+)$/);
+  if(m){const arr={add:vf.addLines,part:vf.parts,line:vf.lines,split:vf.splitLines}[m[1]];
+   if(arr&&arr[+m[2]])arr[+m[2]].ledger=name}}
+ if(window.vfDirty)vfDirty()}
+function vfUnknowns(){
+ if(!vf)return[];
+ const out=[];
+ for(const x of vfTargets()){
+  const el=document.querySelector(`[data-target="${x.target}"]`);
+  const v=String((el&&el.value!==undefined?el.value:vfValue(x.target))||"").trim();
+  if(!v)continue;
+  const pool=x.kind==="cashbank"?bankLedgers():Object.keys(S.ledgers||{});
+  if(!exactName(v,pool))out.push({...x,value:v,pool})}
+ return out}
+function waitLedgerForm(name){
+ return new Promise(resolve=>{
+  const t0=Date.now();
+  const iv=setInterval(()=>{
+   if(S.ledgers[name]){clearInterval(iv);resolve(true)}
+   else if(!$("modal").innerHTML||Date.now()-t0>120000){clearInterval(iv);resolve(!!S.ledgers[name])}
+  },150)})}
+async function resolveVoucherUnknowns(){
+ for(let guard=0;guard<25;guard++){
+  const unk=vfUnknowns();if(!unk.length)return true;
+  const u=unk[0];vfSet(u.target,u.value);
+  const r=await ask(u.value,{pool:u.pool,
+   context:u.kind==="cashbank"?"Account must be Cash or a Bank ledger. Use a similar bank ledger, or create it as a new bank ledger."
+    :"This ledger is not in Masters. Use a similar ledger, or create it as a new ledger. Cancel creates nothing."});
+  if(r.action==="cancel"){
+   renderVoucherForm();
+   setTimeout(()=>{const el=document.querySelector(`[data-target="${u.target}"]`);
+    if(el){el.focus();el.select&&el.select()}},50);
+   return false}
+  if(r.action==="use"){vfSet(u.target,r.name);renderVoucherForm();continue}
+  /* Create: existing Ledger Creation form (group/opening), prefilled.
+     Cancelling that form also creates nothing and stops the save. */
+  if(window.openCreate46)openCreate46("ledger",{target:u.target,fromEntry:true,
+   prefill:u.value,group:u.kind==="cashbank"?"Bank Accounts":undefined});
+  else{applyCreates([{name:u.value,parent:u.kind==="cashbank"?"Bank Accounts":"Suspense A/c"}]);save()}
+  const made=await waitLedgerForm(u.value);
+  if(!made){renderVoucherForm();
+   setTimeout(()=>{const el=document.querySelector(`[data-target="${u.target}"]`);
+    if(el){el.focus();el.select&&el.select()}},50);
+   return false}
+  if(!exactName(vfValue(u.target)))vfSet(u.target,u.value);
+  renderVoucherForm()}
+ return false}
+let ulBusy=false;
+const _ulAccept=vfAccept;
+vfAccept=async function(){
+ if(ulBusy)return;
+ if(!vfUnknowns().length){_ulAccept();return}
+ ulBusy=true;
+ try{if(await resolveVoucherUnknowns())_ulAccept()}finally{ulBusy=false}};
+const _ulSave=saveVoucher;
+saveVoucher=async function(){
+ if(ulBusy){_ulSave();return}
+ const unk=vf?vfUnknowns():[];
+ /* internal generated ledgers (e.g. Round Off) also never auto-create */
+ let entryUnk=[];
+ try{if(vf&&!unk.length)entryUnk=[...new Set(vfBuildEntries().entries
+   .map(e=>e.ledger).filter(n=>n&&!exactName(n)))]}catch(e){}
+ if(!unk.length&&!entryUnk.length){_ulSave();return}
+ ulBusy=true;
+ try{
+  if(unk.length&&!(await resolveVoucherUnknowns()))return;
+  if(entryUnk.length){
+   const d=await decideUnknowns(entryUnk,
+    n=>n==="Round Off"?"Indirect Expenses":"Suspense A/c",
+    "This ledger is not in Masters. Use a similar ledger, or create it as a new ledger. Cancel creates nothing.");
+   if(!d)return;
+   /* map internal names onto the voucher fields where they appear */
+   for(const old in d.map)for(const x of vfTargets())
+    if(String(vfValue(x.target)).trim()===old)vfSet(x.target,d.map[old]);
+   applyCreates(d.creates);save();renderVoucherForm()}
+  _ulSave();
+ }finally{ulBusy=false}};
+/* Enter on a ledger field with a non-exact name: warn before resolving
+   to a similar ledger (Top Pay Oppo must not silently open Cardless EMI) */
+const _ulFieldKey=vfFieldKey;
+vfFieldKey=function(e,el){
+ if(e.key==="Enter"&&view==="voucher"&&vf&&el&&el.dataset&&el.dataset.target
+    &&el.value&&el.value.trim()&&!/^item-\d+$/.test(el.dataset.target)){
+  const target=el.dataset.target,typed=el.value.trim();
+  const kind=(["Receipt","Payment","Contra"].includes(vf.type)&&vf.mode==="single"
+    &&["accountLedger","fromAcc","toAcc"].includes(target))?"cashbank":"ledger";
+  const pool=kind==="cashbank"?bankLedgers():Object.keys(S.ledgers||{});
+  const navigated=vfPickState&&vfPickState.target===target&&(vfPickState.sel||0)>0
+    &&(vfPickState.list||[])[vfPickState.sel];
+  if(!exactName(typed,pool)&&!navigated){
+   e.preventDefault();e.stopPropagation();
+   if(window.vfSyncDom)vfSyncDom();
+   vfSet(target,typed);
+   (async()=>{
+    if(await resolveVoucherUnknowns()){
+     renderVoucherForm();
+     setTimeout(()=>{
+      const cur=document.querySelector(`[data-target="${target}"]`);
+      const fields=[...document.querySelectorAll(".vch-body .vf-field,[data-narr]")];
+      const ix=fields.indexOf(cur);
+      const nxt=fields[ix+1]||document.querySelector("[data-narr]");
+      if(nxt){nxt.focus();nxt.select&&nxt.select()}},60)}
+   })();
+   return}}
+ _ulFieldKey(e,el)};
+
+/* ---------- Day-End Sync post ---------- */
+let ulSyncMap=null;
+const _ulSyncPlan=syncPlan;
+syncPlan=function(x,all){
+ const p=_ulSyncPlan(x,all);
+ if(ulSyncMap&&p){
+  for(const e of p.entries||[])if(ulSyncMap[e.ledger])e.ledger=ulSyncMap[e.ledger];
+  if(ulSyncMap[p.party])p.party=ulSyncMap[p.party];
+  p.drL=(p.entries||[]).filter(e=>e.amount<0).map(e=>e.ledger).join(", ")||"—";
+  p.crL=(p.entries||[]).filter(e=>e.amount>0).map(e=>e.ledger).join(", ")||"—";
+  p.flags=(p.flags||[]).filter(f=>!Object.keys(ulSyncMap).some(o=>f.includes(o)))}
+ return p};
+const _ulSyncAccept=syncAccept;
+syncAccept=async function(){
+ if(!syncRows||!syncRows.length){_ulSyncAccept();return}
+ const plans=syncRows.map(x=>syncPlan(x,syncRows));
+ const unknown=[...new Set(plans.flatMap(p=>(p.entries||[]).map(e=>e.ledger))
+   .filter(n=>n&&!exactName(n)))];
+ if(!unknown.length){_ulSyncAccept();return}
+ if(!confirm("Post "+syncRows.length+" vouchers into "+company+"?"))return;
+ const parentFor=n=>{for(const p of plans){
+   const e=(p.entries||[]).find(e=>e.ledger===n);
+   if(e)return syncParent(n,p)}return "Suspense A/c"};
+ const d=await decideUnknowns(unknown,parentFor,
+  "Day-End Sync: this ledger is not in Masters. Use a similar ledger, or create it as a new ledger. Cancel posts nothing and creates nothing.");
+ if(!d){toast("Day-End Sync cancelled — nothing posted, no ledger created");return}
+ applyCreates(d.creates);save();
+ ulSyncMap=d.map;
+ const oldConfirm=window.confirm;window.confirm=()=>true;
+ try{await _ulSyncAccept()}finally{window.confirm=oldConfirm;ulSyncMap=null}};
+
+/* ---------- Tally XML import ---------- */
+let ulXmlMap=null;
+const _ulImportChunk=importChunk;
+importChunk=function(c,total,existing){
+ if(ulXmlMap)for(const old in ulXmlMap)
+  c=c.split(">"+old+"<").join(">"+ulXmlMap[old]+"<");
+ return _ulImportChunk(c,total,existing)};
+const _ulStartImport=startImport;
+startImport=async function(){
+ const files=[...$("impFiles").files];
+ if(!files.length){_ulStartImport();return}
+ const defined=new Set(),used=new Set();
+ for(const f of files){
+  let text;try{text=decodeXML(await f.arrayBuffer())}catch(e){continue}
+  for(const chunk of text.split(/<TALLYMESSAGE[\s>]/)){
+   if(/<LEDGER[\s>]/.test(chunk)&&!/<VOUCHER[\s>]/.test(chunk)){
+    const n=attr(chunk,"NAME")||tag(chunk,"NAME");
+    if(n)defined.add((brandShopLedgerAlias(n)||n).toLowerCase())}}
+  for(const m of text.matchAll(/<(?:LEDGERNAME|PARTYLEDGERNAME)>([\s\S]*?)<\/(?:LEDGERNAME|PARTYLEDGERNAME)>/g)){
+   const raw=unesc(m[1]);if(!raw)continue;
+   used.add(brandShopLedgerAlias(raw)||raw)}}
+ const unknown=[...used].filter(n=>!exactName(n)&&!defined.has(n.toLowerCase()));
+ if(!unknown.length){_ulStartImport();return}
+ const d=await decideUnknowns(unknown,()=>"Suspense A/c",
+  "XML import: this voucher ledger is not in Masters and not defined in the import file. Use a similar ledger, or create it as a new ledger. Cancel imports nothing and creates nothing.");
+ if(!d){const p=$("impProg");if(p)p.innerHTML='<p class="warn">Import cancelled — nothing imported, no ledger created.</p>';return}
+ applyCreates(d.creates);save();
+ ulXmlMap=d.map;
+ try{await _ulStartImport()}finally{ulXmlMap=null}};
+
+/* ---------- JSON exchange import ---------- */
+importJSONExchange=async function(input){
+ if(onlineViewBlock()){input.value="";return}
+ const f=input.files[0];if(!f)return;
+ try{
+  const d=JSON.parse(await f.text());
+  if(!d.ledgers)throw new Error("not a Sheba JSON exchange file");
+  if(!confirm("Import JSON into "+company+"? Existing masters update, duplicate vouchers skip.")){input.value="";return}
+  const inFile=new Set(Object.keys(d.ledgers).map(n=>n.toLowerCase()));
+  const unknown=[...new Set((d.vouchers||[]).flatMap(v=>
+    [...(v.entries||[]).map(e=>e.ledger),v.party].filter(Boolean)))]
+   .filter(n=>!exactName(n)&&!inFile.has(String(n).toLowerCase()));
+  let map={};
+  if(unknown.length){
+   const dec=await decideUnknowns(unknown,()=>"Suspense A/c",
+    "JSON import: this voucher ledger is not in Masters and not in the import file. Use a similar ledger, or create it as a new ledger. Cancel imports nothing and creates nothing.");
+   if(!dec){toast("JSON import cancelled — nothing imported, no ledger created");input.value="";return}
+   map=dec.map;applyCreates(dec.creates)}
+  for(const v of d.vouchers||[]){
+   for(const e of v.entries||[])if(map[e.ledger])e.ledger=map[e.ledger];
+   if(map[v.party])v.party=map[v.party]}
+  Object.assign(S.groups,d.groups||{});Object.assign(S.ledgers,d.ledgers||{});
+  Object.assign(S.stock,d.stock||{});
+  const seen=new Set(S.vouchers.map(voucherKey));let added=0,dup=0;
+  for(const v of(d.vouchers||[])){if(seen.has(voucherKey(v))){dup++;continue}
+   v.id="json-"+(++S.seq)+"-"+Math.random().toString(36).slice(2,7);
+   S.vouchers.push(v);added++}
+  audit("Import JSON",added+" vouchers, "+dup+" duplicates");save();go("trial");
+  alert("JSON import complete: "+added+" vouchers added, "+dup+" duplicates skipped.");
+ }catch(e){alert("Could not import JSON: "+e.message)}
+ input.value=""};
+
+/* ---------- Ledgers CSV import ---------- */
+importLedgersCSV=async function(input){
+ if(onlineViewBlock()){input.value="";return}
+ const f=input.files[0];if(!f)return;
+ try{
+  const rows=(await f.text()).split(/\r?\n/).filter(r=>r.trim());
+  const parsed=[];
+  for(let i=1;i<rows.length;i++){const c=splitCSVLine(rows[i]);
+   if(c[0])parsed.push({name:c[0].trim(),parent:c[1]||"Sundry Debtors",opening:num(c[2])})}
+  const fresh=parsed.filter(p=>!exactName(p.name));
+  const upd=parsed.length-fresh.length;
+  const simNotes=fresh.map(p=>{const s=similar(p.name)[0];
+   return s&&s.score>=70?esc(p.name)+" ~ "+esc(s.name)+" ("+s.score+"%)":null}).filter(Boolean);
+  const ok=await new Promise(resolve=>{
+   ulState={name:"",resolve:r=>resolve(r.action==="create"),sim:[],opts:{}};
+   openModal(`<div class="ulbox"><div class="ulhead"><div class="smart">Smart check</div>
+    <h2>Import Ledgers CSV</h2><div style="opacity:.85;font-size:13px">New ledgers are created only if you confirm. Cancel creates nothing.</div></div>
+    <div class="ulbody"><p><b>${fresh.length}</b> new ledger(s) will be created, <b>${upd}</b> existing ledger(s) will be updated.</p>
+    ${fresh.length?`<p class="muted" style="max-height:140px;overflow:auto">${fresh.slice(0,40).map(p=>esc(p.name)).join("<br>")}${fresh.length>40?"<br>…":""}</p>`:""}
+    ${simNotes.length?`<p style="color:#b45309"><b>Similar to existing:</b><br>${simNotes.join("<br>")}</p>`:""}
+    </div><div class="ulfoot"><button class="btn2" onclick="ulCancel()">Cancel (Esc)</button>
+    <button class="btn ulcreate" onclick="ulCreate()">Create / Import (Enter)</button></div></div>`)});
+  if(!ok){toast("CSV import cancelled — no ledger created");input.value="";return}
+  for(const p of parsed)S.ledgers[p.name]={name:p.name,parent:p.parent,opening:p.opening};
+  audit("Import Ledgers CSV",parsed.length+" ledgers");save();openLedgerSearch();
+  toast(parsed.length+" ledgers imported.");
+ }catch(e){alert("Could not import CSV: "+e.message)}
+ input.value=""};
+})();
+
 </script>
