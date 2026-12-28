@@ -268,6 +268,15 @@ body{font-size:13.5px;background:#fff}
 .dalempty{padding:26px;text-align:center;color:#7a8a99;font-size:17px}
 .dalfoot{background:#0b2239;color:#b9d2e8;display:flex;gap:26px;justify-content:center;flex-wrap:wrap;padding:14px 18px;font-size:15px}
 .dalfoot b{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:8px;padding:3px 14px;margin-right:8px;font-size:14px}
+/* premium Master Creation / Alteration list (approved demo, no top pill) */
+.mastacts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin:-6px 0 10px}
+.mastacts button{background:#e7f0f8;color:#10406e;border:1px solid #c3d5e2;border-radius:999px;
+ font-size:14px;font-weight:700;padding:6px 16px;cursor:pointer}
+.mastacts button:hover{background:#fdeec0}
+.mastsec{font-size:16px;font-weight:800;color:#0b2c4d;letter-spacing:.04em;
+ text-transform:uppercase;padding:14px 20px 4px}
+.mastsec:first-child{padding-top:6px}
+
 @media(max-width:640px){.dalbody{padding:14px 14px 4px}.daltitle{font-size:24px}.dalrow{font-size:17px}.dalhead .co{font-size:19px}.dalsearch input{font-size:20px}}
 
 .popbar b{color:#2f6fb2}
@@ -770,7 +779,7 @@ function viewGateway(){const sel=gwSelectable();if(!sel.includes(gwSel))gwSel=se
   <p class="row mt"><button class="btn" onclick="go('import')">Import Tally XML</button><button class="btn2" onclick="loadDemo()">Load Demo Data</button></p>`:""}
   ${tryNowTile()}
   <p class="muted" style="margin-top:10px">${backupStatusText()}</p>
-  <p class="muted noprint" style="margin-top:14px">Keyboard: <b>D-A-L</b> Ledger • <b>D-I-M-I</b> Stock Item Analysis • <b>A-L-C</b> Ledger Creation • <b>I-I-C</b> Stock Item Creation • <b>I-I-A</b> Stock Item Alter • <b>A-G-A</b> Group Alter • <b>A-L-A</b> Ledger Alter • <b>Alt+C</b> Create in entry • <b>↑↓ + Enter</b> menu • <b>Alt+F</b> Find • <b>Alt+G</b> Go To</p>
+  <p class="muted noprint" style="margin-top:14px">Keyboard: <b>D-A-L</b> Ledger • <b>D-I-M-I</b> Stock Item Analysis • <b>A-L-C</b> Ledger Creation • <b>I-I-C</b> Master Creation • <b>I-I-A</b> Master Alteration • <b>A-G-A</b> Group Alter • <b>A-L-A</b> Ledger Alter • <b>Alt+C</b> Create in entry • <b>↑↓ + Enter</b> menu • <b>Alt+F</b> Find • <b>Alt+G</b> Go To</p>
  </div>
  <div class="gwpanel"><div class="gwh">Gateway of Sanguine Accounting</div><div class="gwbody">
  ${GW_ITEMS.map((it,i)=>it.sec?`<div class="sec">${it.sec}</div>`:`<div class="gwitem${i===gwSel?" sel":""}" data-i="${i}" onmouseenter="gwSel=${i};renderGwSel()" onclick="gwActivate(${i})">${it.label}${it.hk?`<span class="hk">${it.hk}</span>`:""}</div>`).join("")}
@@ -781,7 +790,7 @@ function createMenu(){openModal(`<h2>Create</h2>
  ${[["Ledger","ledgerForm()"],["Group","groupForm()"],["Stock Item","stockForm()"],["Voucher (F4–F9)","openVoucherDirect()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function alterMenu(){openModal(`<h2>Alter</h2>
- ${[["Accounts Ledger Alter (A-L-A)","openLedgerAlter()"],["Accounts Group Alter (A-G-A)","go('groupalter')"],["Stock Item Alter (I-I-A)","go('stockalter')"],["Chart of Accounts (D-A-L)","openLedgerSearch()"]]
+ ${[["Accounts Ledger Alter (A-L-A)","openLedgerAlter()"],["Accounts Group Alter (A-G-A)","go('groupalter')"],["Master Alteration (I-I-A)","openMasterList('alter')"],["Chart of Accounts (D-A-L)","openLedgerSearch()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)}
 function moreReports(){openModal(`<h2>Display More Reports</h2>
  ${[["Trial Balance (D-T)","go('trial')"],["Day Book (D-D)","openDayBook()"],["Cash / Bank Book (D-A-C)","cbSummary()"],["Group Summary","viewReportHub('group')"],["Sales Register","viewReportHub('salesreg')"],["Purchase Register","viewReportHub('purchasereg')"],["Outstanding / Due","go('outstanding')"],["Ageing Analysis","viewReportHub('ageing')"],["Cash Flow","viewReportHub('cashflow')"],["Funds Flow","viewReportHub('fundsflow')"],["Banking Activities","go('bankrec')"],["Stock Item Analysis (D-I-M-I)","viewStockAnalysis()"],["Ratio Analysis","go('ratio')"],["VAT Summary — Estimate","viewReportHub('vat')"],["TDS / VDS Summary — Estimate","viewReportHub('tds')"],["Smart Dashboard","go('dashboard')"],["Edit Log","go('editlog')"],["Verify Data","viewReportHub('verify')"]]
@@ -968,7 +977,7 @@ function shareMenu(){openModal(`<h2>Share (M)</h2>
 function helpModal(){openModal(`<h2>Help — Shortcuts (F1)</h2>
  <table><tr><th>Key</th><th>Action</th></tr>
  ${[["F2","Period / Date"],["F3","Company"],["F4–F9","Contra / Payment / Receipt / Journal / Sales / Purchase"],
- ["D-A-L","Ledger (Chart of Accounts)"],["D-A-C","Cash/Bank Book"],["D-I-M-I","Stock Item Analysis"],["A-L-C","Ledger Creation"],["I-I-C","Stock Item Creation"],["I-I-A","Stock Item Alter"],
+ ["D-A-L","Ledger (Chart of Accounts)"],["D-A-C","Cash/Bank Book"],["D-I-M-I","Stock Item Analysis"],["A-L-C","Ledger Creation"],["I-I-C","Master Creation"],["I-I-A","Master Alteration"],
  ["A-G-A","Accounts Group Alter"],["A-L-A","Accounts Ledger Alter"],["D-T / D-B / D-P / D-S / D-D","Trial Balance / Balance Sheet / Profit & Loss / Stock / Day Book"],
  ["Alt+F","Find in masters and transactions"],["Alt+G","Go To"],["Alt+K/Y/Z/O/E/M/P","Company / Data / Exchange / Import / Export / Share / Print"],
  ["↑ ↓ + Enter","Gateway menu navigation"],["Esc","Back / Gateway"]]
@@ -1953,7 +1962,7 @@ function viewStockAnalysis(name,from,to){
   <label>SEARCH ITEM<input id="stockPickQ" class="inp" style="width:320px" placeholder="Type stock item name…"
    value="${esc(stockPickQ)}" oninput="stockPickQ=this.value;clearTimeout(window._sq);window._sq=setTimeout(()=>viewStockAnalysis(''),250)"></label>
   <span class="muted">${shown.length.toLocaleString()} items shown</span></div>
-  ${names.length?"":'<p class="warn mt">No stock items yet. Import Tally vouchers with inventory details, or create items in Stock Item Alter (I-I-A).</p>'}
+  ${names.length?"":'<p class="warn mt">No stock items yet. Import Tally vouchers with inventory details, or create items from Master Creation.</p>'}
   <div class="tblwrap mt"><table><thead><tr><th style="width:44px">#</th><th>Stock Item</th><th>Group</th><th>Unit</th></tr></thead>
   <tbody>${shown.map((n,i)=>`<tr class="click" onclick="viewStockAnalysis('${jsArg(n)}')">
    <td class="muted">${i+1}</td><td><b>${esc(n)}</b></td>
@@ -2014,7 +2023,7 @@ function viewStockAnalysis(name,from,to){
  <tfoot><tr><th colspan="3">Closing (${t})</th><th class="r">${fmt(inQty)}</th><th class="r">${fmt(outQty)}</th>
  <th></th><th class="r">৳ ${fmt(runVal)}</th><th class="r">${fmt(runQty)}</th></tr></tfoot></table></div>
  ${rows.length>5000?'<p class="muted mt">Showing first 5,000 movements — narrow the date range. Totals cover the full range.</p>':""}
- <p class="row mt noprint"><button class="btn2" onclick="stockForm('${js}')">Alter Item (I-I-A)</button></p></div>`}
+ <p class="row mt noprint"><button class="btn2" onclick="stockForm('${js}')">Alter Item</button></p></div>`}
 function stockAnalysisShow(){const name=$("stockNameInp").value.trim(),f=$("stockFrom").value,t=$("stockTo").value;
  if(!name)return alert("Type or select a stock item.");
  if(!f||!t)return alert("Select both From Date and To Date.");
@@ -2023,7 +2032,7 @@ function stockAnalysisShow(){const name=$("stockNameInp").value.trim(),f=$("stoc
 function viewStockAlter(){
  const names=stockItemNames(),q=stockAlterQ.trim().toLowerCase();
  const shown=names.filter(n=>!q||n.toLowerCase().includes(q)).slice(0,1000);
- $("main").innerHTML=head("Stock Item Alter","I-I-A • "+names.length.toLocaleString()+" items • click an item to alter")+`
+ $("main").innerHTML=head("Stock Item Alter","Master Alteration • "+names.length.toLocaleString()+" items • click an item to alter")+`
  <div class="card"><div class="filterbar noprint">
  <label>SEARCH ITEM<input id="stockAlterQ" class="inp" style="width:320px" placeholder="Type stock item name…"
   value="${esc(stockAlterQ)}" oninput="stockAlterQ=this.value;clearTimeout(window._sa);window._sa=setTimeout(viewStockAlter,250)"></label>
@@ -3223,6 +3232,7 @@ const MODULES={
  godowns:{title:"Godowns",fields:["name","parent"],hint:"Warehouse / godown masters"},
  units:{title:"Units",fields:["name","symbol"],hint:"Pcs, Box, Kg…"},
  stockGroups:{title:"Stock Groups",fields:["name","parent"],hint:"Brand / category groups for stock"},
+ stockCategories:{title:"Stock Categories",fields:["name","parent"],hint:"Parallel classification for stock items"},
  currencies:{title:"Currencies",fields:["code","name","rateToBDT"],hint:"Multi-currency basics; voucher rate converts to BDT"},
  interest:{title:"Interest Calculation",fields:["ledger","ratePercent","from","to"],hint:"Simple interest on ledger balance for the period"},
  epayments:{title:"E-Payments",fields:["date","method","party","amount","reference","status"],hint:"Bkash / Nagad / Bank transfer / Card list"}};
@@ -3450,6 +3460,76 @@ function openLedgerSearch(){chartMode="search";dalSel=0;
  </div></div>`;
  dalRender();
  [0,60,200].forEach(ms=>setTimeout(()=>{const q=$("dalQ");if(q&&document.activeElement!==q)q.focus()},ms))}
+/* ---------- premium Master Creation / Alteration (Afia approved demo
+   2026-12-28; no I-I-C / I-I-A pill on top, as she asked) ---------- */
+let mastMode="create",mastSel=0,mastShown=[],mastMore=false;
+const MAST_BASE=[
+ ["group","Group","Accounting Masters"],["ledger","Ledger","Accounting Masters"],
+ ["currency","Currency","Accounting Masters"],["voucherType","Voucher Type","Accounting Masters"],
+ ["stockGroup","Stock Group","Inventory Masters"],["stockCategory","Stock Category","Inventory Masters"],
+ ["stockItem","Stock Item","Inventory Masters"],["unit","Unit","Inventory Masters"],
+ ["location","Location","Inventory Masters"]];
+const MAST_EXTRA=[
+ ["costCentre","Cost Centre","Other Masters"],["costCategory","Cost Category","Other Masters"],
+ ["priceList","Price List","Other Masters"],["budget","Budget","Other Masters"],
+ ["scenario","Scenario","Other Masters"]];
+function mastItems(){return mastMore?MAST_BASE.concat(MAST_EXTRA):MAST_BASE.slice()}
+function mastRender(){const box=$("mastRows");if(!box)return;
+ const q=(($("mastQ")||{}).value||"").trim().toLowerCase();
+ const all=mastItems();
+ const rows=all.filter(r=>!q||r[1].toLowerCase().includes(q));
+ mastShown=rows.map(r=>r[0]);
+ if(mastSel>=mastShown.length)mastSel=Math.max(0,mastShown.length-1);
+ const cnt=$("mastCount");
+ if(cnt)cnt.textContent=q?rows.length+" of "+all.length+" masters":all.length+" masters";
+ const more=$("mastMoreBtn");if(more)more.textContent=mastMore?"Show Less":"Show More";
+ let html="",lastSec="",flat=-1;
+ for(const r of rows){flat++;
+  if(r[2]!==lastSec){lastSec=r[2];html+=`<div class="mastsec">${esc(r[2])}</div>`}
+  html+=`<div class="dalrow${flat===mastSel?" sel":""}" data-mast="${r[0]}" onclick="mastSel=${flat};mastOpen()"><span>${esc(r[1])}</span>${flat===mastSel?'<span class="grp"></span><span class="dalenter">Enter</span>':""}</div>`}
+ box.innerHTML=html||'<div class="dalempty">No master found.</div>';
+ const sel=box.querySelector(".dalrow.sel");if(sel)sel.scrollIntoView({block:"nearest"})}
+function mastOpen(){const id=mastShown[mastSel];if(!id)return;
+ const create=mastMode==="create";closeModal();
+ if(id==="group")return create?groupForm():go("groupalter");
+ if(id==="ledger")return create?ledgerForm():openLedgerAlter();
+ if(id==="stockItem")return create
+   ?(window.openCreate46?window.openCreate46("item",{}):stockForm())
+   :go("stockalter");
+ const mod={currency:"currencies",voucherType:"voucherTypes",stockGroup:"stockGroups",
+  stockCategory:"stockCategories",unit:"units",location:"godowns",
+  costCentre:"costCentres",costCategory:"costCategories",priceList:"priceLists",
+  budget:"budgets",scenario:"scenarios"}[id];
+ if(mod)viewModule(mod)}
+function mastKey(e){e.stopPropagation();
+ if(e.key==="Escape"){e.preventDefault();const q=$("mastQ");
+  if(q&&q.value){q.value="";mastSel=0;mastRender();q.focus()}else closeModal();return}
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
+  mastSel=Math.min(Math.max(mastSel+(e.key==="ArrowDown"?1:-1),0),Math.max(0,mastShown.length-1));
+  mastRender();return}
+ if(e.key==="Enter"){e.preventDefault();mastOpen()}}
+function openMasterList(mode){mastMode=mode==="alter"?"alter":"create";
+ mastSel=0;mastMore=false;
+ const[st,cls]=dalStatus();
+ const logo=document.querySelector(".logo img");
+ const title=mastMode==="create"?"Master Creation":"Master Alteration";
+ $("modal").innerHTML=`<div class="modal dalwrap" onclick="if(event.target===this)closeModal()"><div class="box dalbox">
+ <div class="dalhead">${logo?`<img src="${logo.src}" alt="">`:""}<div><div class="co">${esc(company)}</div>
+ <div class="sub">One Accounts • ${esc(st)}</div></div>
+ <span class="dalbadge ${cls}">● ${esc(st)}</span></div>
+ <div class="dalbody"><div class="daltitle">${title}</div>
+ <div class="dalsearch"><span class="mag">⌕</span><input id="mastQ" autocomplete="off" placeholder="Type master name…"
+  oninput="mastSel=0;mastRender()" onkeydown="mastKey(event)"><span class="cnt" id="mastCount"></span></div>
+ <div class="mastacts"><button onclick="companyModal()">Change Company</button>${
+  mastMode==="alter"?'<button onclick="mastMore=true;mastRender()">Expand All</button>':""}
+ <button id="mastMoreBtn" onclick="mastMore=!mastMore;mastSel=0;mastRender()">Show More</button></div>
+ <div class="dallisthead">List of Masters</div>
+ <div class="dalrows" id="mastRows"></div></div>
+ <div class="dalfoot"><span><b>Up / Down</b>Select</span><span><b>Enter</b>${mastMode==="create"?"Create":"Open"}</span><span><b>Esc</b>Quit</span></div>
+ </div></div>`;
+ mastRender();
+ [0,60,200].forEach(ms=>setTimeout(()=>{const q=$("mastQ");if(q&&document.activeElement!==q)q.focus()},ms))}
+window.openMasterList=openMasterList;
 function openVoucherDirect(){const ok=["Contra","Payment","Receipt","Journal","Sales","Purchase","Credit Note","Debit Note"];
  let t="Contra";try{const last=localStorage.getItem("sap-last-vch-type");if(ok.includes(last))t=last}catch(e){}
  voucherForm(t)}
@@ -3477,14 +3557,14 @@ document.addEventListener("keydown",e=>{
  e.preventDefault();q.focus();chartFilter.q+=e.key;q.value=chartFilter.q;chartSel=0;renderChartRows()},true);
 const SEQ_ACTIONS={"S":()=>go("stock"),"DAL":()=>openLedgerSearch(),
  "DT":()=>go("trial"),"DB":()=>go("bs"),"DP":()=>go("pl"),"DS":()=>go("stock"),
- "DD":()=>openDayBook(),"DIMI":()=>viewStockAnalysis(),"IIA":()=>go("stockalter"),
+ "DD":()=>openDayBook(),"DIMI":()=>viewStockAnalysis(),"IIA":()=>openMasterList("alter"),
  "AGA":()=>go("groupalter"),"ALA":()=>openLedgerAlter(),"V":()=>openVoucherDirect()};
 const SEQ_HINTS={"D":"<b>Display</b> › press <b>A</b> Account Books &nbsp;•&nbsp; <b>I</b> Inventory Books &nbsp;•&nbsp; <b>T</b> Trial Balance &nbsp;•&nbsp; <b>B</b> Balance Sheet &nbsp;•&nbsp; <b>P</b> Profit &amp; Loss &nbsp;•&nbsp; <b>S</b> Stock &nbsp;•&nbsp; <b>D</b> Day Book &nbsp;•&nbsp; Esc cancel",
  "DA":"<b>Display › Account Books</b> › press <b>L</b> Ledger &nbsp;•&nbsp; Esc cancel",
  "DI":"<b>Display › Inventory Books</b> › press <b>M</b> Movement Analysis &nbsp;•&nbsp; Esc cancel",
  "DIM":"<b>Display › Inventory Books › Movement Analysis</b> › press <b>I</b> Stock Item Analysis &nbsp;•&nbsp; Esc cancel",
- "I":"<b>Inventory Info</b> › press <b>I</b> Stock Item &nbsp;•&nbsp; Esc cancel",
- "II":"<b>Inventory Info › Stock Item</b> › press <b>A</b> Alter &nbsp;•&nbsp; Esc cancel",
+ "I":"<b>Inventory Info</b> › press <b>I</b> Master &nbsp;•&nbsp; Esc cancel",
+ "II":"<b>Inventory Info › Master</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel",
  "A":"<b>Accounts Info</b> › press <b>G</b> Group &nbsp;•&nbsp; <b>L</b> Ledger &nbsp;•&nbsp; Esc cancel",
  "AG":"<b>Accounts Info › Group</b> › press <b>A</b> Alter &nbsp;•&nbsp; Esc cancel",
  "AL":"<b>Accounts Info › Ledger</b> › press <b>A</b> Alter &nbsp;•&nbsp; Esc cancel"};
@@ -3513,7 +3593,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.4";
+const APP_VERSION="2.10.5";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5410,7 +5490,7 @@ const masterItems=()=>[['Ledger','ledgerForm()'],['Group','groupForm()'],['Stock
 createMenu=function(){openModal(`<h2>Create</h2><div style="columns:2">${masterItems().map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join('')}
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();openVoucherDirect()">Voucher (F4–F9)</button></p></div>`)};
 alterMenu=function(){openModal(`<h2>Alter</h2><div style="columns:2">
- ${[['Accounts Ledger Alter (A-L-A)','openLedgerAlter()'],['Accounts Group Alter (A-G-A)',"go('groupalter')"],['Stock Item Alter (I-I-A)',"go('stockalter')"],['Chart of Accounts (D-A-L)','openLedgerSearch()'],['Company Profile','companyProfileModal()'],['Unused Masters — Delete','unusedMastersModal()'],...masterItems().slice(3)]
+ ${[['Accounts Ledger Alter (A-L-A)','openLedgerAlter()'],['Accounts Group Alter (A-G-A)',"go('groupalter')"],['Master Alteration (I-I-A)',"openMasterList('alter')"],['Chart of Accounts (D-A-L)','openLedgerSearch()'],['Company Profile','companyProfileModal()'],['Unused Masters — Delete','unusedMastersModal()'],...masterItems().slice(3)]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join('')}</div>`)};
 window.unusedMastersModal=function(){const used=new Set(),usedItem=new Set();
  for(const v of S.vouchers){for(const e of v.entries)used.add(e.ledger);for(const i of(v.inventory||[]))usedItem.add(i.item)}
@@ -8035,17 +8115,17 @@ vfCreateMaster=function(){
  openCreate46(kind,{target,fromEntry:true,prefill})};
 /* Gateway sequences */
 SEQ_ACTIONS["ALC"]=()=>openCreate46("ledger",{});
-SEQ_ACTIONS["IIC"]=()=>openCreate46("item",{});
-SEQ_ACTIONS["IIA"]=()=>{go("stockalter");focus46("#stockAlterQ")};
+SEQ_ACTIONS["IIC"]=()=>openMasterList("create");
+SEQ_ACTIONS["IIA"]=()=>openMasterList("alter");
 SEQ_HINTS["A"]="<b>Accounts Info</b> › press <b>G</b> Group &nbsp;•&nbsp; <b>L</b> Ledger &nbsp;•&nbsp; Esc cancel";
 SEQ_HINTS["AL"]="<b>Accounts Info › Ledger</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel";
-SEQ_HINTS["I"]="<b>Inventory Info</b> › press <b>I</b> Stock Item &nbsp;•&nbsp; Esc cancel";
-SEQ_HINTS["II"]="<b>Inventory Info › Stock Item</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel";
+SEQ_HINTS["I"]="<b>Inventory Info</b> › press <b>I</b> Master &nbsp;•&nbsp; Esc cancel";
+SEQ_HINTS["II"]="<b>Inventory Info › Master</b> › press <b>C</b> Create &nbsp;•&nbsp; <b>A</b> Alter &nbsp;•&nbsp; Esc cancel";
 /* Create menu shows the shortcuts */
 const _createMenu46=createMenu;
 createMenu=function(){openModal(`<h2>Create</h2>
  ${[["Ledger (A-L-C)","openCreate46('ledger',{})"],["Group","groupForm()"],
-    ["Stock Item (I-I-C)","openCreate46('item',{})"],["Voucher (F4–F9)","openVoucherDirect()"]]
+    ["Stock Item","openCreate46('item',{})"],["Master Creation (I-I-C)","openMasterList('create')"],["Voucher (F4–F9)","openVoucherDirect()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}`)};
 window.openCreate46=openCreate46;
 /* Creation modal keys: Esc cancel-return, Ctrl+A accept, Enter next/accept.
