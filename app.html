@@ -622,14 +622,21 @@ function brandShopLedgerAlias(name){
   'sheba smartphone cafe realme':'Sheba Smartphone Cafe Realme',
   'sheba brand shop cafe realme teknaf':'Sheba Brand Shop Realme Teknaf',
   'sheba brand shop teknaf realme':'Sheba Brand Shop Realme Teknaf',
+  'sheba brand shop realme teknaf realme':'Sheba Brand Shop Realme Teknaf',
+  'sheba brand shop cafe realme teknaf realme':'Sheba Brand Shop Realme Teknaf',
   'sheba brand shop honor':'Sheba Brand Shop Cafe Honor',
   'ucbl sheba brand shop':'Ucbl Sheba Brand Shop Cafe',
   'dbbl sheba brand shop':'DBBL (Sheba Brand Shop)'};
  let target=exact[norm];
- if(!target){const m=norm.match(/^sheba brand shop(?: cafe)? (oppo|vivo|samsung|realme|xiaomi|honor)$/);
+ if(!target){/* Day-End retailer name may already end with the brand and Sales
+    appends it again: "Sheba Brand Shop Cafe Vivo" + Vivo. Collapse any
+    repeated brand suffix to the exact Masters ledger, no warning. */
+  const m=norm.match(/^sheba brand shop(?: cafe)? (oppo|vivo|samsung|realme|xiaomi|honor)(?: \1)*$/);
   if(m)target={'oppo':'Sheba Brand Shop _OPPO','vivo':'Sheba Brand Shop _vivo',
    'samsung':'Sheba Brand Shop_Samsung','realme':'Sheba Brand Shop_Realme',
-   'xiaomi':'Sheba Brand Shop_Xiaomi','honor':'Sheba Brand Shop Cafe Honor'}[m[1]]}
+   'xiaomi':'Sheba Brand Shop_Xiaomi','honor':'Sheba Brand Shop Cafe Honor'}[m[1]];
+  else{const sm=norm.match(/^sheba smartphone cafe (multi|realme)(?: \1)+$/);
+   if(sm)target=sm[1]==='multi'?'Sheba Smartphone Cafe Multi':'Sheba Smartphone Cafe Realme'}}
  if(!target)return null;
  for(const n in S.ledgers)if(n===target)return n;
  return target} /* exact Tally name even if ledger not created yet: sync/import/entry create ONLY this, never the variant */
@@ -3814,7 +3821,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.8";
+const APP_VERSION="2.12.9";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
