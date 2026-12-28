@@ -252,6 +252,40 @@ body{font-size:13.5px;background:#fff}
 .gwstrip .x{cursor:pointer;font-size:16px;line-height:1;padding:0 4px}
 @media(max-width:1100px){.topmenu{flex-wrap:wrap}.findbar{width:70%}}
 
+
+/* Company Creation (v2.10.3, Afia approved demo): TallyPrime-style layout, Apex colours */
+.box:has(>.coform){width:min(1180px,96vw);padding:0;border-radius:6px;max-height:94vh}
+.coform{font-size:14px;color:#10222e;background:#fff}
+.coform .cotop{background:#0b2f47;color:#fff;display:flex;align-items:center;gap:34px;padding:8px 16px;flex-wrap:wrap}
+.coform .cotop .brand{font-size:21px;font-weight:800;line-height:1.05}
+.coform .cotop .brand small{display:block;font-size:12px;font-weight:400;color:#bcd7ea}
+.coform .cotop .menu{font-weight:700;white-space:nowrap}
+.coform .cotitle{background:#0288c7;color:#fff;font-weight:800;font-size:16px;padding:7px 16px;display:flex;justify-content:space-between;align-items:center}
+.coform .cotitle .x{cursor:pointer;font-size:18px}
+.coform .cobody{display:grid;grid-template-columns:1fr 230px;min-height:520px}
+.coform .comain{padding:14px 18px}
+.coform .corail{background:#e3edf6;border-left:1px solid #c3d5e4;padding:12px}
+.coform .corail .fbtn2{background:#fff;border:1px solid #8fb0c9;padding:5px 10px;margin-bottom:8px;font-weight:700;color:#0b2f47}
+.coform .corail .fbtn2.dim{color:#7d97ab;font-weight:600}
+.coform .corow2{display:grid;grid-template-columns:170px 14px 1fr;align-items:center;gap:4px;padding:3.5px 0}
+.coform .corow2 input{border:1px solid #b9cdd9;padding:5px 8px;font-size:14px;width:100%;box-sizing:border-box;background:#fff}
+.coform .corow2 input:focus{background:#fff3c4;outline:1px solid #0288c7}
+.coform .cogrid{display:grid;grid-template-columns:1.15fr .85fr;gap:8px 48px;border-top:1px solid #9db8ca;padding-top:10px;margin-top:6px}
+.coform .coinfo{display:grid;grid-template-columns:1fr 14px auto;gap:4px;padding:6px 0;align-items:center}
+.coform .coinfo b{color:#0b2f47}
+.coform .coinfo input{border:1px solid transparent;padding:3px 6px;font-weight:800;color:#0b2f47;font-size:14px;background:transparent;width:150px}
+.coform .coinfo input:focus{background:#fff3c4;border-color:#0288c7;outline:none}
+.coform .cotype{display:flex;gap:14px;align-items:center}
+.coform .cotype button{border:1px solid #8fb0c9;background:#e8eff5;padding:7px 22px;font-weight:800;font-size:14px;cursor:pointer;border-radius:4px;color:#10222e}
+.coform .cotype button.on{background:#0288c7;color:#fff;border-color:#0288c7}
+.coform .cocurr{border-top:1px solid #9db8ca;margin-top:14px;padding-top:10px}
+.coform .cocurr .corow2{grid-template-columns:170px 14px 1fr}
+.coform .cobottom{background:#0b2f47;color:#fff;display:flex;justify-content:space-between;align-items:center;padding:8px 12px}
+.coform .cobottom button{border:0;cursor:pointer;font-weight:800;font-size:14px;padding:8px 26px}
+.coform .coquit{background:#fff;color:#0b2f47}
+.coform .coaccept{background:#0288c7;color:#fff;min-width:200px}
+.coform .coerr{color:#b00020;min-height:20px;font-weight:700;padding:4px 0}
+@media(max-width:900px){.coform .cobody{grid-template-columns:1fr}.coform .corail{display:none}.coform .cogrid{grid-template-columns:1fr}}
 </style><style>
 .prime-wrap{display:flex;gap:0;align-items:stretch}.prime-main{flex:1;padding:0!important;border:0!important;box-shadow:none!important;background:transparent}
 .prime-side{width:170px;background:#e5e7eb;display:flex;flex-direction:column}
@@ -3397,7 +3431,7 @@ loadCompany();
    available" + Update button dekhabe; Update na chaple purono version-ei
    cholbe (auto reload na, entry majhkhane noshto hobe na). Data
    IndexedDB-tei thake. Version check shudhu Tally repo Pages theke. */
-const APP_VERSION="2.10.2";
+const APP_VERSION="2.10.3";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3474,11 +3508,14 @@ function curDate(){return curDateVal}
 function sapCompanies(){let a=[];try{const p=JSON.parse(localStorage.getItem("sap-companies")||"null");
   if(Array.isArray(p))a=p}catch(e){}
  const out=[],seen=new Set(),codes=new Set();
- const add=(name,code)=>{name=String(name||"").trim();if(!name||seen.has(name))return;
+ const add=(name,code,profile)=>{name=String(name||"").trim();if(!name||seen.has(name))return;
   let cd=+code||0;if(!cd||codes.has(cd))cd=Math.max(99999,...codes)+1;
-  seen.add(name);codes.add(cd);out.push({name,code:cd})};
- add("Sheba Distribution",100000);add("Lohagara Office",100001);
- for(const c of a)if(c)add(c.name,c.code);
+  seen.add(name);codes.add(cd);const o={name,code:cd};
+  if(profile&&typeof profile==="object")o.profile=profile;out.push(o)};
+ const profOf=n=>{const c=a.find(x=>x&&String(x.name||"").trim()===n);return c?c.profile:undefined};
+ add("Sheba Distribution",100000,profOf("Sheba Distribution"));
+ add("Lohagara Office",100001,profOf("Lohagara Office"));
+ for(const c of a)if(c)add(c.name,c.code,c.profile);
  if(typeof company!=="undefined"&&company)add(company,0);
  try{const j=JSON.stringify(out);
   if(localStorage.getItem("sap-companies")!==j)localStorage.setItem("sap-companies",j)}catch(e){}
@@ -3586,52 +3623,127 @@ async function selectCompanyRow(i){const c=sapCompanies()[i];if(!c)return;
  await switchCompany(c.name)}
 /* window.prompt() does not work in the Windows (Electron) app - it silently
    returns nothing, so Create Company looked dead. Use an in-app form. */
-let _createCoShowroom=false;
-function createCompanyForm(showroom){_createCoShowroom=!!showroom;
- openModal(`<div class="prime" style="width:min(520px,96%)"><h2>${showroom?"Create Showroom Company":"Create Company"}</h2>
- <p class="muted">${showroom?"Example: Sheba Brand Shop _vivo<br>It will be saved as a separate online company: <b>Showroom: &lt;name&gt;</b>":"Each company has completely separate data."}</p>
- <label style="display:block;margin:12px 0 6px"><b>${showroom?"Showroom Name":"Company Name"}</b></label>
- <input id="newCoName" class="inp" style="width:100%;box-sizing:border-box" autocomplete="off"
-   placeholder="${showroom?"Sheba Brand Shop _vivo":"Company Name"}"
-   onkeydown="if(event.key==='Enter'){event.preventDefault();submitCreateCompany()}">
- <div id="newCoErr" style="color:#b00020;min-height:20px;margin-top:8px"></div>
- <p class="row mt" style="display:flex;gap:10px"><button class="btn" onclick="submitCreateCompany()">Create</button>
- <button class="btn2" onclick="companyModal()">Cancel</button></p></div>`);
- setTimeout(()=>{const el=$("newCoName");if(el)el.focus()},50)}
-function submitCreateCompany(){const el=$("newCoName"),raw=el?el.value.trim():"";
- const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;if(el)el.focus()};
+let _createCoShowroom=false,_coAlterIdx=-1,_coDraft=null;
+function coProfileFields(){return[["mailingName","Mailing Name","coMailing"],["address","Address","coAddress"],
+ ["address2","","coAddress2"],["district","District","coDistrict"],["country","Country","coCountry"],
+ ["mobile","Mobile","coMobile"],["email","E-mail","coEmail"],["website","Website","coWebsite"],
+ ["tin","TIN","coTin"],["vatBin","VAT / BIN","coVat"],["tradeLicence","Trade Licence No.","coTrade"]]}
+function coReadDraft(){const d={showroom:_createCoShowroom};
+ const n=$("newCoName");d.name=n?n.value:"";
+ for(const[k,,id]of coProfileFields()){const e=$(id);d[k]=e?e.value:""}
+ const f=$("coFinYear"),b=$("coBooksFrom");
+ d.finYear=f?f.value:"";d.booksFrom=b?b.value:"";return d}
+function coSetType(showroom){_coDraft=coReadDraft();_createCoShowroom=!!showroom;
+ _coDraft.showroom=_createCoShowroom;renderCompanyForm()}
+function companyFormHtml(alter){
+ const d=_coDraft||{},yr=new Date().getFullYear();
+ const val=(k,def)=>esc(d[k]!==undefined&&d[k]!==""?d[k]:(def||""));
+ const row=(label,id,v,ph)=>`<div class="corow2"><span>${label}</span><span>:</span>
+  <input id="${id}" autocomplete="off" value="${v}" placeholder="${ph||""}"
+   onkeydown="if(event.key==='Enter'){event.preventDefault();${alter?"submitAlterCompany()":"submitCreateCompany()"}}"></div>`;
+ return `<div class="coform">
+ <div class="cotop"><div class="brand">Sanguine<small>Accounting</small></div>
+  <span class="menu">K: Company</span><span class="menu">Y: Data</span><span class="menu">Z: Exchange</span>
+  <span class="menu">O: Import</span><span class="menu">E: Export</span><span class="menu">M: Share</span>
+  <span class="menu">P: Print</span><span class="menu">F1: Help</span></div>
+ <div class="cotitle"><span>${alter?"Company Alteration":"Company Creation"}</span>
+  <span class="x" onclick="companyModal()">&#10005;</span></div>
+ <div class="cobody"><div class="comain">
+  <div class="corow2"><span>Company Type</span><span>:</span><span class="cotype">
+   <button type="button" class="${_createCoShowroom?"":"on"}" onclick="coSetType(false)">Company</button>
+   <button type="button" class="${_createCoShowroom?"on":""}" onclick="coSetType(true)">Showroom Company</button>
+  </span></div>
+  ${_createCoShowroom?`<p class="muted" style="margin:4px 0 0 188px">Saved as a separate online company: <b>Showroom: &lt;name&gt;</b></p>`:""}
+  <div class="cogrid"><div>
+   ${row("Company Name","newCoName",val("name"),_createCoShowroom?"Sheba Brand Shop _vivo":"Company Name")}
+   ${coProfileFields().map(([k,label,id])=>row(label,id,
+     val(k,k==="district"?"Cox's Bazar":k==="country"?"Bangladesh":k==="mobile"?"+880":""))).join("")}
+  </div><div>
+   <div class="coinfo"><span>Financial year beginning from</span><span>:</span>
+    <input type="date" id="coFinYear" value="${val("finYear",yr+"-01-01")}"></div>
+   <div class="coinfo"><span>Books beginning from</span><span>:</span>
+    <input type="date" id="coBooksFrom" value="${val("booksFrom",yr+"-01-01")}"></div>
+   <div class="coinfo" style="margin-top:34px"><span>Online Accounts</span><span>:</span><b>2026 + current year</b></div>
+   <div class="coinfo"><span>Separate Company</span><span>:</span><b>Yes — never mixes</b></div>
+  </div></div>
+  <div class="cocurr">
+   <div class="corow2"><span>Base currency symbol</span><span>:</span><b>Tk</b></div>
+   <div class="corow2"><span>Formal name</span><span>:</span><b>BDT</b></div>
+   <div class="corow2"><span>Decimal places</span><span>:</span><b>2</b></div>
+   <div class="corow2"><span>Amount format</span><span>:</span><b>1,00,000.00</b></div>
+  </div>
+  <div id="newCoErr" class="coerr"></div>
+ </div>
+ <div class="corail"><div class="fbtn2">F2: Period</div><div class="fbtn2">F3: Company</div>
+  <div style="height:26px"></div>
+  ${["F4","F5","F6","F7","F8","F9","F10"].map(f=>`<div class="fbtn2 dim">${f}</div>`).join("")}
+  <div style="height:44px"></div><div class="fbtn2">R: Group Company</div></div>
+ </div>
+ <div class="cobottom"><button class="coquit" onclick="companyModal()">Q: Quit</button>
+  <button class="coaccept" onclick="${alter?"submitAlterCompany()":"submitCreateCompany()"}">A: Accept</button>
+  <span style="font-weight:700">F12: Configure</span></div>
+ </div>`}
+function renderCompanyForm(){openModal(companyFormHtml(_coAlterIdx>=0));
+ setTimeout(()=>{const el=$("newCoName");if(el){el.focus();
+  if(_coAlterIdx>=0&&el.select)el.select()}},50)}
+function createCompanyForm(showroom){_createCoShowroom=!!showroom;_coAlterIdx=-1;_coDraft=null;
+ renderCompanyForm()}
+function coDraftProfile(d){const p={type:d.showroom?"showroom":"company"};
+ for(const[k]of coProfileFields())p[k]=(d[k]||"").trim();
+ p.finYear=d.finYear||"";p.booksFrom=d.booksFrom||"";
+ p.currencySymbol="Tk";p.currencyFormal="BDT";p.decimalPlaces=2;return p}
+function coApplyProfileToState(profile){try{
+ if(typeof S!=="undefined"&&S&&typeof ensureSettings==="function"){
+  ensureSettings();S.settings.companyProfile=profile;
+  if(typeof save==="function")save()}}catch(e){}}
+async function submitCreateCompany(){const d=coReadDraft(),raw=(d.name||"").trim();
+ const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;
+  const el=$("newCoName");if(el)el.focus()};
  if(!raw)return err("Please type a name first.");
+ if(d.email&&d.email.trim()&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim()))
+  return err("Please check the E-mail address.");
  const name=_createCoShowroom?(/^Showroom:/i.test(raw)?raw:"Showroom: "+raw):raw;
  const list=sapCompanies();
  if(list.some(c=>c.name.toLowerCase()===name.toLowerCase()))return err("Company already exists: "+name);
  const code=Math.max(...list.map(c=>c.code||0),99999)+1;
- list.push({name,code});sapSaveCompanies(list);
+ const profile=coDraftProfile(d);
+ list.push({name,code,profile});sapSaveCompanies(list);
  companyOpen=true;localStorage.setItem("sap-company-open","1");
- switchCompany(name);toast("Company created: "+name)}
+ await switchCompany(name);coApplyProfileToState(profile);
+ toast("Company created: "+name)}
 function createShowroomCompany(){createCompanyForm(true)}
 function createCompany(){createCompanyForm(false)}
 function alterCompany(){const list=sapCompanies(),cur=list[coSel];if(!cur)return;
- openModal(`<div class="prime" style="width:min(520px,96%)"><h2>Alter Company</h2>
- <label style="display:block;margin:12px 0 6px"><b>Company Name</b></label>
- <input id="newCoName" class="inp" style="width:100%;box-sizing:border-box" autocomplete="off" value="${esc(cur.name)}"
-   onkeydown="if(event.key==='Enter'){event.preventDefault();submitAlterCompany()}">
- <div id="newCoErr" style="color:#b00020;min-height:20px;margin-top:8px"></div>
- <p class="row mt" style="display:flex;gap:10px"><button class="btn" onclick="submitAlterCompany()">Save</button>
- <button class="btn2" onclick="companyModal()">Cancel</button></p></div>`);
- setTimeout(()=>{const el=$("newCoName");if(el){el.focus();el.select&&el.select()}},50)}
-async function submitAlterCompany(){const list=sapCompanies(),cur=list[coSel];if(!cur)return;
- const el=$("newCoName"),name=el?el.value.trim():"";
- const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;if(el)el.focus()};
- if(!name)return err("Please type a name first.");
- if(name===cur.name)return companyModal();
- if(list.some(c=>c.name.toLowerCase()===name.toLowerCase()))return err("Company already exists: "+name);
- for(const suf of ["","::one-live","::one-live-prev","::online","::drive-view","::online-view"]){
-  const st=await idbGet(cur.name+suf);if(st)await idbSet(name+suf,st)}
- try{const m=oneAccountsMap();if(m[cur.name]){m[name]=m[cur.name];delete m[cur.name];
-  localStorage.setItem("sap-one-accounts-map",JSON.stringify(m))}}catch(e){}
- list[coSel]={...cur,name};sapSaveCompanies(list);
- if(company===cur.name){company=name;localStorage.setItem("sap-company",company)}
- companyOpen=true;localStorage.setItem("sap-company-open","1");closeModal();await loadCompany();toast("Company altered: "+name)}
+ _coAlterIdx=coSel;_createCoShowroom=/^Showroom:/i.test(cur.name);
+ let profile=cur.profile||{};
+ if(!cur.profile&&typeof S!=="undefined"&&S&&S.settings&&S.settings.companyProfile
+    &&typeof company!=="undefined"&&company===cur.name)profile=S.settings.companyProfile;
+ _coDraft={...profile,name:cur.name.replace(/^Showroom:\s*/i,"")};
+ renderCompanyForm()}
+async function submitAlterCompany(){const list=sapCompanies(),cur=list[_coAlterIdx>=0?_coAlterIdx:coSel];
+ if(!cur)return;
+ const d=coReadDraft(),raw=(d.name||"").trim();
+ const err=m=>{const e=$("newCoErr");if(e)e.textContent=m;
+  const el=$("newCoName");if(el)el.focus()};
+ if(!raw)return err("Please type a name first.");
+ if(d.email&&d.email.trim()&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim()))
+  return err("Please check the E-mail address.");
+ const name=_createCoShowroom?(/^Showroom:/i.test(raw)?raw:"Showroom: "+raw):raw;
+ if(list.some(c=>c!==cur&&c.name.toLowerCase()===name.toLowerCase()))
+  return err("Company already exists: "+name);
+ const profile=coDraftProfile(d);
+ if(name!==cur.name){
+  for(const suf of ["","::one-live","::one-live-prev","::online","::drive-view","::online-view"]){
+   const st=await idbGet(cur.name+suf);if(st)await idbSet(name+suf,st)}
+  try{const m=oneAccountsMap();if(m[cur.name]){m[name]=m[cur.name];delete m[cur.name];
+   localStorage.setItem("sap-one-accounts-map",JSON.stringify(m))}}catch(e){}}
+ const idx=list.indexOf(cur);list[idx]={...cur,name,profile};sapSaveCompanies(list);
+ const wasCurrent=typeof company!=="undefined"&&company===cur.name;
+ if(wasCurrent){company=name;localStorage.setItem("sap-company",company)}
+ companyOpen=true;localStorage.setItem("sap-company-open","1");
+ closeModal();await loadCompany();
+ if(wasCurrent)coApplyProfileToState(profile);
+ toast("Company altered: "+name)}
 function shutCompany(){companyOpen=false;localStorage.setItem("sap-company-open","0");
  vf=null;closeModal();go("gateway");toast("Company shut. Press F3 to select a company.")}
 const _switch22=switchCompany;switchCompany=async function(c){companyOpen=true;
