@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.1";
+const APP_VERSION="2.11.2";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11285,5 +11285,113 @@ document.addEventListener("keydown",function(e){
  const k=(e.key||"").toLowerCase();
  if(map[k]){e.preventDefault();e.stopPropagation();ledMonAction(map[k])}
 },true);
+})();
+</script>
+
+<script>
+/* ===== v2.11.2 voucher list right + compact voucher (Afia demo) =====
+   List of Ledger Accounts / Stock Items: hidden before typing, opens
+   on the right edge after typing (ArrowDown opens it too), closes on
+   choose / blank / Esc. Voucher text smaller so it fits, no scroll. */
+(function(){
+const st=document.createElement("style");st.textContent=`
+/* right-side list panel, full height like ERP9 */
+.selpanel{position:fixed!important;left:auto!important;right:0!important;top:96px!important;bottom:0!important;
+ width:290px!important;max-height:none!important;z-index:60;background:#dceef8!important;
+ border:0!important;border-left:1px solid #b9d2e2!important;box-shadow:-8px 0 24px rgba(11,58,92,.18)}
+.selpanel.open{display:flex!important}
+.selhead{background:#10406e!important;color:#fff;padding:4px 10px!important;font-size:12px!important;font-weight:700!important}
+.selacts{text-align:right;padding:3px 12px!important;line-height:1.6!important;font-size:11.5px!important}
+.selbody{flex:1;max-height:none!important;overflow:auto}
+.selrow{padding:1px 10px!important;font-size:12px!important;line-height:1.45;border:0!important;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.selrow.sel{background:#f2c14e!important}
+.selrow:hover{background:#f7d98a!important}
+.selpanel .selmore{color:#c0392b;font-size:11px;font-weight:700;padding:2px 10px}
+@media(max-width:900px){.selpanel{width:260px!important;top:120px!important}}
+/* compact voucher: small text, fits screen, no scroll */
+.vch-wrap{height:calc(100vh - 96px);min-height:0!important}
+.vch-main{height:100%;overflow:hidden}
+.vch-body{padding:6px 14px 8px!important;font-size:12px;overflow:hidden}
+.vch-row{margin:3px 0!important;gap:8px!important}
+.vch-lbl{width:140px!important;font-size:12px}
+.vch-body .inp{padding:1px 5px!important;font-size:12px;min-height:0!important}
+.vch-typeline{padding:3px 12px 1px!important;gap:8px!important;font-size:12px}
+.vch-typebar{width:190px!important;padding:1px 0!important;font-size:11.5px!important}
+.vch-datebox{font-size:11.5px!important;line-height:1.2!important}
+.curbal{font-size:11px!important}
+.vch-tbl,.demo-tbl{margin-top:5px!important;font-size:12px}
+.vch-tbl th,.demo-tbl th{padding:2px 6px!important;font-size:11.5px!important}
+.vch-tbl td,.demo-tbl td{padding:1px 6px!important;font-size:12px}
+.demo-tbl td.dc{padding:3px 2px 1px 6px!important}
+.demo-tbl .curbal{font-size:11px!important;margin:0 0 1px 4px!important}
+.demo-qty{font-size:11.5px!important;padding-bottom:2px!important}
+.vch-foot{padding-top:8px!important;gap:18px!important}
+.vch-narr{font-size:12px}
+.vch-narr textarea{height:24px!important;font-size:12px;padding:1px 5px}
+.vch-total{font-size:12.5px!important;padding:2px 8px!important}
+.vch-side .fbtn{padding:4px 8px!important;font-size:11.5px!important}
+.bottombar{font-size:11.5px!important;padding:1px 8px!important}
+.bottombar .cell{padding:2px 4px!important}
+@media print{.vch-side,.bottombar,.selpanel{display:none!important}.vch-wrap{height:auto}.vch-main{overflow:visible}}
+`;document.head.appendChild(st);
+
+function closePanel(){const p=document.getElementById("selPanel");
+ if(p){p.classList.remove("open");p.innerHTML=""}}
+/* typing marks the field; focus alone never opens the list */
+document.addEventListener("input",function(e){
+ const t=e.target;
+ if(t.classList&&t.classList.contains("vf-pick")){t.dataset.vfTyped212="1";
+  if(!t.value.trim())delete t.dataset.vfForce212}
+},true);
+const _pick212=vfPick;
+vfPick=function(el){
+ if(!el||!el.dataset||!el.dataset.target){_pick212(el);return}
+ const typed=el.dataset.vfTyped212==="1"||el.dataset.vfForce212==="1";
+ if(!typed||!el.value.trim()&&el.dataset.vfForce212!=="1"){
+  vfPickState={target:el.dataset.target,kind:el.dataset.kind,
+   q:el.value,sel:0,el,list:[]};
+  closePanel();return}
+ _pick212(el)};
+/* ArrowDown on a pick field opens the right list (ERP9 behaviour) */
+document.addEventListener("keydown",function(e){
+ const t=e.target;
+ if(e.key!=="ArrowDown"||!t.classList||!t.classList.contains("vf-pick"))return;
+ const p=document.getElementById("selPanel");
+ if(p&&p.classList.contains("open"))return; /* already open: move selection */
+ e.preventDefault();e.stopPropagation();
+ t.dataset.vfForce212="1";vfPick(t);
+},true);
+/* render: right panel with red more-counts, window follows selection */
+vfPickRender=function(){
+ const p=document.getElementById("selPanel");
+ if(!p||!vfPickState){closePanel();return}
+ if(!(vfPickState.q||"").trim()&&!(vfPickState.el&&vfPickState.el.dataset.vfForce212==="1")){
+  closePanel();return}
+ const list=vfPickList();vfPickState.list=list;
+ const kind=(typeof pickKind==="function"&&vfPickState.target)
+  ?pickKind(vfPickState.target):vfPickState.kind;
+ const q=(vfPickState.q||"").trim().toLowerCase();
+ let total=list.length;
+ try{const names=kind==="item"?stockItemNames()
+   :kind==="cashbank"?bankLedgers():Object.keys(S.ledgers);
+  total=q?names.filter(n=>n.toLowerCase().includes(q)).length:names.length}catch(e){}
+ const WIN=60;
+ let start=0;
+ if(!vfPickState.showAll&&list.length>WIN)
+  start=Math.max(0,Math.min(vfPickState.sel-30,list.length-WIN));
+ const shown=vfPickState.showAll?list:list.slice(start,start+WIN);
+ const above=start,below=Math.max(0,total-(start+shown.length));
+ p.classList.add("open");
+ p.innerHTML=`<div class="selhead">${kind==="item"?"List of Stock Items":"List of Ledger Accounts"}</div>
+ <div class="selacts"><div onmousedown="event.preventDefault();vfCreateMaster()">Create (Alt+C)</div>
+ <div onmousedown="event.preventDefault();vfPickState.showAll=true;vfPickRender()">Show More</div></div>
+ ${above?`<div class="selmore">↑ ... ${above} more</div>`:""}
+ <div class="selbody">${shown.map((n,j)=>{const i=start+j;
+   return `<div class="selrow ${i===vfPickState.sel?"sel":""}"
+   onmousedown="event.preventDefault();vfPickChoose(${i})">${esc(n)}</div>`}).join("")
+  ||'<div class="selrow">No match — Create</div>'}</div>
+ ${below?`<div class="selmore">${below} more ... ↓</div>`:""}`;
+ const sel=p.querySelector(".selrow.sel");
+ if(sel)sel.scrollIntoView({block:"nearest"})};
 })();
 </script>
