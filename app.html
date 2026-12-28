@@ -3668,7 +3668,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.11.3";
+const APP_VERSION="2.11.4";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5888,7 +5888,7 @@ viewDayBook=function(){
     </select>
     <button class="btn" style="padding:5px 13px" onclick="dbPrimeAction('add')">+ New Voucher</button>
    </span></div>
-  <div style="overflow:auto;max-height:calc(100vh - 265px)">
+  <div class="dbprime-scroll">
   <table><thead><tr><th>Date</th><th>Particulars</th><th>Vch Type</th><th>Vch No.</th>
    <th class="r">Debit Amount<small>Inwards Qty</small></th>
    <th class="r">Credit Amount<small>Outwards Qty</small></th></tr></thead>
@@ -11393,5 +11393,38 @@ vfPickRender=function(){
  ${below?`<div class="selmore">${below} more ... ↓</div>`:""}`;
  const sel=p.querySelector(".selrow.sel");
  if(sel)sel.scrollIntoView({block:"nearest"})};
+})();
+</script>
+
+<script>
+/* ===== v2.11.4 Day Book no duplicate outer rail + no page scroll
+   (Afia approved demo 2026-12-28): global aside F2: Date / F3: Company
+   hides in Day Book only (inner rail already has them), card full
+   width, whole page fits the screen; only the table scrolls inside. */
+(function(){
+const st=document.createElement('style');st.textContent=`
+body.db-full{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body.db-full .wrap{flex:1;min-height:0;grid-template-columns:1fr!important}
+body.db-full .side{display:none!important}
+body.db-full main{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+body.db-full .dbprime{flex:1;min-height:0;margin:8px 10px 0}
+body.db-full .dbprime-main{display:flex;flex-direction:column;min-height:0}
+body.db-full .dbprime-scroll{flex:1;min-height:0;overflow:auto}
+body.db-full .dbprime-scroll thead th{position:sticky;top:0;z-index:2}
+body.db-full .dbprime-rail{overflow:auto;min-height:0}
+body.db-full .dbprime-bar{flex:none;margin:0 10px 8px}
+@media print{body.db-full{display:block;height:auto;overflow:visible}
+body.db-full .dbprime{height:auto}body.db-full .dbprime-scroll{overflow:visible}}
+`;document.head.appendChild(st);
+function dbFullSync(){
+ const on=(typeof view!=="undefined"&&view==="daybook");
+ document.body.classList.toggle("db-full",on);
+ if(on){const a=document.querySelector(".side");if(a)a.style.display="none";
+  const w=document.querySelector(".wrap");if(w)w.style.gridTemplateColumns="1fr"}}
+const _rsDB=renderSide;
+renderSide=function(){dbFullSync();_rsDB();dbFullSync()};
+const _goDB=go;
+go=function(v,arg){_goDB(v,arg);dbFullSync()};
+dbFullSync();
 })();
 </script>
