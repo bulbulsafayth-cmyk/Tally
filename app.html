@@ -528,7 +528,7 @@ button,input,select,textarea{font-family:inherit}
 "use strict";
 const $=id=>document.getElementById(id), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=n=>{n=Math.round((+n||0)*100)/100;return n.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})};
-const today=()=>new Date().toISOString().slice(0,10);
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 let company=localStorage.getItem("sap-company")||"Sheba Distribution";
 let period=JSON.parse(localStorage.getItem("sap-period")||'{"from":"2026-01-01","to":"2026-12-31"}');
 let S=null, view="gateway";let ledgerOpen=false;
@@ -3812,7 +3812,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.5";
+const APP_VERSION="2.12.6";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -3971,7 +3971,12 @@ window.addEventListener("online",()=>checkForUpdate(false));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUpdate(false)});
 
 /* ===== v2.2.0 Prime EDU layout & F2-F12 (own branding, no Tally logo) ===== */
-let curDateVal=localStorage.getItem("sap-current-date")||today();
+/* v2.12.6 (Afia: current date stuck 24 Dec, today 28 Dec): a date set
+   with F2 on an earlier day must not stick forever. Current date is
+   today on open; an F2 change applies only for that same day. */
+let curDateVal=(localStorage.getItem("sap-current-date-set")===today()&&localStorage.getItem("sap-current-date"))||today();
+try{if(period&&period.to&&period.to<today()){period={from:period.from,to:today().slice(0,4)+"-12-31"};
+ localStorage.setItem("sap-period",JSON.stringify(period))}}catch(e){}
 let companyOpen=localStorage.getItem("sap-company-open")!=="0";
 function curDate(){return curDateVal}
 /* v2.10.1 heal (Afia: "lohagha to show korchena"): an old saved
@@ -4066,7 +4071,7 @@ function periodModal(){stripTitle("Change Current Date",company);
  ${popBar([["Q","Quit","closeModal()"],["A","Accept","acceptDate()"]])}</div>`);
  setTimeout(()=>{const el=$("curDateInp");if(el){el.focus();el.select&&el.select()}},50)}
 function acceptDate(){const v=$("curDateInp").value;if(v){curDateVal=v;
-  localStorage.setItem("sap-current-date",v)}
+  localStorage.setItem("sap-current-date",v);localStorage.setItem("sap-current-date-set",today())}
  period={from:$("pFrom").value||period.from,to:$("pTo").value||period.to};
  localStorage.setItem("sap-period",JSON.stringify(period));
  if(view==="daybook"){dbFilter.from=period.from;dbFilter.to=period.to}
