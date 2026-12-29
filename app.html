@@ -4104,7 +4104,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.19";
+const APP_VERSION="2.12.20";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13253,4 +13253,55 @@ window.__sapDraft={snapshot:dSnapshot,meaningful:dMeaningful,saveNow:dSaveNow,
  clear:dClear,fetchRemote:dFetchRemote,checkRestore:dCheckRestore,push:dPush};
 })();
 
+</script>
+
+<script>
+/* ===== v2.12.20 Esc always goes back to Gateway (Afia 29 Dec) =====
+   Root cause: screens opened directly (voucher view, ledger daily,
+   print invoice, report hub, module) never changed `view`, so it
+   stayed "gateway" and Esc opened the Quit popup instead of going
+   to the main menu; Gateway letter hotkeys (q/b/p/r) also stole
+   keys on those screens. Fix: every direct screen sets its own
+   view, Quit only opens on the real Gateway layout, and a final
+   Esc guard sends any stale-view screen to Gateway. Esc on the
+   real Gateway still opens Quit; modal/search/drill Esc handlers
+   registered earlier still run first. */
+(function(){
+const _viewVoucher20=viewVoucher;
+viewVoucher=function(id){_viewVoucher20(id);view="voucherview";ledgerOpen=false};
+const _ledgerStatement20=ledgerStatement;
+ledgerStatement=function(name,from,to){_ledgerStatement20(name,from,to);
+ if(ledgerOpen&&ledgerViewMode!=="monthly")view="ledgerdaily"};
+const _printInvoice20=printInvoice;
+printInvoice=function(id){_printInvoice20(id);view="printview";ledgerOpen=false};
+if(typeof printCheque==="function"){const _pc20=printCheque;
+ printCheque=function(){_pc20();view="printview";ledgerOpen=false}}
+if(typeof printDepositSlip==="function"){const _pd20=printDepositSlip;
+ printDepositSlip=function(){_pd20();view="printview";ledgerOpen=false}}
+const _viewModule20=viewModule;
+viewModule=function(key){_viewModule20(key);
+ if(typeof MODULES!=="undefined"&&MODULES[key]){view="module";ledgerOpen=false}};
+const _viewReportHub20=viewReportHub;
+viewReportHub=function(kind){_viewReportHub20(kind);view="report";ledgerOpen=false};
+const _viewUtilities20=viewUtilities;
+viewUtilities=function(){_viewUtilities20();view="utilities";ledgerOpen=false};
+/* Quit popup only on the real Gateway screen */
+const _quitDialog20=quitDialog;
+quitDialog=function(){
+ if(view==="gateway"&&!document.querySelector("#main .gwlayout")){go("gateway");return}
+ _quitDialog20()};
+/* Final Esc guard: stale view="gateway" but another screen showing
+   -> main menu, never Quit. Runs in capture after the specific
+   Esc handlers (modal, search clear, drill, stock, cashbank,
+   ledger monthly, voucher) which stopPropagation when they act. */
+document.addEventListener("keydown",e=>{
+ if(e.key!=="Escape"||e.repeat)return;
+ if(document.getElementById("modal").innerHTML)return;
+ if(typeof keySeq!=="undefined"&&keySeq)return;
+ if(view==="gateway"&&!document.querySelector("#main .gwlayout")){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  go("gateway")}
+},true);
+window.__sapEsc20={onGateway:()=>!!document.querySelector("#main .gwlayout")};
+})();
 </script>
