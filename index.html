@@ -4179,7 +4179,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.24";
+const APP_VERSION="2.12.25";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11073,6 +11073,13 @@ async function olDayEndRescue(entities){
   delete olMeta.hashes[e.entity_id]; /* CAS base empty: missing pushes, different conflicts */
   out.push(e)}
  if(marked){olMeta.dayEndOnlineIds=[...checked];await olSaveMeta()}
+ /* v2.12.25: final-voucher dirty rescue — alteration Accept recorded
+    id+pre-edit base hash; baseline snapshot may have swallowed it */
+ try{const dirty=JSON.parse(localStorage.getItem("sap-dirty-vouchers::"+company)||"[]");
+  const have=new Set(out.map(e=>e.entity_id));
+  for(const d of dirty){const e=byId.get(d.id);if(!e||have.has(d.id))continue;
+   if(d.base)olMeta.hashes[d.id]=d.base;else delete olMeta.hashes[d.id];
+   out.push(e);have.add(d.id)}}catch(e){}
  return out}
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
@@ -11153,6 +11160,9 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
    _olLocalDirty=true;olSetStatus("Pending "+olMeta.queue.length);return}
   const g=await olGuardScopeDeletes(d.deleted);
   const pushed=await olPush(d.changed,g.deletedIds,false);
+  try{const _dk="sap-dirty-vouchers::"+company,_done=new Set(pushed||[]);
+   const _dl=JSON.parse(localStorage.getItem(_dk)||"[]").filter(x=>!_done.has(x.id));
+   localStorage.setItem(_dk,JSON.stringify(_dl))}catch(e){}
   try{const _checked=new Set(olMeta.dayEndOnlineIds||[]);let _marked=false;
    for(const id of pushed)if(id.startsWith("voucher:")&&!_checked.has(id)){
     const _e=d.changed.find(x=>x.entity_id===id);
@@ -13403,5 +13413,47 @@ document.addEventListener("keydown",e=>{
   go("gateway")}
 },true);
 window.__sapEsc20={onGateway:()=>!!document.querySelector("#main .gwlayout")};
+})();
+</script>
+
+<script>
+/* ===== v2.12.25 Final voucher auto-sync rescue (Afia home PC 29 Dec):
+   alteration Accept saved locally but never reached online. Cause:
+   on a PC whose baseline snapshot was taken (or re-taken) AFTER the
+   alteration, the baseline hash already contained the altered
+   voucher, so scan saw "no change" and pull-only baseline sync
+   swallowed it — same trap Day-End rescue fixed for posted vouchers.
+   Fix: every Accept/alteration records the voucher id + its pre-edit
+   online base hash in a persistent dirty list; sync rescue-pushes
+   those vouchers even after a baseline snapshot (CAS with the real
+   base hash: unchanged remote applies, changed remote conflicts —
+   never silent overwrite, never silent loss). Accept also starts
+   auto-sync immediately instead of waiting, chip shows Pending
+   until pushed. Draft auto-save (v2.12.18) unchanged. ===== */
+(function(){
+function dk(){return "sap-dirty-vouchers::"+company}
+function dlist(){try{return JSON.parse(localStorage.getItem(dk())||"[]")}catch(e){return[]}}
+function dset(l){try{localStorage.setItem(dk(),JSON.stringify(l))}catch(e){}}
+function dadd(id,base){if(!id)return;const eid="voucher:"+id;
+ const l=dlist().filter(x=>x.id!==eid);l.push({id:eid,base:base||"",at:new Date().toISOString()});dset(l)}
+const _sv25=saveVoucher;
+saveVoucher=function(){
+ const before=vf,_view=view,_len=(S.vouchers||[]).length;
+ const editId=before&&before.id?before.id:null;
+ const _m=window.__ol&&window.__ol.getMeta?window.__ol.getMeta():null;
+ const base=editId&&_m&&_m.hashes?_m.hashes["voucher:"+editId]||"":"";
+ _sv25();
+ if(vf===before&&view===_view)return; /* validation stopped: nothing saved */
+ let id=editId;
+ if(!id&&(S.vouchers||[]).length>_len){const v=S.vouchers[S.vouchers.length-1];id=v&&v.id}
+ if(id)dadd(id,base);
+ try{if(typeof olSetStatus==="function")olSetStatus("Pending — auto-syncing…")}catch(e){}
+ setTimeout(()=>{try{if(typeof olAutoSync==="function")olAutoSync("save")}catch(e){}},300)};
+/* already-swallowed alteration: dirty list may exist from before this
+   version only if recorded; also retry pending dirty on load/online */
+function dretry(){if(dlist().length&&typeof olAutoSync==="function")olAutoSync("save")}
+window.addEventListener("online",()=>setTimeout(dretry,600));
+setTimeout(dretry,4000);
+window.__sapDirty25={list:dlist,add:dadd,retry:dretry};
 })();
 </script>
