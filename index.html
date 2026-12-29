@@ -4179,7 +4179,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.25";
+const APP_VERSION="2.12.26";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13455,5 +13455,90 @@ function dretry(){if(dlist().length&&typeof olAutoSync==="function")olAutoSync("
 window.addEventListener("online",()=>setTimeout(dretry,600));
 setTimeout(dretry,4000);
 window.__sapDirty25={list:dlist,add:dadd,retry:dretry};
+})();
+</script>
+
+<script>
+/* ===== v2.12.26 Manual Rate typing fix (Afia 29 Dec screenshot):
+   Purchase item Rate 2,837 haate bodlano jacchilo na. Cause: every
+   keystroke runs syncDom -> vfSetPick(item) -> the v2.8.49 manual
+   preserve wrote the PREVIOUS manual value back into the Rate box,
+   wiping the character just typed (typing 29140 stuck at "2").
+   Fix: the live Rate box value is the truth while typing; manual
+   rate (even cleared blank) is never overwritten by auto rate,
+   syncDom, draft snapshot or item re-pick. Rate/Qty/Disc and other
+   voucher amount boxes are plain typing fields (no spinner arrows),
+   comma typing (29,140) is accepted and cleaned. ===== */
+(function(){
+const st=document.createElement("style");
+st.textContent=".vch-body input[type=number]::-webkit-outer-spin-button,"+
+ ".vch-body input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}"+
+ ".vch-body input[type=number]{-moz-appearance:textfield;appearance:textfield}";
+document.head.appendChild(st);
+function cleanNum(v){
+ v=String(v==null?"":v).replace(/,/g,"").replace(/[^0-9.]/g,"");
+ const p=v.split(".");
+ return p.length>2?p[0]+"."+p.slice(1).join(""):v}
+function typingField(el){
+ if(!el||el.dataset.amt===undefined)return;
+ if(el.type==="number"){el.type="text";el.removeAttribute("step")}
+ el.setAttribute("inputmode","decimal");
+ el.setAttribute("autocomplete","off");
+ const t=el.dataset.amt||"";
+ if(/^rate-/.test(t)){el.title="Rate — type to edit price";
+  el.setAttribute("aria-label","Rate (type to edit price)")}
+ else if(/^qty-/.test(t)){el.title="Quantity — type to edit";
+  el.setAttribute("aria-label","Quantity (type to edit)")}
+ else if(/^disc-/.test(t)){el.title="Discount — type to edit"}}
+const _render26=renderVoucherForm;
+renderVoucherForm=function(){_render26();if(!vf)return;
+ document.querySelectorAll(".vch-body [data-amt]").forEach(typingField)};
+/* Live box wins: capture typed rate before any auto-rate logic runs */
+const _setPick26=vfSetPick;
+vfSetPick=function(target,value){
+ const ix=/^item-(\d+)$/.test(target||"")?+target.slice(5):-1;
+ const row=ix>=0&&vf?(vf.items||[])[ix]:null;
+ const el=ix>=0?document.querySelector('[data-amt="rate-'+ix+'"]'):null;
+ const live=el?cleanNum(el.value):null;
+ const manual=row&&(row._manualRate||(live!==null&&String(row.rate==null?"":row.rate)!==live));
+ const keep=manual?(live!==null?live:row.rate):null;
+ const out=_setPick26(target,value);
+ if(row&&keep!==null&&keep!==undefined){
+  row.rate=keep;row._manualRate=true;row._autoRate=null;
+  row._rateSource="";row._rateWarning="";
+  const el2=document.querySelector('[data-amt="rate-'+ix+'"]');
+  if(el2&&el2.value!==String(keep))el2.value=keep}
+ return out};
+/* Typing: clean commas/letters live, mark manual, totals update */
+document.addEventListener("input",e=>{
+ if(view!=="voucher"||!vf)return;
+ const el=e.target;
+ if(!el.matches||!el.matches(".vch-body [data-amt]"))return;
+ const cleaned=cleanNum(el.value);
+ if(el.value!==cleaned){
+  const pos=el.selectionStart;
+  el.value=cleaned;
+  try{el.setSelectionRange(Math.max(0,(pos||cleaned.length)-1),
+   Math.max(0,(pos||cleaned.length)-1))}catch(err){}}
+ const m=(el.dataset.amt||"").match(/^(qty|rate|disc)-(\d+)$/);
+ if(m){const row=(vf.items||[])[+m[2]];
+  if(row){row[m[1]]=cleaned;
+   if(m[1]==="rate"){row._manualRate=true;row._autoRate=null;
+    row._rateSource="";row._rateWarning=""}
+   vfDirty();
+   const cell=document.querySelector('[data-amtcell="'+m[2]+'"]');
+   if(cell){const a=(+row.qty||0)*(+row.rate||0)-(+row.disc||0);
+    cell.textContent=a?fmt(a):""}}}
+ if(window.vfUpdateDemoEntry)vfUpdateDemoEntry();
+},true);
+/* Click / Tab into Rate or Qty: whole price selected, typing replaces */
+document.addEventListener("focusin",e=>{
+ const el=e.target;
+ if(!el.matches||!el.matches('[data-amt^="rate-"],[data-amt^="qty-"]'))return;
+ typingField(el);
+ setTimeout(()=>{if(document.activeElement===el&&el.select)
+  try{el.select()}catch(err){}},0);
+},true);
+window.__sapRateTyping26={cleanNum};
 })();
 </script>
