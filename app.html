@@ -4103,7 +4103,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.17";
+const APP_VERSION="2.12.18";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13106,4 +13106,119 @@ document.addEventListener("keydown",e=>{
  const again=document.getElementById(t.id);if(again)again.focus()},true);
 window.__sapAudit2126={wrapVoucherTable};
 })();
+
+/* ===== v2.12.18 Auto-save entry draft in Supabase (Afia approved demo
+   2026-12-29): every entry change auto-saves the draft online (no
+   manual Sync), the same draft reopens on any PC, Accept/Cancel
+   clears it. Draft is a separate "draft:entry" online entity — it
+   never enters vouchers/hisab until Accept. Last writer wins for
+   the draft only. Offline/no-login: kept on this PC and pushed
+   when internet/login returns. ===== */
+(function(){
+let _dT=null,_dBusy=false,_dQueued=false,_dCheckedFor="",_dRestoring=false;
+function dKey(){return "sap-entry-draft::"+company}
+function dBaseKey(){return "sap-entry-draft-base::"+company}
+function dBadge(text,ok){let el=document.getElementById("draftBadge");
+ if(!text){if(el)el.remove();return}
+ if(!el){el=document.createElement("div");el.id="draftBadge";
+  el.style.cssText="position:fixed;left:14px;bottom:44px;z-index:9990;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:0 2px 10px rgba(0,0,0,.18)";
+  document.body.appendChild(el)}
+ el.style.background=ok===false?"#fff3cd":"#d9f2e2";
+ el.style.color=ok===false?"#7a5b00":"#0c5a2e";
+ el.style.border="1px solid "+(ok===false?"#e3c766":"#7fc79b");
+ el.textContent=text}
+function dHash(str){let h1=0x811c9dc5,h2=0x01000193;for(let i=0;i<str.length;i++){const c=str.charCodeAt(i);h1=Math.imul(h1^c,0x01000193);h2=Math.imul(h2+c,0x85ebca6b)^h1}return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")+"-"+str.length}
+function dTime(iso){try{return new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(iso))}catch(e){return ""}}
+function dSnapshot(){if(!vf||view!=="voucher")return null;
+ try{if(window.vfSyncDom)vfSyncDom()}catch(e){}
+ const copy=JSON.parse(JSON.stringify(vf));delete copy.dirty;return copy}
+function dMeaningful(d){if(!d)return false;
+ if((d.party||"").trim()||(d.narration||"").trim()||(d.toAcc||"").trim())return true;
+ if((d.items||[]).some(i=>(i.item||"").trim()||+i.qty||+i.rate))return true;
+ if((d.lines||[]).some(l=>(l.ledger||"").trim()||+l.dr||+l.cr))return true;
+ if((d.parts||[]).some(p=>(p.ledger||"").trim()||+p.amount))return true;
+ if((d.addLines||[]).some(a=>(a.ledger||"").trim()||+a.amount))return true;
+ return false}
+async function dPush(data,deleted){
+ if(typeof olApi!=="function"||typeof isOnlineCompany!=="function"||!isOnlineCompany())return false;
+ if(typeof olHasSession==="function"&&!olHasSession())return false;
+ const hash=deleted?("cleared-"+Date.now()):dHash(JSON.stringify(data));
+ let base="";try{base=localStorage.getItem(dBaseKey())||""}catch(e){}
+ const row={entity_id:"draft:entry",kind:"draft",entity_key:"entry",year:null,
+  data:deleted?null:data,hash,base_hash:base,deleted:!!deleted,updated_by:(typeof olMeta!=="undefined"&&olMeta&&olMeta.email)||""};
+ let res=await olApi("rpc/apex_online_push",{method:"POST",
+  body:{p_company:company,p_pc:(typeof olPcId==="function"?olPcId():"pc"),p_rows:[row]}});
+ let r=res&&res.results&&res.results[0];
+ if(r&&r.status==="conflict"){ /* draft only: last writer wins */
+  row.base_hash=r.remote_hash||"";
+  res=await olApi("rpc/apex_online_push",{method:"POST",
+   body:{p_company:company,p_pc:(typeof olPcId==="function"?olPcId():"pc"),p_rows:[row]}});
+  r=res&&res.results&&res.results[0]}
+ if(r&&(r.status==="applied"||r.status==="same")){
+  try{localStorage.setItem(dBaseKey(),hash)}catch(e){}return true}
+ return false}
+async function dSaveNow(){
+ if(_dBusy){_dQueued=true;return}
+ const snap=dSnapshot();if(!snap||!dMeaningful(snap))return;
+ const data={vf:snap,savedAt:new Date().toISOString(),
+  pc:(typeof olPcId==="function"?olPcId():"")};
+ try{localStorage.setItem(dKey(),JSON.stringify(data))}catch(e){}
+ _dBusy=true;
+ try{const ok=await dPush(data,false);
+  dBadge(ok?("Draft auto-saved • "+dTime(data.savedAt))
+           :"Draft saved on this PC — will go online automatically",ok)}
+ catch(e){dBadge("Draft saved on this PC — will go online automatically",false)}
+ finally{_dBusy=false;if(_dQueued){_dQueued=false;dSaveNow()}}}
+function dSchedule(){if(_dRestoring)return;clearTimeout(_dT);_dT=setTimeout(dSaveNow,800)}
+async function dClear(){clearTimeout(_dT);
+ try{localStorage.removeItem(dKey())}catch(e){}
+ dBadge("");
+ try{await dPush(null,true)}catch(e){}}
+async function dFetchRemote(){
+ if(typeof olApi!=="function"||typeof isOnlineCompany!=="function"||!isOnlineCompany())return null;
+ if(typeof olHasSession==="function"&&!olHasSession())return null;
+ const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)
+  +"&entity_id=eq.draft%3Aentry&select=data,hash,deleted,updated_at");
+ const r=rows&&rows[0];
+ if(!r||r.deleted||!r.data||!r.data.vf)return null;
+ try{localStorage.setItem(dBaseKey(),r.hash||"")}catch(e){}
+ return r.data}
+async function dCheckRestore(){
+ if(_dCheckedFor===company||view==="voucher")return;
+ _dCheckedFor=company;
+ let data=null;
+ try{data=await dFetchRemote()}catch(e){}
+ if(!data){try{data=JSON.parse(localStorage.getItem(dKey())||"null")}catch(e){}}
+ if(!data||!data.vf||!dMeaningful(data.vf))return;
+ if(typeof openModal!=="function")return;
+ openModal(`<div class="prime" style="width:min(440px,96%)">
+  <h2>Draft restored — same entry</h2>
+  <p class="muted">An unfinished ${esc(data.vf.type||"voucher")} entry was auto-saved${data.savedAt?" at "+esc(dTime(data.savedAt)):""}. Open it and continue from where you stopped?</p>
+  <p class="row" style="justify-content:center;gap:10px">
+   <button class="btn" id="draftContinue">Continue Entry</button>
+   <button class="btn2" id="draftDiscard">Discard Draft</button></p></div>`);
+ const c=document.getElementById("draftContinue"),x=document.getElementById("draftDiscard");
+ if(c)c.onclick=()=>{closeModal();_dRestoring=true;
+  vf=JSON.parse(JSON.stringify(data.vf));vf.dirty=true;view="voucher";
+  renderVoucherForm();_dRestoring=false;
+  dBadge("Draft restored — same entry",true);
+  setTimeout(()=>{const el=document.querySelector(".vf-field");if(el)el.focus()},60)};
+ if(x)x.onclick=()=>{closeModal();dClear()}}
+document.addEventListener("input",e=>{if(view==="voucher"&&vf)dSchedule()},true);
+document.addEventListener("change",e=>{if(view==="voucher"&&vf)dSchedule()},true);
+window.addEventListener("online",()=>{if(view==="voucher"&&vf)dSchedule()});
+const _dSaveVoucher=saveVoucher;
+saveVoucher=function(){const before=vf,_view=view;_dSaveVoucher();
+ /* Accept succeeded when the form moved on (new blank / view page);
+    a validation alert leaves the same vf in place — keep the draft. */
+ if(vf!==before||view!==_view)dClear()};
+const _dCancel=window.vfCancelDraft;
+if(typeof _dCancel==="function")window.vfCancelDraft=function(){_dCancel();dClear()};
+const _dGo=go;
+go=function(v){_dGo(v);if(v==="gateway")setTimeout(dCheckRestore,900)};
+setTimeout(dCheckRestore,2500);
+window.__sapDraft={snapshot:dSnapshot,meaningful:dMeaningful,saveNow:dSaveNow,
+ clear:dClear,fetchRemote:dFetchRemote,checkRestore:dCheckRestore,push:dPush};
+})();
+
 </script>
