@@ -2314,7 +2314,8 @@ function brandLedgerName(brand,kind){ /* kind: 'Sales' | 'Purchase' */
  const exact=SYNC_BRAND_LEDGER[key];
  const cands=[];
  if(exact)cands.push(kind==='Purchase'?exact[1]:exact[0]);
- cands.push(kind+' '+b,'Sale '+b,kind+' '+b+' Mobile');
+ if(kind==='Purchase')cands.push('Purchase '+b,'Purchase '+b+' Mobile');
+ else cands.push('Sales '+b,'Sale '+b,'Sales '+b+' Mobile');
  for(const c of cands)for(const n in S.ledgers)
   if(n.toLowerCase()===c.toLowerCase())return n;
  const grp=kind==='Purchase'?'Purchase Accounts':'Sales Accounts';
@@ -4179,7 +4180,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.26";
+const APP_VERSION="2.12.27";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -8168,9 +8169,12 @@ function saleSide41(){return ["Sales","Debit Note"].includes(vf.type)}
 function parentOf41(name){return ((S.ledgers[name]||{}).parent)||""}
 function isBrandLedger41(name){
  if(!name)return false;
- const grp=saleSide41()?"Sales Accounts":"Purchase Accounts";
- if(grpEq(parentOf41(name),grp))return true;
- return saleSide41()?/^sales? /i.test(name):/^purchase /i.test(name)}
+ /* Either side: a stale Sales Vivo in a Purchase voucher (draft/type
+    switch, Afia 29 Dec screenshot) must auto-switch to Purchase Vivo,
+    and vice versa — never post to the opposite-side brand ledger. */
+ if(grpEq(parentOf41(name),"Sales Accounts")
+    ||grpEq(parentOf41(name),"Purchase Accounts"))return true;
+ return /^sales? /i.test(name)||/^purchase /i.test(name)}
 function brandFromText41(text){
  const t=" "+String(text||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
  const brands=["vivo accessories","honor accessories","one plus","e money",
@@ -9066,9 +9070,12 @@ function deriveBrand45(){
 function syncAccBox45(){
  const el=document.querySelector('[data-target="accountLedger"]');
  if(el&&el.value!==(vf.accountLedger||""))el.value=vf.accountLedger||""}
+function oppositeBrand45(name){
+ return saleSide45()?/^purchase /i.test(name||""):/^sales? /i.test(name||"")}
 function autoLedger45(){
  if(!isInv45()||vf.id)return;
- if(vf._accManual)return; /* nije bechhe nile seta-i thakbe */
+ if(vf._accManual&&!oppositeBrand45(vf.accountLedger))return;
+ vf._accManual=false; /* stale opposite-side ledger auto-corrects */
  const brand=deriveBrand45();
  if(!brand){vf.accountLedger="";syncAccBox45();return}
  const want=brandLedgerName(brand,saleSide45()?"Sales":"Purchase");
@@ -9107,8 +9114,12 @@ vfSetPick=function(target,value){
  return out};
 const _render45=renderVoucherForm;
 renderVoucherForm=function(){
+ if(isInv45()&&!vf.id&&vf._accManual&&oppositeBrand45(vf.accountLedger))
+  vf._accManual=false;
  if(isInv45()&&!vf.id&&!vf._accManual){
-  if(vf.accountLedger&&vf.accountLedger!==vf._accAutoVal)vf._accManual=true;
+  if(vf.accountLedger&&vf.accountLedger!==vf._accAutoVal
+     &&!/^sales? /i.test(vf.accountLedger)&&!/^purchase /i.test(vf.accountLedger))
+   vf._accManual=true;
   else{const brand=deriveBrand45();
    if(!brand){vf.accountLedger="";vf._accAutoVal=""}
    else{const want=brandLedgerName(brand,saleSide45()?"Sales":"Purchase");
@@ -13540,5 +13551,20 @@ document.addEventListener("focusin",e=>{
   try{el.select()}catch(err){}},0);
 },true);
 window.__sapRateTyping26={cleanNum};
+})();
+</script>
+
+<script>
+/* ===== v2.12.27 Medium voucher names (Afia approved demo 29 Dec):
+   Sales/Purchase/Receipt/Payment/Contra/Journal type bar and voucher
+   number slightly bigger and clearer than before, not oversized. ===== */
+(function(){
+ const st=document.createElement("style");
+ st.textContent=
+  ".vch-typeline{font-size:15px!important;align-items:center!important}"+
+  ".vch-typebar{width:210px!important;padding:5px 0!important;font-size:16px!important;line-height:1.25!important;letter-spacing:.2px!important}"+
+  ".vch-nono{font-size:15px!important;line-height:1.25!important}"+
+  ".vch-nono input{font-size:15px!important;width:76px!important}";
+ document.head.appendChild(st);
 })();
 </script>
