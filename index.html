@@ -4180,7 +4180,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.27";
+const APP_VERSION="2.12.28";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13566,5 +13566,63 @@ window.__sapRateTyping26={cleanNum};
   ".vch-nono{font-size:15px!important;line-height:1.25!important}"+
   ".vch-nono input{font-size:15px!important;width:76px!important}";
  document.head.appendChild(st);
+})();
+</script>
+<script>
+/* ===== v2.12.28 Draft badge + typed ledger fix (Afia 29 Dec) =====
+   1) Typed ledger name disappeared after a while: draft auto-save
+      (800ms) calls vfSyncDom, which commits picks in DOM order.
+      Committing party/item first auto-syncs the account-ledger box
+      from vf.accountLedger (still blank), wiping the typed but
+      uncommitted ledger name before its own turn. Fix: capture
+      typed-but-uncommitted pick values before syncDom and re-apply
+      them after (account ledger last). A box that already equals
+      vf is not "typed", so auto brand-ledger switching still wins.
+   2) "Draft saved on this PC" badge sat forever when the online
+      push was blocked (upload lock / no session): no retry existed.
+      Fix: while that badge shows, retry the draft push every 4s
+      until it goes online by itself; the green auto-saved badge
+      fades away after a few seconds instead of sitting on screen. */
+(function(){
+function fieldVal28(t){
+ if(!vf)return "";
+ if(t==="party")return vf.party||"";
+ if(t==="accountLedger")return vf.accountLedger||"";
+ if(t==="fromAcc")return vf.fromAcc||"";
+ if(t==="toAcc")return vf.toAcc||"";
+ const m=String(t).match(/^(item|add|part|line|split)-(\d+)$/);if(!m)return "";
+ const arr={item:vf.items,add:vf.addLines,part:vf.parts,line:vf.lines,
+   split:vf.splitLines}[m[1]]||[];
+ const row=arr[+m[2]];return row?((m[1]==="item"?row.item:row.ledger)||""):""}
+const _sync28=window.vfSyncDom;
+window.vfSyncDom=function(){
+ const typed=[];
+ if(vf&&view==="voucher"){
+  document.querySelectorAll(".vch-body .vf-pick[data-target]").forEach(el=>{
+   const t=el.dataset.target,v=(el.value||"").trim();
+   if(v&&v!==String(fieldVal28(t)||"").trim())typed.push([t,v])})}
+ if(_sync28)_sync28();
+ if(!vf||!typed.length)return;
+ typed.sort((a,b)=>(a[0]==="accountLedger")-(b[0]==="accountLedger"));
+ for(const [t,v] of typed){
+  if(String(fieldVal28(t)||"").trim()===v)continue;
+  try{vfSetPick(t,v)}catch(e){}
+  const el=document.querySelector('[data-target="'+t+'"]');
+  const now=String(fieldVal28(t)||"");
+  if(el&&now&&el.value!==now)el.value=now}};
+let _badgeSeen="",_badgeAt=0,_retryAt=0;
+setInterval(()=>{
+ const el=document.getElementById("draftBadge");
+ if(!el){_badgeSeen="";return}
+ const txt=el.textContent||"";
+ if(txt!==_badgeSeen){_badgeSeen=txt;_badgeAt=Date.now()}
+ if(/Draft saved on this PC/.test(txt)){
+  if(view==="voucher"&&vf&&window.__sapDraft&&Date.now()-_retryAt>4000){
+   _retryAt=Date.now();
+   try{window.__sapDraft.saveNow()}catch(e){}}}
+ else if(/Draft auto-saved|Draft restored/.test(txt)
+   &&Date.now()-_badgeAt>4500){el.remove();_badgeSeen=""}
+},1000);
+window.__sapDraftBadge28={fieldVal:fieldVal28};
 })();
 </script>
