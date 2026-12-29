@@ -2232,7 +2232,13 @@ function syncKind(v){return String(v.type||'').trim()}
    every other company stay blocked — hisab never mixes. */
 function dayEndSlug(name){return String(name||'').toLowerCase()
  .replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')}
-function dayEndOfficeFor(name){const c=String(name||'').trim();
+function dayEndCanonicalShowroom(name){return String(name||'').trim()
+ .replace(/\bBs\b/gi,'Brand Shop').replace(/\bBrandshop\b/gi,'Brand Shop')
+ .replace(/\s+/g,' ')}
+function dayEndCanonicalCompany(name){const c=String(name||'').trim();
+ const m=c.match(/^Showroom:\s*(.+)$/i);
+ return m?'Showroom: '+dayEndCanonicalShowroom(m[1]):c}
+function dayEndOfficeFor(name){const c=dayEndCanonicalCompany(name);
  if(c==='Sheba Distribution')return 'cox';
  const m=c.match(/^Showroom:\s*(.+)$/i);
  if(m){const slug=dayEndSlug(m[1]);if(slug)return 'cafe-'+slug}
@@ -2376,11 +2382,11 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
    flags.push(e.ledger+' (brand ledger not in Masters — check)');
   entries=entries.filter(e=>e.ledger&&Math.abs(e.amount)>0.005)
    .map(e=>({...e,ledger:syncLedgerName(e.ledger)}));
-  const payloadCompany=String(v.company||'').trim();
-  const companyMismatch=!!payloadCompany&&payloadCompany!==String(typeof company!=='undefined'?company:'').trim();
+  const payloadCompany=dayEndCanonicalCompany(v.company||'');
+  const companyMismatch=!!payloadCompany&&payloadCompany!==dayEndCanonicalCompany(typeof company!=='undefined'?company:'');
   if(companyMismatch)flags.push('Company mismatch: voucher is for '+payloadCompany+', open company is '+String(typeof company!=='undefined'?company:'')+' — Accept blocked');
   return{label,type,party:syncLedgerName(party),amount,entries,parents,flags,inventory:(inv&&inv.inventory)||[],itemWarnings:(inv&&inv.warnings)||[],itemPreview:(inv&&inv.preview)||[],
-   source:String(v.source||'').trim().toLowerCase(),showroom:String(v.showroom||'').trim(),payloadCompany,companyMismatch,
+   source:String(v.source||'').trim().toLowerCase(),showroom:dayEndCanonicalShowroom(v.showroom||''),payloadCompany,companyMismatch,
    narration:narration||v.narration||('Day-End Sync '+label),
    drL:entries.filter(e=>e.amount<0).map(e=>e.ledger).join(', ')||'—',
    crL:entries.filter(e=>e.amount>0).map(e=>e.ledger).join(', ')||'—'}};
@@ -4173,7 +4179,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.23";
+const APP_VERSION="2.12.24";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
