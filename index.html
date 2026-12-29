@@ -626,7 +626,23 @@ function brandShopLedgerAlias(name){
   'sheba brand shop cafe realme teknaf realme':'Sheba Brand Shop Realme Teknaf',
   'sheba brand shop honor':'Sheba Brand Shop Cafe Honor',
   'ucbl sheba brand shop':'Ucbl Sheba Brand Shop Cafe',
-  'dbbl sheba brand shop':'DBBL (Sheba Brand Shop)'};
+  'dbbl sheba brand shop':'DBBL (Sheba Brand Shop)',
+  /* Extra-13 ledger decision (Afia, 29 Dec 2026): Merge the two double-Oppo
+     Day-End names into the exact Masters ledger; Sales Samsung is Delete
+     (real ledger is Sale Samsung). Satkania Store Oppo and
+     Smart Elec & Telecom Oppo are KEEP — Afia renamed them in Tally, so
+     the old Tally spellings map INTO the Keep name, never the reverse,
+     and the Keep ledgers themselves are never deleted. */
+  'oppo store cox oppo':'Oppo Store Cox',
+  'ovi brand shop oppo oppo':'Ovi Brand Shop OPPO',
+  'sales samsung':'Sale Samsung',
+  'satkania store oppo':'Satkania Store Oppo',
+  'satkania store oppo oppo':'Satkania Store Oppo',
+  'satkhania store oppo':'Satkania Store Oppo',
+  'smart elec & telecom oppo':'Smart Elec & Telecom Oppo',
+  'smart elec & telecom oppo oppo':'Smart Elec & Telecom Oppo',
+  'smart electronics & telecom oppo':'Smart Elec & Telecom Oppo',
+  'smart elrctronic & telecom oppo':'Smart Elec & Telecom Oppo'};
  let target=exact[norm];
  if(!target){/* Day-End retailer name may already end with the brand and Sales
     appends it again: "Sheba Brand Shop Cafe Vivo" + Vivo. Collapse any
@@ -4057,7 +4073,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.12";
+const APP_VERSION="2.12.13";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
