@@ -2798,11 +2798,34 @@ function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-
   ?[...v.entries.filter(e=>e.amount>0),...v.entries.filter(e=>e.amount<=0)]
   :v.entries;
  const inv=v.inventory||[];
- const allocFor=e=>{if(!inv.length)return'';
-  const isSalesLedger=v.type==='Sales'&&e.amount>0&&/^Sales/i.test(e.ledger);
-  const isPurchaseLedger=v.type==='Purchase'&&e.amount<0&&/^Purchase/i.test(e.ledger);
-  if(!isSalesLedger&&!isPurchaseLedger)return'';
-  return inv.map(i=>{const qty=Math.abs(+i.qty||0),rate=Math.abs(+i.rate||0);
+ /* Sales ledger may be "Sale Samsung"/"Sale One Plus" (not "Sales ..."):
+    /^Sales/ dropped their inventory allocations, so Tally stock never
+    deducted Sam A08 etc (Afia 2026-12-29, Samsung 278 vs 275 = 3 pcs).
+    Multi-brand voucher: each item goes under its own brand ledger only,
+    never duplicated under every Sales ledger. Unmatched item falls back
+    to a ledger with amount headroom, then the first — never dropped. */
+ const isInvLedger=e=>(v.type==='Sales'&&e.amount>0&&/^Sales?\b/i.test(e.ledger))
+  ||(v.type==='Purchase'&&e.amount<0&&/^Purchase\b/i.test(e.ledger));
+ const invLedgers=entries.filter(isInvLedger);
+ const normName=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const brandOf=l=>normName(String(l).replace(/^(sales?|purchase)\s+/i,''));
+ const brandAlias={samsung:['samsung','sam'],livedemosamsung:['livedemosam','livedemosamsung'],
+  vivoaccessories:['riro','vivoaccessories'],accessories:['riro','accessories']};
+ const itemBrandMatch=(item,brand)=>{const ni=normName(item);
+  return (brandAlias[brand]||[brand]).some(t=>t&&ni.includes(t))};
+ const allocItems={};invLedgers.forEach(e=>allocItems[e.ledger]=[]);
+ if(inv.length&&invLedgers.length){
+  const order=[...invLedgers].sort((a,b)=>brandOf(b.ledger).length-brandOf(a.ledger).length);
+  const allocSum={};invLedgers.forEach(e=>allocSum[e.ledger]=0);
+  inv.forEach(i=>{const amt=Math.abs(+i.amount||Math.abs((+i.qty||0)*(+i.rate||0)));
+   let tgt=invLedgers.length===1?invLedgers[0]
+    :order.find(e=>itemBrandMatch(i.item,brandOf(e.ledger)))
+    ||invLedgers.find(e=>allocSum[e.ledger]+amt<=Math.abs(e.amount)+0.51)
+    ||invLedgers[0];
+   allocItems[tgt.ledger].push(i);allocSum[tgt.ledger]+=amt})}
+ const allocFor=e=>{if(!inv.length||!isInvLedger(e))return'';
+  const isPurchaseLedger=v.type==='Purchase';
+  return (allocItems[e.ledger]||[]).map(i=>{const qty=Math.abs(+i.qty||0),rate=Math.abs(+i.rate||0);
    const amt=isPurchaseLedger?-Math.abs(+i.amount||qty*rate):Math.abs(+i.amount||qty*rate);
    const unit=(S.stock[i.item]&&S.stock[i.item].unit)||'pcs';
    return `<INVENTORYALLOCATIONS.LIST><STOCKITEMNAME>${xmlEsc(xmlAscii(i.item))}</STOCKITEMNAME>
@@ -4080,7 +4103,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.15";
+const APP_VERSION="2.12.16";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
