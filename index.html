@@ -2064,16 +2064,19 @@ function viewStockAnalysis(name,from,to){
   if(m.dir>0){inQty+=m.qty;inVal+=m.value}else{outQty+=m.qty;outVal+=m.value}
   const bt=byType[m.v.type]||(byType[m.v.type]={inQty:0,inVal:0,outQty:0,outVal:0});
   if(m.dir>0){bt.inQty+=m.qty;bt.inVal+=m.value}else{bt.outQty+=m.qty;bt.outVal+=m.value}
-  rows.push(`<tr class="click" onclick="viewVoucher('${m.v.id}')"><td style="white-space:nowrap">${m.v.date}</td>
-   <td>${esc(m.v.type)} ${esc(m.v.number||"")}</td><td>${esc(m.v.party||"")}</td>
-   <td class="r">${m.dir>0?fmt(m.qty):""}</td><td class="r">${m.dir<0?fmt(m.qty):""}</td>
-   <td class="r">${m.rate?fmt(m.rate):""}</td><td class="r">${fmt(m.value)}</td>
-   <td class="r"><b>${fmt(runQty)}</b></td></tr>`)}
+  rows.push(`<tr class="click" onclick="viewVoucher('${m.v.id}')"><td style="white-space:nowrap">${fmtDateShort(m.v.date)}</td>
+   <td>${esc(m.v.party||"")}</td><td>${esc(m.v.type)}${m.v.number?" "+esc(m.v.number):""}</td>
+   <td class="r">${m.dir>0?fmt(m.qty):""}</td><td class="r">${m.dir>0&&m.rate?fmt(m.rate):""}</td><td class="r">${m.dir>0?fmt(m.value):""}</td>
+   <td class="r">${m.dir<0?fmt(m.qty):""}</td><td class="r">${m.dir<0&&m.rate?fmt(m.rate):""}</td><td class="r">${m.dir<0?fmt(m.value):""}</td>
+   <td class="r">${fmt(runQty)}</td></tr>`)}
  /* opening at From = opening + movements before From (runQty before range) */
  const openQtyAtFrom=runQty-(inQty-outQty),openValAtFrom=runVal-(inVal-outVal);
  const js=jsArg(name);
  $("main").innerHTML=head(name,"Stock Item Analysis • "+esc(it.parent||"")+" • "+company)+`
  <div class="card">
+ <p class="row" style="justify-content:space-between;align-items:center;margin:0 0 10px">
+  <span>Group: ${esc(it.parent||"—")} &nbsp; Unit: ${esc(it.unit||"—")}</span>
+  <span class="ok" style="margin:0">Closing Stock: ${fmt(runQty)} ${esc(it.unit||"")}</span></p>
  <div class="filterbar noprint">
  <label>ITEM<input id="stockNameInp" class="inp" style="width:260px" list="stockNames" value="${esc(name)}">
  <datalist id="stockNames">${names.slice(0,2000).map(n=>`<option value="${esc(n)}">`).join("")}</datalist></label>
@@ -2097,15 +2100,19 @@ function viewStockAnalysis(name,from,to){
   <td class="r">${b.outQty?fmt(b.outQty):""}</td><td class="r">${b.outVal?fmt(b.outVal):""}</td></tr>`}).join("")
   ||'<tr><td colspan="5" class="muted">No movement in this date range.</td></tr>'}</tbody></table></div>
  <h2 class="mt">Movement</h2>
- <div class="tblwrap"><table><thead><tr><th>Date</th><th>Voucher</th><th>Party</th>
- <th class="r">In Qty</th><th class="r">Out Qty</th><th class="r">Rate</th><th class="r">Value</th><th class="r">Balance Qty</th></tr></thead>
+ <div class="tblwrap"><table><thead>
+ <tr><th colspan="3"></th><th class="r" colspan="3" style="text-align:center">Inward</th>
+ <th class="r" colspan="3" style="text-align:center">Outward</th><th class="r" style="text-align:center">Closing</th></tr>
+ <tr><th>Date</th><th>Particulars</th><th>Vch Type</th>
+ <th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th>
+ <th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">Qty</th></tr></thead>
  <tbody>
- <tr><td style="white-space:nowrap">${f}</td><td colspan="2"><b>Opening Balance</b></td>
- <td class="r" colspan="4"></td><td class="r"><b>${fmt(openQtyAtFrom)}</b></td></tr>
- ${rows.slice(0,5000).join("")||'<tr><td colspan="8" class="muted">No movement in this date range.</td></tr>'}
+ <tr><td style="white-space:nowrap">${fmtDateShort(f)}</td><td>Opening Balance</td><td>—</td>
+ <td class="r" colspan="6"></td><td class="r">${fmt(openQtyAtFrom)}</td></tr>
+ ${rows.slice(0,5000).join("")||'<tr><td colspan="10" class="muted">No movement in this date range.</td></tr>'}
  </tbody>
- <tfoot><tr><th colspan="3">Closing (${t})</th><th class="r">${fmt(inQty)}</th><th class="r">${fmt(outQty)}</th>
- <th></th><th class="r">৳ ${fmt(runVal)}</th><th class="r">${fmt(runQty)}</th></tr></tfoot></table></div>
+ <tfoot><tr><th colspan="3">Total</th><th class="r">${fmt(inQty)}</th><th></th><th class="r">${fmt(inVal)}</th>
+ <th class="r">${fmt(outQty)}</th><th></th><th class="r">${fmt(outVal)}</th><th class="r">${fmt(runQty)}</th></tr></tfoot></table></div>
  ${rows.length>5000?'<p class="muted mt">Showing first 5,000 movements — narrow the date range. Totals cover the full range.</p>':""}
  <p class="row mt noprint"><button class="btn2" onclick="stockForm('${js}')">Alter Item</button></p></div>`}
 function stockAnalysisShow(){const name=$("stockNameInp").value.trim(),f=$("stockFrom").value,t=$("stockTo").value;
@@ -4112,7 +4119,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.21";
+const APP_VERSION="2.12.22";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5135,18 +5142,18 @@ function stkMonthlyView(){stripTitle("Stock Item Monthly Summary",company);
  const M3=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
  $("main").innerHTML=`<div class="stk">${stkHead("Stock Item Monthly Summary",
   `<i>${esc(stk.item)}</i><b>${esc(company)}</b>For ${fmtDateShort(period.from)}<b></b>`)}
- <table><thead><tr><th></th><th class="r" colspan="2">Inwards</th><th class="r" colspan="2">Outwards</th>
- <th class="r" colspan="2">Closing Balance</th></tr>
- <tr><th></th><th class="r">Quantity</th><th class="r">Value</th><th class="r">Quantity</th><th class="r">Value</th>
+ <table><thead><tr><th></th><th class="r" colspan="3" style="text-align:center">Inwards</th><th class="r" colspan="3" style="text-align:center">Outwards</th>
+ <th class="r" colspan="2" style="text-align:center">Closing Balance</th></tr>
+ <tr><th></th><th class="r">Quantity</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">Quantity</th><th class="r">Rate</th><th class="r">Amount</th>
  <th class="r">Quantity</th><th class="r">Value</th></tr></thead><tbody>
- <tr><td><i>Opening Balance</i></td><td class="r" colspan="4"></td>
+ <tr><td><i>Opening Balance</i></td><td class="r" colspan="6"></td>
  <td class="r">${stkQty(opening.qty,unit)}</td><td class="r">${opening.value?fmt(opening.value):""}</td></tr>
  ${rows.map((r,i)=>`<tr class="click ${i===stk.sel?"stkyel":""}" onclick="stk.sel=${i};stkEnter()">
-  <td>${r.label}</td><td class="r">${stkQty(r.inQty,unit)}</td><td class="r">${r.inVal?fmt(r.inVal):""}</td>
-  <td class="r">${stkQty(r.outQty,unit)}</td><td class="r">${r.outVal?fmt(r.outVal):""}</td>
+  <td>${r.label}</td><td class="r">${stkQty(r.inQty,unit)}</td><td class="r">${r.inQty&&r.inVal?fmt(r.inVal/r.inQty):""}</td><td class="r">${r.inVal?fmt(r.inVal):""}</td>
+  <td class="r">${stkQty(r.outQty,unit)}</td><td class="r">${r.outQty&&r.outVal?fmt(r.outVal/r.outQty):""}</td><td class="r">${r.outVal?fmt(r.outVal):""}</td>
   <td class="r">${stkQty(r.closeQty,unit)}</td><td class="r">${r.closeVal?fmt(r.closeVal):""}</td></tr>`).join("")}
- </tbody><tfoot><tr><th>Grand Total</th><th class="r">${stkQty(tiq,unit)}</th><th class="r">${fmt(tiv)}</th>
- <th class="r">${stkQty(toq,unit)}</th><th class="r">${fmt(tov)}</th>
+ </tbody><tfoot><tr><th>Grand Total</th><th class="r">${stkQty(tiq,unit)}</th><th></th><th class="r">${fmt(tiv)}</th>
+ <th class="r">${stkQty(toq,unit)}</th><th></th><th class="r">${fmt(tov)}</th>
  <th class="r">${stkQty(last.closeQty,unit)}</th><th class="r">${fmt(last.closeVal)}</th></tr></tfoot></table>
  <div class="stkchart"><div class="stkyax"><span>${fmt(maxV)}</span><span>${fmt(maxV*2/3)}</span><span>${fmt(maxV/3)}</span><span>0</span></div>${rows.map(r=>`<div class="stkbar">
   <i style="height:${Math.max(1,Math.round(Math.abs(r.closeVal)/maxV*92))}%"></i>
@@ -5169,18 +5176,18 @@ function stkVouchersView(){stripTitle("Stock Item Vouchers",company);
  <div class="stkhead"><div>Stock Item: <b>${esc(stk.item)}</b></div>
  <div><b>${fmtDateShort(mo.from)} to ${fmtDateShort(mo.to)}</b></div></div>
  <table><thead><tr><th>Date</th><th>Particulars</th><th>Vch Type</th><th class="r">Vch No.</th>
- <th class="r" colspan="2">Inwards</th><th class="r" colspan="2">Outwards</th><th class="r" colspan="2">Closing</th></tr>
- <tr><th colspan="4"></th><th class="r">Quantity</th><th class="r">Value</th><th class="r">Quantity</th>
- <th class="r">Value</th><th class="r">Quantity</th><th class="r">Value</th></tr></thead><tbody>
+ <th class="r" colspan="3" style="text-align:center">Inwards</th><th class="r" colspan="3" style="text-align:center">Outwards</th><th class="r" colspan="2" style="text-align:center">Closing</th></tr>
+ <tr><th colspan="4"></th><th class="r">Quantity</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">Quantity</th>
+ <th class="r">Rate</th><th class="r">Amount</th><th class="r">Quantity</th><th class="r">Value</th></tr></thead><tbody>
  ${rows.map((r,i)=>`<tr class="click ${i===stk.sel?"stkyel":""}" onclick="stk.sel=${i};stkEnter()">
   <td style="white-space:nowrap">${fmtDateShort(r.m.v.date)}</td><td>${esc(r.m.v.party||"")}</td>
   <td>${esc(r.m.v.type)}</td><td class="r">${esc(r.m.v.number||"")}</td>
-  <td class="r">${r.m.dir>0?stkQty(r.m.qty,unit):""}</td><td class="r">${r.m.dir>0?fmt(r.m.value):""}</td>
-  <td class="r">${r.m.dir<0?stkQty(r.m.qty,unit):""}</td><td class="r">${r.m.dir<0?fmt(r.m.value):""}</td>
+  <td class="r">${r.m.dir>0?stkQty(r.m.qty,unit):""}</td><td class="r">${r.m.dir>0&&r.m.rate?fmt(r.m.rate):""}</td><td class="r">${r.m.dir>0?fmt(r.m.value):""}</td>
+  <td class="r">${r.m.dir<0?stkQty(r.m.qty,unit):""}</td><td class="r">${r.m.dir<0&&r.m.rate?fmt(r.m.rate):""}</td><td class="r">${r.m.dir<0?fmt(r.m.value):""}</td>
   <td class="r">${stkQty(r.closeQty,unit)}</td><td class="r">${fmt(r.closeVal)}</td></tr>`).join("")
-  ||'<tr><td colspan="10" class="muted">No vouchers in this month.</td></tr>'}
- </tbody><tfoot><tr><th colspan="4"></th><th class="r">${stkQty(tiq,unit)}</th><th class="r">${fmt(tiv)}</th>
- <th class="r">${stkQty(toq,unit)}</th><th class="r">${fmt(tov)}</th>
+  ||'<tr><td colspan="12" class="muted">No vouchers in this month.</td></tr>'}
+ </tbody><tfoot><tr><th colspan="4">Total</th><th class="r">${stkQty(tiq,unit)}</th><th></th><th class="r">${fmt(tiv)}</th>
+ <th class="r">${stkQty(toq,unit)}</th><th></th><th class="r">${fmt(tov)}</th>
  <th class="r">${stkQty(runQ,unit)}</th><th class="r">${fmt(runV)}</th></tr></tfoot></table>
  <p class="muted" style="padding:4px 14px">Totals as per 'Default' valuation</p>
  ${stkBottom([["Q","Quit",0,"stkBack()"],["Enter","Alter",0,"stkEnter()"],["Space","Select",0,"stkSelect()"],
