@@ -2598,17 +2598,18 @@ async function syncAcceptInner(){
     ' Fix the stock item name in Masters or Cafe, then Fetch again.';
    alert(msg);const m=$("syncMsg");if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';return}}
  if(!confirm('Post '+syncRows.length+' vouchers into '+company+'?'))return;
- S.syncPosted=S.syncPosted||[];const done=new Set([...S.syncPosted,...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
+ S.syncPosted=S.syncPosted||[];const done=new Set(S.vouchers.map(v=>v.syncId).filter(Boolean)); /* syncPosted alone must not block restoring a deleted Sales/Receipt half */
  const doneNum=new Set(S.vouchers.filter(v=>v.syncId&&v.number).map(v=>[v.date,String(v.type||'').toLowerCase(),String(v.number).trim().toUpperCase()].join('|')));
  /* Audit 24: skip reasons counted separately — duplicates are not
     the same as unbalanced / incomplete vouchers. */
  let n=0,skipDup=0,skipBad=0;const ids=[],badNos=[];
- for(const x of syncRows){if(done.has(x.id)){skipDup++;ids.push(x.id);continue}
+ for(const x of syncRows){
   const p=syncPlan(x,syncRows);
   const subs=[{p,syncId:x.id,number:x.voucher_no},
    ...(p.extra||[]).map(q=>({p:q,syncId:x.id+'-receipt',number:String(x.voucher_no||x.id)+'-R'}))];
-  if(doneNum.has([x.voucher_date,String(p.type||'').toLowerCase(),String(x.voucher_no||'').trim().toUpperCase()].join('|'))){
-   skipDup++;ids.push(x.id);S.syncPosted.push(x.id);continue}
+  /* Partial duplicate guard: if only Sales or only its Receipt was
+     deleted, re-Fetch posts the missing one only — never both again,
+     never loses the deleted half. Per-sub checks below decide. */
   if(!p.entries.length&&p.amount===0){ids.push(x.id);S.syncPosted.push(x.id);continue}
   if(subs.some(q=>!q.p.entries.length||Math.abs(q.p.entries.reduce((t,e)=>t+e.amount,0))>0.01)){
    skipBad++;badNos.push(String(x.voucher_no||x.id));continue}
@@ -2617,8 +2618,8 @@ async function syncAcceptInner(){
    for(const e of sub.p.entries)if(!S.ledgers[e.ledger])S.ledgers[e.ledger]={name:e.ledger,parent:syncParent(e.ledger,sub.p),opening:0};
    S.vouchers.push({id:'sync-'+sub.syncId,syncId:sub.syncId,type:sub.p.type,date:x.voucher_date,number:sub.number,party:sub.p.party,
     narration:sub.p.narration,entries:sub.p.entries,inventory:sub.p.inventory||[]});
-   done.add(sub.syncId);n++}
-  S.syncPosted.push(x.id);done.add(x.id);ids.push(x.id)}
+   done.add(sub.syncId);doneNum.add([x.voucher_date,String(sub.p.type||'').toLowerCase(),String(sub.number).trim().toUpperCase()].join('|'));n++}
+  if(!S.syncPosted.includes(x.id))S.syncPosted.push(x.id);done.add(x.id);ids.push(x.id)}
  const skipTxt=(skipDup?', '+skipDup+' duplicate(s) skipped':'')
   +(skipBad?', '+skipBad+' NOT posted (unbalanced/incomplete: '+badNos.join(', ')+' — fix in Sheba Sales, then Fetch again)':'');
  audit('Day-End Sync Post',n+' vouchers'+skipTxt);await saveNow();
@@ -2891,9 +2892,9 @@ function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-
     show the Cr Cash/Bank ledger; Receipt must show the Cr party ledger,
     not Dr Cash. Day-End vouchers are stored Dr-first, so reorder only in
     the XML; amounts/signs and stored entries stay untouched. Payment keeps order (expense Dr first); Sales party-first handled below. */
- let entries=(v.type==='Contra'||v.type==='Receipt')
+ let entries=(v.type==='Contra'||v.type==='Receipt'||v.type==='Purchase')
   ?[...v.entries.filter(e=>e.amount>0),...v.entries.filter(e=>e.amount<=0)]
-  :[...v.entries];
+  :[...v.entries]; /* Purchase: Cr supplier first, Dr Purchase ledger second (inventory stays on Purchase entry) */
  /* Sales shop name first (Afia 2026-12-29): Tally Day Book Particulars
     shows the first ledger entry. A fully cash-collected sale stores only
     Cash Dr + Sales Cr (party due 0, no party entry), so Tally showed
@@ -4213,7 +4214,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.31";
+const APP_VERSION="2.12.32";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11092,6 +11093,7 @@ async function olEstablishBaselineIfNeeded(){
    same-hash ones are marked verified, different ones conflict.
    Their ledgers + extra:company (syncPosted) ride along only when
    missing online, so office duplicate-block also arrives. */
+function olDirtyVoucherIds(){try{return JSON.parse(localStorage.getItem("sap-dirty-vouchers::"+company)||"[]")}catch(e){return[]}}
 function olDayEndUnchecked(){
  const checked=new Set((olMeta&&olMeta.dayEndOnlineIds)||[]);
  return (S&&S.vouchers||[]).filter(v=>v&&v.syncId&&!checked.has("voucher:"+v.id))}
@@ -11099,14 +11101,15 @@ async function olDayEndRescue(entities){
  const checked=new Set(olMeta.dayEndOnlineIds||[]);
  const vch=(entities||[]).filter(e=>e.kind==="voucher"&&e.data&&e.data.syncId
   &&!checked.has(e.entity_id));
- if(!vch.length)return[];
+ /* Manual Purchase/other final vouchers: dirty rescue must run even
+    when no unchecked Day-End voucher exists (29 Dec safeguard). */
  const byId=new Map((entities||[]).map(e=>[e.entity_id,e]));
  const want=new Map(vch.map(e=>[e.entity_id,e]));
  for(const e of vch)for(const en of (e.data.entries||[])){
   const le=byId.get("ledger:"+en.ledger);if(le)want.set(le.entity_id,le)}
  const extra=byId.get("extra:company");if(extra)want.set(extra.entity_id,extra);
  let heads={};
- try{heads=await olRemoteHeads([...want.keys()])}catch(e){if(_olCancel)throw e;return[]}
+ if(want.size)try{heads=await olRemoteHeads([...want.keys()])}catch(e){if(_olCancel)throw e;return[]}
  const out=[];let marked=false;
  for(const e of want.values()){const h=heads[e.entity_id];
   if(h&&!h.deleted&&h.hash===e.hash){
@@ -11119,7 +11122,7 @@ async function olDayEndRescue(entities){
  if(marked){olMeta.dayEndOnlineIds=[...checked];await olSaveMeta()}
  /* v2.12.25: final-voucher dirty rescue — alteration Accept recorded
     id+pre-edit base hash; baseline snapshot may have swallowed it */
- try{const dirty=JSON.parse(localStorage.getItem("sap-dirty-vouchers::"+company)||"[]");
+ try{const dirty=olDirtyVoucherIds();
   const have=new Set(out.map(e=>e.entity_id));
   for(const d of dirty){const e=byId.get(d.id);if(!e||have.has(d.id))continue;
    if(d.base)olMeta.hashes[d.id]=d.base;else delete olMeta.hashes[d.id];
@@ -11144,7 +11147,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  /* Held queue/conflicts also stay pull-only on auto-sync: re-scanning
     and re-pushing them every 90s was part of the loop. They wait for
     manual Sync Now / conflict choice, chip still shows Pending. */
- if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending&&!olDayEndUnchecked().length){
+ if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending&&!olDayEndUnchecked().length&&!olDirtyVoucherIds().length){
   try{const _appliedFast=await olPull(false,false,6*3600000);
    await olRpAutoSync(false,false);
    olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
