@@ -4103,7 +4103,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.16";
+const APP_VERSION="2.12.17";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -8702,7 +8702,11 @@ function updateDemo(){
   const role=el.dataset.derived;let v=0;
   if(role==="party")v=vf.mode==="item"?Math.max(0,c.total-splitTotal()):partsTotal();
   else if(role==="account")v=vf.mode==="item"?Math.abs(c.subtotal):partsTotal();
-  el.value=v?fmt(v):""});
+  else if(role==="roundoff")v=Math.abs(c.roundOff||0);
+  /* Full-cash Day-End sale: party due is really 0 — show 0.00, blank
+     looked like a missing amount (Afia 2026-12-29). New blank voucher
+     (no total yet) stays blank. */
+  el.value=v?fmt(v):((c.total||partsTotal())?"0.00":"")});
  const td=q("[data-total-debit]"),tc=q("[data-total-credit]");
  if(td)td.textContent=fmt(dr);if(tc)tc.textContent=fmt(cr);
  const tq=q(".demo-qty");
@@ -8838,7 +8842,10 @@ function transform(){
    if(disc){disc.title="Disc.";line.appendChild(disc)}
    else{
     const onh=document.createElement("span");onh.className="onh";
-    if(i.item)onh.textContent=fmt(stockOnHand(i.item))+" "+unit;
+    /* Label it: bare "3.00 pcs" beside qty 1 read as qty 3 (Afia
+       2026-12-29). This is stock on hand before this voucher. */
+    if(i.item){onh.textContent="Stock: "+fmt(stockOnHand(i.item))+" "+(unit.toLowerCase()==="pcs"?"pcs":unit);
+     onh.title="Stock on hand before this voucher"}
     line.appendChild(onh)}
    const cell=document.createElement("span");cell.className="amtcell";
    cell.dataset.amtcell=ix;
