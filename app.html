@@ -4073,7 +4073,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.13";
+const APP_VERSION="2.12.14";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -10024,7 +10024,7 @@ function olRenderChip(){try{let el=document.getElementById("olChip");const strip
   :olConflicts.length?"Conflict — tap to choose"
   :olBusy?"Syncing…"
   :q?(navigator.onLine===false?"Offline — Pending "+q:"Pending "+q)
-  :(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…"))
+  :(olStatus&&/Login needed/.test(olStatus)?olStatus:(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…")))
   +(olMeta&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online Sanguine (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
@@ -10105,6 +10105,7 @@ window.__sapOlBusy=()=>!!(olBusy||_olAutoRunning);
 function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&olMeta&&olMeta.enabled&&olHasSession()}
 function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return}
+ if(olMeta&&olMeta.enabled&&!olHasSession()){olSetStatus("Login needed — Pending");return}
  /* v2.12.1: a save during a running sync must not queue another full
     sync behind it (loop). Remember it; one follow-up runs only if a
     real local change is still unsynced when this sync finishes. */
@@ -10210,7 +10211,7 @@ async function olPush(entities,deletedIds,force){
 function olAddConflict(entityId,localEntity,remoteHead){
  if(olConflicts.some(c=>c.entity_id===entityId))return;
  olConflicts.push({entity_id:entityId,localHash:localEntity?localEntity.hash:"deleted",remoteHash:remoteHead.hash,remoteVersion:remoteHead.version,at:olNow()})}
-async function olPull(full,sweepDeleted){
+async function olPull(full,sweepDeleted,overlapMs){
  /* v2.8.72: 91,552 tombstone pull-e age proti 1,000 page-e puro
     481k-voucher state saveNow hoto (92 bar) + voucher delete-e proti
     row-e puro array filter — app hang. Ekhon: page head shudhu,
@@ -10270,7 +10271,11 @@ async function olPull(full,sweepDeleted){
   olProgress="Checking online changes…";olRenderProgress(true);
   for(;;){if(_olCancel)throw new Error("Sync cancelled");
    let path="apex_online_entities?company=eq."+encodeURIComponent(company)+"&order=updated_at.asc,entity_id.asc&limit=1000&offset="+offset+"&select=entity_id,kind,entity_key,year,hash,version,deleted,updated_at";
-   if(cursor)path+="&updated_at=gt."+encodeURIComponent(cursor);
+   /* Overlap window: updated_at is the pushing PC clock. A home PC
+      clock behind the office cursor must not hide posted vouchers;
+      already-applied rows in the window are hash-skipped. */
+   const _qCursor=cursor&&overlapMs?new Date(Date.parse(cursor)-overlapMs).toISOString():cursor;
+   if(_qCursor)path+="&updated_at=gt."+encodeURIComponent(_qCursor);
    const rows=await olApi(path,{timeout:30000});if(!rows.length)break;
    seen+=rows.length;
    olProgress="Downloading online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…";olRenderProgress();
@@ -10301,7 +10306,12 @@ async function olPull(full,sweepDeleted){
      await new Promise(r=>setTimeout(r,0))}};
    await Promise.all([dworker(),dworker(),dworker(),dworker()]);
    const ready=[];
-   for(const r of need){if(!r.deleted){if(!dataMap.has(r.entity_id))continue;r.data=dataMap.get(r.entity_id)}
+   for(const r of need){if(!r.deleted){if(!dataMap.has(r.entity_id))continue;r.data=dataMap.get(r.entity_id);
+     /* Overlap window: stored hash purono format-er holeo data hubohu
+        mille apply/push-back ping-pong hobe na. */
+     const _loc=localMap.get(r.entity_id);
+     if(_loc&&olDataHash(r.data)===_loc.hash){
+      olMeta.hashes[r.entity_id]=_loc.hash;olMeta.versions[r.entity_id]=r.version;continue}}
     ready.push(r);
     if(r.deleted){delete olMeta.hashes[r.entity_id];localMap.delete(r.entity_id)}
     else{olMeta.hashes[r.entity_id]=r.hash;localMap.set(r.entity_id,{entity_id:r.entity_id,hash:r.hash})}
@@ -10871,6 +10881,42 @@ async function olEstablishBaselineIfNeeded(){
  for(const e of entities)olMeta.hashes[e.entity_id]=e.hash;
  olMeta.baselineAt=olNow();olMeta.queue=[];olMeta.baselinePullPending=true;
  await olSaveMeta();return true}
+/* v2.12.14 Day-End rescue (Afia 28 Dec, home PC): vouchers posted from
+   Sheba Sales Day-End are genuinely new entries. If the first baseline
+   snapshot was taken after posting (or baselinePullPending re-snapshot),
+   their hashes were swallowed as "old local data" and they never
+   uploaded, so the office PC never saw that day's sales. Rescue:
+   syncId vouchers not yet verified online are head-checked every sync;
+   missing ones push (same entity_id upsert + CAS, so no duplicate),
+   same-hash ones are marked verified, different ones conflict.
+   Their ledgers + extra:company (syncPosted) ride along only when
+   missing online, so office duplicate-block also arrives. */
+function olDayEndUnchecked(){
+ const checked=new Set((olMeta&&olMeta.dayEndOnlineIds)||[]);
+ return (S&&S.vouchers||[]).filter(v=>v&&v.syncId&&!checked.has("voucher:"+v.id))}
+async function olDayEndRescue(entities){
+ const checked=new Set(olMeta.dayEndOnlineIds||[]);
+ const vch=(entities||[]).filter(e=>e.kind==="voucher"&&e.data&&e.data.syncId
+  &&!checked.has(e.entity_id));
+ if(!vch.length)return[];
+ const byId=new Map((entities||[]).map(e=>[e.entity_id,e]));
+ const want=new Map(vch.map(e=>[e.entity_id,e]));
+ for(const e of vch)for(const en of (e.data.entries||[])){
+  const le=byId.get("ledger:"+en.ledger);if(le)want.set(le.entity_id,le)}
+ const extra=byId.get("extra:company");if(extra)want.set(extra.entity_id,extra);
+ let heads={};
+ try{heads=await olRemoteHeads([...want.keys()])}catch(e){if(_olCancel)throw e;return[]}
+ const out=[];let marked=false;
+ for(const e of want.values()){const h=heads[e.entity_id];
+  if(h&&!h.deleted&&h.hash===e.hash){
+   if(e.kind==="voucher"&&!checked.has(e.entity_id)){
+    checked.add(e.entity_id);marked=true}
+   continue}
+  if(e.kind!=="voucher"&&h&&!h.deleted)continue; /* ledger/extra exists online: name resolves, never overwrite */
+  delete olMeta.hashes[e.entity_id]; /* CAS base empty: missing pushes, different conflicts */
+  out.push(e)}
+ if(marked){olMeta.dayEndOnlineIds=[...checked];await olSaveMeta()}
+ return out}
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
@@ -10890,8 +10936,8 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  /* Held queue/conflicts also stay pull-only on auto-sync: re-scanning
     and re-pushing them every 90s was part of the loop. They wait for
     manual Sync Now / conflict choice, chip still shows Pending. */
- if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending){
-  try{const _appliedFast=await olPull(false,false);
+ if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending&&!olDayEndUnchecked().length){
+  try{const _appliedFast=await olPull(false,false,6*3600000);
    await olRpAutoSync(false,false);
    olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
    if(_appliedFast)olRenderChip();
@@ -10917,22 +10963,25 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
    const _rpEarly=await olRpAutoSync(!quiet,!quiet);
    if(!quiet)toast("Local data found on this PC. Old accounts were not uploaded. Tick a year below and press Add to Online once; after that only new entries sync."+(_rpEarly&&_rpEarly.uploaded?" RP uploaded online: "+_rpEarly.uploaded+" prices.":_rpEarly&&_rpEarly.error?" RP sync failed: "+_rpEarly.error:""),9000);
    return}
-  const applied=await olPull(false,!quiet); /* tombstone age: duplicate copy sore gele checking-e porbe na */
-  if(_baselineMade||olMeta.baselinePullPending){
-   /* Baseline sync = pull only, push nothing. Re-snapshot after pull so
-      pulled online records / scoped openings are not pushed back. From
-      now on only entries created/changed after this baseline will sync. */
+  const applied=await olPull(false,!quiet,quiet?6*3600000:3*86400000); /* overlap: home/office clock skew-e posted voucher cursor-er pichone pore hariye jabe na */
+  const _wasBaseline=!!(_baselineMade||olMeta.baselinePullPending);
+  if(_wasBaseline){
+   /* Baseline sync = pull only for OLD local data. Re-snapshot after
+      pull so pulled online records / scoped openings are not pushed
+      back. Day-End posted vouchers are the one exception (rescue
+      below): they are new entries, never old accounts. */
    const _ents=await olEntitiesAsync(S,olMeta.archivedYears);
    olMeta.hashes={};for(const e of _ents)olMeta.hashes[e.entity_id]=e.hash;
    olMeta.baselineAt=olNow();olMeta.queue=[];olMeta.baselinePullPending=false;olMeta.lastSync=olNow();
-   _olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
-   const _rpBase=await olRpAutoSync(!quiet,!quiet);
-   olSetStatus(olConflicts.length?"Conflict — check Online Sanguine":"Saved Online");
-       if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, 0 pending. Old local accounts were not uploaded."
-     +(_rpBase&&_rpBase.error?" RP sync failed: "+_rpBase.error:"")
-     +(olConflicts.length?" WARNING: "+olConflicts.length+" record(s) exist both on this PC and online with different data — nothing was overwritten. Open Online Sanguine and choose which version stays.":""),olConflicts.length?12000:undefined);
-   return}
+   _olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}}
   const d=await olScan(true);
+  /* Day-End rescue merge: posted vouchers missing online push now,
+     even when baseline hash snapshot swallowed them. */
+  try{const _rescue=await olDayEndRescue(olMeta._entities||[]);
+   if(_rescue.length){const _have=new Set(d.changed.map(e=>e.entity_id));
+    for(const e of _rescue)if(!_have.has(e.entity_id))d.changed.push(e);
+    olMeta.queue=[...new Set([...d.changed.map(e=>e.entity_id),...d.deleted])];
+    await olSaveMeta()}}catch(e){if(_olCancel)throw e}
   /* One Accounts safety: stale PC theke ekbare hajar hajar change/delete
      auto-sync-e jabe na. Manual Sync Now-te review confirm lagbe. */
   const largeChange=d.changed.length>2000||d.deleted.length>50;
@@ -10947,9 +10996,14 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
    _olLocalDirty=true;olSetStatus("Pending "+olMeta.queue.length);return}
   const g=await olGuardScopeDeletes(d.deleted);
   const pushed=await olPush(d.changed,g.deletedIds,false);
+  try{const _checked=new Set(olMeta.dayEndOnlineIds||[]);let _marked=false;
+   for(const id of pushed)if(id.startsWith("voucher:")&&!_checked.has(id)){
+    const _e=d.changed.find(x=>x.entity_id===id);
+    if(_e&&_e.data&&_e.data.syncId){_checked.add(id);_marked=true}}
+   if(_marked){olMeta.dayEndOnlineIds=[..._checked];await olSaveMeta()}}catch(e){}
   /* v2.8.66: push/pull-er por full 96k rescan na — queue-te shudhu
      conflict + Drive-archive-e atkano scope delete thakbe. */
-  olMeta.queue=[...new Set([...olConflicts.map(c=>c.entity_id),
+  olMeta.queue=[...new Set([...(_wasBaseline?[]:olConflicts.map(c=>c.entity_id)),
    ...d.deleted.filter(id=>!g.deletedIds.includes(id))])];
   if(applied||pushed.length){olProgress="Finishing sync — updating online status…";olRenderProgress(true);
    if(olMeta.enabled)await olUpdateCompanyMeta(olMeta._entities);
@@ -11706,7 +11760,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
- olPrepare,olScan,olPush,olPull,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
+ olPrepare,olScan,olPush,olPull,olDayEndRescue,olDayEndUnchecked,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
  olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…");
  setTimeout(()=>{try{olDiscoverOnlineCompanies(true)}catch(e){}},1200)})}catch(e){}
