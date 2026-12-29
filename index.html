@@ -3867,6 +3867,7 @@ function dalStatus(){try{
  if(typeof olBusy!=="undefined"&&olBusy)return["Syncing…","sync"];
  const q=(typeof olMeta!=="undefined"&&olMeta&&olMeta.queue)?olMeta.queue.length:0;
  if(q)return[navigator.onLine===false?"Offline — Pending "+q:"Pending "+q,navigator.onLine===false?"off":"warn"];
+ if(typeof olIdleStatus==="function")return[olIdleStatus(),olIdleStatus()==="Saved Online"?"":"grey"];
  if(typeof olMeta!=="undefined"&&olMeta&&olMeta.enabled)return["Saved Online",""];
  return["Loading accounts…","grey"]}catch(e){return["Saved Online",""]}}
 function dalNorm(x){return (x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
@@ -4103,7 +4104,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.18";
+const APP_VERSION="2.12.19";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -9978,7 +9979,11 @@ function olArchiveYearsForSelected(selected,yearsPresent){
  return [...new Set((yearsPresent||[]).map(y=>parseInt(y)).filter(y=>y&&!sel.has(y)))].sort((a,b)=>a-b)}
 function olShouldArchive(totalBytes,thresholdMB){return olMB(totalBytes)>(thresholdMB||OL_ARCHIVE_MB)}
 /* ---- meta (per company, IndexedDB: hashes can be large) ---- */
-async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:false,hashes:{},versions:{},queue:[],lastSync:"",lastPull:"",archivedYears:[],storageBytes:0,email:localStorage.getItem("sap-online-email")||""};
+let _olMetaSeq=0;
+async function olLoadMeta(){const _seq=++_olMetaSeq,_co=company;
+ const _m=await idbGet(_co+"::online");
+ if(_seq!==_olMetaSeq||company!==_co)return olMeta; /* stale load must not overwrite newer meta */
+ olMeta=_m||{enabled:false,hashes:{},versions:{},queue:[],lastSync:"",lastPull:"",archivedYears:[],storageBytes:0,email:localStorage.getItem("sap-online-email")||""};
  if(!olMeta.hashes)olMeta.hashes={};if(!olMeta.versions)olMeta.versions={};if(!olMeta.queue)olMeta.queue=[];
  if(!olMeta.archivedYears)olMeta.archivedYears=[];
  if(!Array.isArray(olMeta.uploadedYears))
@@ -9991,7 +9996,9 @@ async function olLoadMeta(){olMeta=await idbGet(company+"::online")||{enabled:fa
     theke sorbe. Genuine change harabe na — base hash diff diye manual
     Sync Now-e abar dhora porbe. */
  if(!olMeta.manualOnlyV286){olMeta.manualOnlyV286=true;olMeta.queue=[]}
- olConflicts=olMeta.conflicts||[];return olMeta}
+ olConflicts=olMeta.conflicts||[];
+ if(typeof olHealEnabled==="function")olHealEnabled();
+ return olMeta}
 async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;
  /* _entities (96k record) IDB-te likhle proti save-e second-er freeze */
  const{_entities,_forceExtra,...rest}=olMeta;await idbSet(company+"::online",rest)}
@@ -10061,7 +10068,7 @@ function olRenderChip(){try{let el=document.getElementById("olChip");const strip
   :olConflicts.length?"Conflict — tap to choose"
   :olBusy?"Syncing…"
   :q?(navigator.onLine===false?"Offline — Pending "+q:"Pending "+q)
-  :(olStatus&&/Login needed/.test(olStatus)?olStatus:(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…")))
+  :(olStatus&&/Login needed/.test(olStatus)?olStatus:olIdleStatus()))
   +(olMeta&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online Sanguine (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
@@ -10140,9 +10147,32 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
 let _olAutoT=null,_olAutoRunning=false,_olLocalDirty=true,_olResyncNeeded=false,_olLastFullSyncAt=0;
 window.__sapOlBusy=()=>!!(olBusy||_olAutoRunning);
 function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&olMeta&&olMeta.enabled&&olHasSession()}
+/* v2.12.19 (Afia screenshot 29 Dec: chip stuck "Loading accounts…"
+   with data + last entry present): meta.enabled could stay false
+   (baseline scope check failed once / stale meta load race), then
+   chip showed Loading forever AND auto-sync silently no-oped
+   (olAutoEligible false), so nothing ever healed it. Now: online
+   evidence in meta (lastSync/hashes/uploaded years) heals enabled,
+   idle status never says Loading when accounts are on screen, and
+   a save/interval with data+session but enabled off retries the
+   auto data source (baseline/heal) throttled instead of no-op. */
+function olMetaOnlineEvidence(){return !!(olMeta&&(olMeta.enabled||olMeta.lastSync||olMeta.lastPull
+ ||(olMeta.uploadedYears||[]).length||Object.keys(olMeta.hashes||{}).length))}
+function olHealEnabled(){if(olMeta&&!olMeta.enabled&&olMetaOnlineEvidence()){
+  olMeta.enabled=true;try{olSaveMeta()}catch(e){}return true}
+ return !!(olMeta&&olMeta.enabled)}
+function olIdleStatus(){if(olHealEnabled())return"Saved Online";
+ try{if(typeof S!=="undefined"&&olStateHasData(S))return"Local data found"}catch(e){}
+ return"Loading accounts…"}
+let _olHealAt=0;
+function olHealRetry(){if(olOnlineBlockedCompany()||olViewOnly()||olBusy||_olAutoRunning)return false;
+ if(!olHasSession()||navigator.onLine===false)return false;
+ if(Date.now()-_olHealAt<60000)return false;_olHealAt=Date.now();
+ try{olAutoDataSource()}catch(e){}return true}
 function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return}
  if(olMeta&&olMeta.enabled&&!olHasSession()){olSetStatus("Login needed — Pending");return}
+ if(olMeta&&!olHealEnabled()){olHealRetry();return}
  /* v2.12.1: a save during a running sync must not queue another full
     sync behind it (loop). Remember it; one follow-up runs only if a
     real local change is still unsynced when this sync finishes. */
@@ -10152,7 +10182,7 @@ function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
 async function olAutoSync(reason){
  if(reason==="save")_olLocalDirty=true; /* a save happened: full check */
  if(_olAutoRunning||olBusy)return false;
- if(!olAutoEligible())return false;
+ if(!olAutoEligible()){if(olMeta&&!olMeta.enabled)olHealRetry();return false}
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return false}
  _olAutoRunning=true;
  try{await olSyncNow(true,{auto:true,reason});return true}
@@ -10860,7 +10890,9 @@ async function olAutoDataSource(){
    try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("live");
     localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
    if(kind!=="live")await loadCompany();
-   await olLoadMeta();olSetStatus("Saved Online");olScheduleScan();return "live"};
+   await olLoadMeta();
+   if(olMeta&&!olMeta.enabled){olMeta.enabled=true;try{await olSaveMeta()}catch(e){}}
+   olSetStatus("Saved Online");olScheduleScan();return "live"};
   if(kind==="office"&&hasLocal)return useLocal();
   if(kind==="live"&&hasLive)return useLiveCache();
   if(!kind&&hasLive)return useLiveCache(); /* downloaded live cache is current; old local stays separate, untouched */
@@ -11780,12 +11812,12 @@ window.__rem={remCheck,remMarkDirty,remClear,remLoad,REM_MS,setReady:t=>{_remRea
 const _olSave=save;save=function(){_olSave();if(!olViewOnly()&&!_olApplying&&!olSuppress){_olLocalDirty=true;olScheduleScan();remMarkDirty()}};
 const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!olViewOnly()&&!_olApplying&&!olSuppress){_olLocalDirty=true;olScheduleScan();remMarkDirty()}return r};
 const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- olSetStatus(olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olMeta.enabled?"Saved Online":"Loading accounts…");
+ olSetStatus(olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olIdleStatus());
  if(!olOnlineBlockedCompany())setTimeout(()=>olAutoDataSource(),800)}catch(e){}};
 window.addEventListener("online",()=>{toast("Internet back — auto-sync starting…");olScheduleScan()});
 window.addEventListener("offline",()=>olSetStatus("Offline — Pending"));
 setInterval(()=>{try{if(document.visibilityState==="visible")olAutoSync("interval")}catch(e){}},90000);
-window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
+window.olIdleStatus=olIdleStatus;window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
 window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
@@ -11798,8 +11830,8 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olDayEndRescue,olDayEndUnchecked,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,setStorage:s=>{olStorage=s}};
-try{olLoadMeta().then(()=>{olSetStatus(olMeta&&olMeta.enabled?"Saved Online":"Loading accounts…");
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,olIdleStatus,olHealEnabled,olMetaOnlineEvidence,setStorage:s=>{olStorage=s}};
+try{olLoadMeta().then(()=>{olSetStatus(olIdleStatus());
  setTimeout(()=>{try{olDiscoverOnlineCompanies(true)}catch(e){}},1200)})}catch(e){}
 })();
 /*ONLINE-BLOCK-END*/
