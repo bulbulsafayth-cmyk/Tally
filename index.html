@@ -483,6 +483,14 @@ button,input,select,textarea{font-family:inherit}
 @media(max-width:1500px){.findbar{width:min(480px,44%)}.topmenu{font-size:14px}.topmenu .gotoBtn{padding:7px 22px}}
 @media(max-width:1200px){.findbar{width:min(420px,60%)}.topmenu{font-size:13px;gap:4px}.topmenu .gotoBtn{padding:6px 14px}}
 @media(max-height:820px){.top{padding-top:5px;padding-bottom:5px}.findbar{margin-bottom:3px}.findbar input{padding:4px 12px}}
+/* v2.12.21 (Afia 29 Dec): voucher text slightly bigger/clearer, NO bold */
+.vch-wrap .vch-body{font-size:13.5px;line-height:1.5}
+.vch-wrap .vch-body .inp,.vch-wrap .vch-body textarea{font-size:13.5px}
+.vch-wrap .vch-tbl th{font-size:13px}
+.vch-wrap .vch-tbl .onh{font-size:12.5px}
+.vch-wrap .curbal{font-size:12.5px}
+.vch-datebox,.vch-typebar{font-size:13.5px}
+.vchview table{font-size:15px}
 </style></head><body>
 <div id="sanguineSplash" aria-hidden="true"><style>
 #sanguineSplash{position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#ffffff;color:#0a2e44;font-family:system-ui,Segoe UI,Arial,sans-serif;animation:splashOut .3s ease 1.7s forwards}
@@ -1233,7 +1241,7 @@ function viewDayBook(){if(!dbFilter.from){const t=dhakaToday();
 function findVoucher(id){return S.vouchers.find(v=>v.id===id)}
 function viewVoucher(id){const v=findVoucher(id);if(!v)return;
  $("main").innerHTML=head(v.type+" Voucher "+(v.number||""),v.date+" • "+esc(v.party||""))+`
- <div class="card"><table><tr><th>Ledger</th><th class="r">Debit</th><th class="r">Credit</th></tr>
+ <div class="card vchview"><table><tr><th>Ledger</th><th class="r">Debit</th><th class="r">Credit</th></tr>
  ${v.entries.map(e=>`<tr><td>${esc(e.ledger)}${(e.bills||[]).map(b=>`<br><span class="muted">Bill ${esc(b.name)}: ৳ ${fmt(Math.abs(b.amount))}</span>`).join("")}</td>
  <td class="r">${e.amount<0?fmt(-e.amount):""}</td><td class="r">${e.amount>0?fmt(e.amount):""}</td></tr>`).join("")}</table>
  ${v.inventory&&v.inventory.length?`<h2 class="mt">Inventory</h2><table><tr><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr>
@@ -4104,7 +4112,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.20";
+const APP_VERSION="2.12.21";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5030,13 +5038,20 @@ function stkSummaryRows(){const items=stkItems();let rows;
     qty:0,value:0,profit:0,unit:i.unit};
    g[k].qty+=i.qty;g[k].value+=i.value;g[k].profit+=i.profit}
   rows=Object.values(g).map(r=>({...r,rate:r.qty?r.value/r.qty:0}))}
+ /* v2.12.21 (Afia): only current-quantity stock shows; zero-qty old
+    groups/items hidden. Their residual value stays in Grand Total. */
+ const _hz=rows.filter(r=>!r.qty);
+ stk.hiddenZero={count:_hz.length,value:_hz.reduce((x,r)=>x+r.value,0),
+  profit:_hz.reduce((x,r)=>x+r.profit,0)};
+ rows=rows.filter(r=>r.qty);
  rows=rows.filter(r=>!stk.removed.has(r.kind+":"+r.name));
  if(stk.filter)rows=rows.filter(r=>r.name.toLowerCase().includes(stk.filter.toLowerCase()));
  return rows.sort((a,b)=>a.name.localeCompare(b.name))}
 function stkSummary(){stripTitle("Stock Summary",company);
  const rows=stkSummaryRows();stk.rows=rows;
  if(stk.sel>=rows.length)stk.sel=Math.max(0,rows.length-1);
- const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0),tp=rows.reduce((s,r)=>s+r.profit,0);
+ const _hz=stk.hiddenZero||{count:0,value:0,profit:0};
+ const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0)+_hz.value,tp=rows.reduce((s,r)=>s+r.profit,0)+_hz.profit;
  $("main").innerHTML=`<div class="stk">${stkHead("Stock Summary",
   `<b>${esc(company)}</b>For ${fmtDateShort(period.to)}<b>Closing Balance</b>`)}
  <table><thead><tr><th></th><th class="r">Quantity</th><th class="r"><i>Rate</i></th><th class="r">Value</th>
@@ -5049,6 +5064,7 @@ function stkSummary(){stripTitle("Stock Summary",company);
  </tbody><tfoot><tr><th>Grand Total</th><th class="r">${tq?fmt(tq):""}</th><th></th>
  <th class="r">${fmt(tv)}</th>${stk.profit?`<th class="r">${fmt(tp)}</th>`:""}</tr></tfoot></table>
  ${stk.profit?'<p class="muted" style="padding:4px 14px">Gross Profit is an estimate: outward value minus outward qty at average inward rate.</p>':""}
+ ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items hidden (${_hz.count}). Their value ${fmt(_hz.value)} is included in Grand Total.</p>`:""}
  ${stkBottom([["Q","Quit",0,"stkBack()"],["Space","Select",0,"stkSelect()"],["","","1"],["","","1"],
   ["R","Remove Line",0,"stkRemove()"],["U","Restore Line",0,"stkRestore()"]])}</div>`}
 function stkGroup(){stripTitle("Stock Group Summary",company);
@@ -5062,11 +5078,15 @@ function stkGroup(){stripTitle("Stock Group Summary",company);
   if(!g[k])g[k]={kind:isSub?"group":"item",name,qty:0,value:0,profit:0,unit:i.unit};
   g[k].qty+=i.qty;g[k].value+=i.value;g[k].profit+=i.profit}
  let rows=Object.values(g).map(r=>({...r,rate:r.qty?r.value/r.qty:0}));
+ const _hzr=rows.filter(r=>!r.qty);
+ const _hz={count:_hzr.length,value:_hzr.reduce((x,r)=>x+r.value,0),
+  profit:_hzr.reduce((x,r)=>x+r.profit,0)};
+ rows=rows.filter(r=>r.qty);
  rows=rows.filter(r=>!stk.removed.has(r.kind+":"+r.name));
  if(stk.filter)rows=rows.filter(r=>r.name.toLowerCase().includes(stk.filter.toLowerCase()));
  rows.sort((a,b)=>a.name.localeCompare(b.name));stk.rows=rows;
  if(stk.sel>=rows.length)stk.sel=Math.max(0,rows.length-1);
- const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0),tp=rows.reduce((s,r)=>s+r.profit,0);
+ const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0)+_hz.value,tp=rows.reduce((s,r)=>s+r.profit,0)+_hz.profit;
  $("main").innerHTML=`<div class="stk">${stkHead("Stock Group Summary",
   `<i>${esc(stk.group)}</i><b>${esc(company)}</b>For ${fmtDateShort(period.to)}<b>Closing Balance</b>`)}
  <table><thead><tr><th></th><th class="r">Quantity</th><th class="r"><i>Rate</i></th><th class="r">Value</th>
@@ -5079,7 +5099,8 @@ function stkGroup(){stripTitle("Stock Group Summary",company);
  </tbody><tfoot><tr><th>Grand Total</th><th class="r">${tq?fmt(tq):""}</th><th></th>
  <th class="r">${fmt(tv)}</th>${stk.profit?`<th class="r">${fmt(tp)}</th>`:""}</tr></tfoot></table>
  ${stkBottom([["Q","Quit",0,"stkBack()"],["Space","Select",0,"stkSelect()"],["","","1"],["","","1"],
-  ["R","Remove Line",0,"stkRemove()"],["U","Restore Line",0,"stkRestore()"]])}</div>`}
+  ["R","Remove Line",0,"stkRemove()"],["U","Restore Line",0,"stkRestore()"]])}
+ ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items hidden (${_hz.count}). Their value ${fmt(_hz.value)} is included in Grand Total.</p>`:""}</div>`}
 function stkMonths(){const out=[];const d=new Date(period.from+"T00:00:00");
  d.setDate(1);const M=["January","February","March","April","May","June","July","August","September","October","November","December"];
  for(let i=0;i<12;i++){const y=d.getFullYear(),m=d.getMonth();
