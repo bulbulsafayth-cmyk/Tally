@@ -2226,6 +2226,19 @@ const SYNC_URL='https://pdemcgpewxzwebukrato.supabase.co'; /* Tally Supabase pro
 const SYNC_KEY='sb_publishable_6NkCjDFLUzy00g1HC1O3Xg_GHQ6Xrco';
 let syncRows=[],syncToken='';
 function syncKind(v){return String(v.type||'').trim()}
+/* Showroom Day-End pilot (29 Dec 2026, Afia approved): Sheba Distribution
+   fetches office=cox (Sheba Sales); each "Showroom: <name>" company fetches
+   only its own Cafe vouchers, office='cafe-'+slug(<name>). Lohagara and
+   every other company stay blocked — hisab never mixes. */
+function dayEndSlug(name){return String(name||'').toLowerCase()
+ .replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')}
+function dayEndOfficeFor(name){const c=String(name||'').trim();
+ if(c==='Sheba Distribution')return 'cox';
+ const m=c.match(/^Showroom:\s*(.+)$/i);
+ if(m){const slug=dayEndSlug(m[1]);if(slug)return 'cafe-'+slug}
+ return ''}
+function dayEndOffice(){return dayEndOfficeFor(typeof company!=='undefined'?company:'')}
+window.__sapDayEndOffice=dayEndOffice;window.__sapDayEndOfficeFor=dayEndOfficeFor;
 /* Daily Cash Status preset name -> existing Tally ledger (no duplicate ledger) */
 const SYNC_ALIAS={
  'dbbl 5451':'Dutch Bangla Bank(5451)','dbbl 1994':'Dutch Bangla Bank(11994)',
@@ -2363,12 +2376,34 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
    flags.push(e.ledger+' (brand ledger not in Masters — check)');
   entries=entries.filter(e=>e.ledger&&Math.abs(e.amount)>0.005)
    .map(e=>({...e,ledger:syncLedgerName(e.ledger)}));
+  const payloadCompany=String(v.company||'').trim();
+  const companyMismatch=!!payloadCompany&&payloadCompany!==String(typeof company!=='undefined'?company:'').trim();
+  if(companyMismatch)flags.push('Company mismatch: voucher is for '+payloadCompany+', open company is '+String(typeof company!=='undefined'?company:'')+' — Accept blocked');
   return{label,type,party:syncLedgerName(party),amount,entries,parents,flags,inventory:(inv&&inv.inventory)||[],itemWarnings:(inv&&inv.warnings)||[],itemPreview:(inv&&inv.preview)||[],
+   source:String(v.source||'').trim().toLowerCase(),showroom:String(v.showroom||'').trim(),payloadCompany,companyMismatch,
    narration:narration||v.narration||('Day-End Sync '+label),
    drL:entries.filter(e=>e.amount<0).map(e=>e.ledger).join(', ')||'—',
    crL:entries.filter(e=>e.amount>0).map(e=>e.ledger).join(', ')||'—'}};
  const dr=(l,a,parent)=>{if(parent){parents[l]=parent;parents[syncLedgerName(l)]=parent}return{ledger:l,amount:-a,bills:[]}};
  const cr=(l,a,parent)=>{if(parent){parents[l]=parent;parents[syncLedgerName(l)]=parent}return{ledger:l,amount:a,bills:[]}};
+ if(String(v.source||'').trim().toLowerCase()==='cafe'){
+  /* Cafe showroom payload: lines[] already signed (Dr negative, Cr
+     positive) with exact ledger names; items[] must deduct stock. */
+  const entries=[];
+  if(Array.isArray(v.lines))for(const ln of v.lines){if(!ln)continue;
+   const name=String(ln.ledger||ln.name||ln.ledger_name||'').trim();
+   const a=+ln.amount||0;if(!name||!a)continue;
+   const parent=syncParent(syncLedgerName(name),null);
+   parents[name]=parent;parents[syncLedgerName(name)]=parent;
+   entries.push({ledger:name,amount:a,bills:[]})}
+  const p=plan(k||'Sales',k||'Sales',v.party||retail,amt,entries,
+   v.narration||('Cafe Day-End sales'+(v.showroom?' — '+v.showroom:'')),syncInventory(v,1));
+  /* Preview must flag every cafe line ledger not in Masters (Accept asks
+     via the unknown-ledger check; nothing is created silently). */
+  for(const e of p.entries)
+   if(!Object.keys(S.ledgers).some(n=>n.toLowerCase()===String(e.ledger).toLowerCase()))
+    p.flags=[...new Set([...(p.flags||[]),e.ledger])];
+  return p}
  if(k==='Sales'){const sales=brandLedgerName(v.brand,'Sales');
   /* Afia rule: Sales cheque counted as Cash in Tally. New payload (02-Dec-FJ):
      cash already = cash_only + cheque, so use cash as-is (never add cheque again).
@@ -2485,15 +2520,19 @@ function syncPlan(x,allRows){const v=x.voucher||{},k=syncKind(v),amt=+v.amount||
 function syncParent(l,p){if(p&&p.parents&&p.parents[l])return p.parents[l];
  if(l==='Cash')return'Cash-in-hand';if(/bank/i.test(l))return'Bank Accounts';
  if(/trade promotion/i.test(l))return/receivable/i.test(l)?'Indirect Incomes':'Indirect Expenses';
- if(l==='Discount Allowed'||/expense|transport|salary|rent|charge/i.test(l))return'Indirect Expenses';
- if(/^Sales/i.test(l))return'Sales Accounts';return'Sundry Debtors'}
+ if(l==='Discount Allowed'||/discount|promo|expense|transport|salary|rent|charge/i.test(l))return'Indirect Expenses';
+ if(/^sales?\b/i.test(l))return'Sales Accounts';
+ if(/^purchase\b/i.test(l))return'Purchase Accounts';
+ if(/bkash|nagad|upay|rocket/i.test(l))return'Bank Accounts';
+ return'Sundry Debtors'}
 
-function viewDaySync(){$("main").innerHTML=head("Day-End Sync","Sheba Sales accepted vouchers for "+company+" — login with your Sheba Sales Admin email")+
+function viewDaySync(){const _cafe=/^Showroom:/i.test(String(company||''));
+ $("main").innerHTML=head("Day-End Sync",(_cafe?"Cafe accepted vouchers for ":"Sheba Sales accepted vouchers for ")+company+" — login with your Admin email")+
  `<div class="card"><p class="row"><input id="syncEmail" class="inp" placeholder="Admin email" style="flex:1">
  <input id="syncPass" type="password" class="inp" placeholder="Password" style="flex:1">
  <button class="btn" onclick="syncFetch()">Fetch Pending Vouchers</button>
  <button class="btn2" onclick="go('gateway')">Back</button></p>
- <p class="muted">Password is not saved. Accept posts into <b>${esc(company)}</b> only. Duplicate sync vouchers are blocked.</p>
+ <p class="muted">Password is not saved. Accept posts into <b>${esc(company)}</b> only (office: ${esc(dayEndOffice())}). Duplicate sync vouchers are blocked.</p>
  <p class="row"><button class="btn2" style="color:#b91c1c;border-color:#b91c1c" onclick="syncReset()">Delete Synced Vouchers and Re-sync</button>
  <span class="muted">${S.vouchers.filter(v=>v.syncId).length} synced voucher(s) in ${esc(company)} — for test: delete them here, then Fetch brings the same vouchers again. Other vouchers are not touched.</span></p>
  <div id="syncMsg"></div><div id="syncOut"></div></div>`}
@@ -2502,25 +2541,40 @@ async function syncFetch(){const m=$("syncMsg");m.innerHTML='<p class="muted">Fe
   if(!syncToken){if(!em||!pw)throw new Error("Admin email and password required.");
    const r=await fetch(SYNC_URL+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:SYNC_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:em,password:pw})});
    const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||'Login failed');syncToken=j.access_token}
-  const r=await fetch(SYNC_URL+"/rest/v1/apex_sync_vouchers?status=in.(pending,accepted)&office=eq.cox&order=voucher_date,voucher_no&select=id,voucher_date,voucher_no,voucher,status",
+  const _office=dayEndOffice();
+  if(!_office)throw new Error('Day-End Sync is blocked in '+company+'. Open Sheba Distribution or a Showroom company first (F3). Nothing was fetched or posted.');
+  const r=await fetch(SYNC_URL+"/rest/v1/apex_sync_vouchers?status=in.(pending,accepted)&office=eq."+encodeURIComponent(_office)+"&order=voucher_date,voucher_no&select=id,voucher_date,voucher_no,voucher,status",
    {headers:{apikey:SYNC_KEY,Authorization:'Bearer '+syncToken}});
   const j=await r.json();if(!r.ok)throw new Error(j.message||'Fetch failed');
   syncRows=j;const posted=new Set([...(S.syncPosted||[]),...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
   const plans=syncRows.map(x=>syncPlan(x,syncRows));
-  const newLed=[...new Set(plans.flatMap(p=>p.flags||[]))];const itemWarn=[...new Set(plans.flatMap(p=>p.itemWarnings||[]))];
+  const newLed=[...new Set(plans.flatMap(p=>(p.flags||[]).filter(f=>!/^Company mismatch:/.test(f))))];const itemWarn=[...new Set(plans.flatMap(p=>p.itemWarnings||[]))];
+  const coMismatch=[...new Set(plans.filter(p=>p.companyMismatch).map(p=>p.payloadCompany))];
   m.innerHTML=syncRows.length?`<p><b>${syncRows.length} pending vouchers</b> • Total ৳ ${fmt(plans.reduce((t,p)=>t+p.amount,0))}</p>
    ${newLed.length?'<p style="color:#b45309"><b>Check:</b> no Tally ledger matched for '+esc(newLed.join(', '))+' — a new ledger will be created on post.</p>':''}
    ${itemWarn.length?'<p style="color:#b91c1c"><b>Stock warning:</b> '+esc(itemWarn.join('; '))+'</p>':''}
+   ${coMismatch.length?'<p style="color:#b91c1c"><b>Company mismatch:</b> voucher(s) are for '+esc(coMismatch.join(', '))+', open company is '+esc(company)+' — Accept is blocked. Open the correct company (F3), then Fetch again.</p>':''}
    <p class="row"><button class="btn" onclick="syncAccept()">Accept and Post All</button></p>`
-   :'<p><b>No pending vouchers.</b> Accept a date in Sheba Sales Day-End Sync first.</p>';
+   :'<p><b>No pending vouchers.</b> Accept a date in '+(String(_office).indexOf('cafe-')===0?'Cafe':'Sheba Sales')+' Day-End Sync first.</p>';
   $("syncOut").innerHTML=syncRows.length?`<table><tr><th>Date</th><th>Voucher No</th><th>Type</th><th>Ledger (Dr → Cr)</th><th>Narration</th><th style="text-align:right">Amount</th><th>Status</th></tr>
    ${syncRows.map((x,i)=>{const p=plans[i];return `<tr><td>${esc(x.voucher_date)}</td><td>${esc(x.voucher_no)}</td><td>${esc(p.label)}</td>
-   <td>${esc(p.drL)} → ${esc(p.crL)}</td><td>${esc(p.narration)}${p.itemPreview&&p.itemPreview.length?'<br><span class="muted">Items: '+esc(p.itemPreview.map(i=>i.name+' x '+i.qty+' @ '+fmt(i.rate)+(i.matched?'':' (NOT MATCHED)')).join('; '))+'</span>':''}</td><td style="text-align:right">${fmt(p.amount)}</td>
-   <td>${posted.has(x.id)?'Already posted':'Pending'}${p.flags&&p.flags.length?'<br><span style="color:#b45309"><b>New ledger will be created:</b> '+esc(p.flags.join(', '))+'</span>':''}${p.itemWarnings&&p.itemWarnings.length?'<br><span style="color:#b91c1c"><b>Stock not matched:</b> '+esc(p.itemWarnings.join('; '))+'</span>':''}</td></tr>`}).join('')}</table>`:'';
+   <td>${esc(p.drL)} → ${esc(p.crL)}</td><td>${(p.showroom||p.payloadCompany)?'<span class="muted">'+esc([p.showroom?'Showroom: '+p.showroom:'',p.payloadCompany?'Company: '+p.payloadCompany:''].filter(Boolean).join(' • '))+'</span><br>':''}${esc(p.narration)}${p.itemPreview&&p.itemPreview.length?'<br><span class="muted">Items: '+esc(p.itemPreview.map(i=>i.name+' x '+i.qty+' @ '+fmt(i.rate)+(i.matched?'':' (NOT MATCHED)')).join('; '))+'</span>':''}</td><td style="text-align:right">${fmt(p.amount)}</td>
+   <td>${posted.has(x.id)?'Already posted':'Pending'}${p.companyMismatch?'<br><span style="color:#b91c1c"><b>Company mismatch — Accept blocked:</b> voucher company '+esc(p.payloadCompany)+' ≠ open company '+esc(company)+'</span>':''}${p.flags&&p.flags.filter(f=>!/^Company mismatch:/.test(f)).length?'<br><span style="color:#b45309"><b>New ledger will be created:</b> '+esc(p.flags.filter(f=>!/^Company mismatch:/.test(f)).join(', '))+'</span>':''}${p.itemWarnings&&p.itemWarnings.length?'<br><span style="color:#b91c1c"><b>Stock not matched:</b> '+esc(p.itemWarnings.join('; '))+'</span>':''}</td></tr>`}).join('')}</table>`:'';
  }catch(e){syncToken='';m.innerHTML='<p style="color:#b91c1c"><b>'+esc(e.message||e)+'</b></p>'}}
 let _syncAcceptBusy=false;
 async function syncAccept(){if(_syncAcceptBusy)return;if(onlineViewBlock())return;if(!syncRows.length)return;_syncAcceptBusy=true;try{await syncAcceptInner()}finally{_syncAcceptBusy=false}}
 async function syncAcceptInner(){
+ {const _plans=syncRows.map(x=>syncPlan(x,syncRows));
+  const _mis=_plans.filter(p=>p.companyMismatch);
+  if(_mis.length){const msg='Accept blocked — company mismatch: voucher(s) are for '+
+    [...new Set(_mis.map(p=>p.payloadCompany))].join(', ')+', open company is '+company+
+    '. Nothing was posted and no ledger was created. Open the correct company (F3), then Fetch again.';
+   alert(msg);const m=$("syncMsg");if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';return}
+  const _cafeWarn=[...new Set(_plans.filter(p=>p.source==='cafe').flatMap(p=>p.itemWarnings||[]))];
+  if(_cafeWarn.length){const msg='Accept blocked — stock not matched: '+_cafeWarn.join('; ')+
+    '. Stock must deduct, so nothing was posted and no ledger was created.'+
+    ' Fix the stock item name in Masters or Cafe, then Fetch again.';
+   alert(msg);const m=$("syncMsg");if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';return}}
  if(!confirm('Post '+syncRows.length+' vouchers into '+company+'?'))return;
  S.syncPosted=S.syncPosted||[];const done=new Set([...S.syncPosted,...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
  const doneNum=new Set(S.vouchers.filter(v=>v.syncId&&v.number).map(v=>[v.date,String(v.type||'').toLowerCase(),String(v.number).trim().toUpperCase()].join('|')));
@@ -4119,7 +4173,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.22";
+const APP_VERSION="2.12.23";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13013,11 +13067,12 @@ if(typeof shutCompany==="function"){const _shut=shutCompany;
 if(typeof driveRestoreApply==="function"){const _restore=driveRestoreApply;
  driveRestoreApply=async function(){if(switchBlocked())return;return _restore()}}
 
-function dayEndCompanyOk(){return company===DAYEND_COMPANY}
+function dayEndCompanyOk(){return !!dayEndOfficeFor(company)}
 function dayEndBlockMsg(){return "Day-End Sync is blocked in "+company+
- ". Cox's Bazar (Sheba Sales) vouchers can be posted only in Sheba Distribution."+
- " Lohagara and Showroom accounts stay separate — nothing was fetched or posted."+
- " Press F3 and open Sheba Distribution first."}
+ ". Cox's Bazar (Sheba Sales) vouchers can be posted only in Sheba Distribution,"+
+ " and Cafe showroom vouchers only in their own Showroom company."+
+ " Lohagara and other accounts stay separate — nothing was fetched or posted."+
+ " Press F3 and open Sheba Distribution or the correct Showroom company first."}
 window.__sapDayEndBlockMsg=dayEndBlockMsg;
 function showDayEndBlock(){alert(dayEndBlockMsg());
  const m=$("syncMsg");
@@ -13026,7 +13081,7 @@ function showDayEndBlock(){alert(dayEndBlockMsg());
 const _viewDaySync=viewDaySync;
 viewDaySync=function(){
  if(dayEndCompanyOk())return _viewDaySync();
- $("main").innerHTML=head("Day-End Sync","Cox's Bazar vouchers — Sheba Distribution only")+
+ $("main").innerHTML=head("Day-End Sync","Sheba Distribution or Showroom companies only")+
  `<div class="card"><p class="warn"><b>${esc(dayEndBlockMsg())}</b></p>
  <p class="row"><button class="btn2" onclick="go('gateway')">Back</button></p></div>`};
 
@@ -13047,16 +13102,27 @@ syncFetch=async function(){
  try{await _syncFetch()}finally{dayEndBusy--}
  /* Stock must deduct: Accept stays disabled while any item is unmatched */
  try{const warn=unmatchedWarnings();
-  if(warn.length){const btn=[...document.querySelectorAll("button")]
+  const mis=(syncRows||[]).some(x=>syncPlan(x,syncRows).companyMismatch);
+  if(warn.length||mis){const btn=[...document.querySelectorAll("button")]
     .find(b=>(b.getAttribute("onclick")||"").includes("syncAccept"));
    if(btn){btn.disabled=true;
-    btn.textContent="Accept Blocked — Stock Not Matched";
-    btn.title="Stock must deduct. Fix the stock item name, then Fetch again."}}}catch(e){}};
+    btn.textContent=mis?"Accept Blocked — Company Mismatch":"Accept Blocked — Stock Not Matched";
+    btn.title=mis?"Voucher company does not match the open company. Open the correct company (F3), then Fetch again."
+     :"Stock must deduct. Fix the stock item name, then Fetch again."}}}catch(e){}};
 
 const _syncAcceptGuard=syncAccept;
 syncAccept=async function(){
  if(!syncRows||!syncRows.length)return _syncAcceptGuard();
  if(!dayEndCompanyOk()){showDayEndBlock();return}
+ const mis=[...new Set((syncRows||[]).map(x=>syncPlan(x,syncRows))
+   .filter(p=>p.companyMismatch).map(p=>p.payloadCompany))];
+ if(mis.length){
+  const msg="Accept blocked — company mismatch: voucher(s) are for "+mis.join(", ")+
+   ", open company is "+company+". Nothing was posted and no ledger was created."+
+   " Open the correct company (F3), then Fetch again.";
+  alert(msg);const m=$("syncMsg");
+  if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';
+  return}
  const warn=unmatchedWarnings();
  if(warn.length){
   const msg="Accept blocked — stock not matched: "+warn.join("; ")+
