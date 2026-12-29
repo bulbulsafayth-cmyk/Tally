@@ -2790,6 +2790,13 @@ function xmlGuid(v){const src=String(v.id||'')+'|'+v.date+'|'+v.type+'|'+(v.numb
   hex.push(h.toString(16).padStart(8,'0'))}
  const g=hex.join('');return g.slice(0,8)+'-'+g.slice(8,12)+'-4'+g.slice(13,16)+'-a'+g.slice(17,20)+'-'+g.slice(20,32)}
 function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-/g,"");
+ /* Contra export order Cr first, Dr second (Afia 2026-12-29): Tally Day
+    Book shows the first ledger entry, and her 27 Dec Contra shows Cash Cr
+    first. Day-End Contra is stored Dr-first, so reorder only in the XML;
+    amounts/signs and stored entries stay untouched. Other types keep order. */
+ const entries=v.type==='Contra'
+  ?[...v.entries.filter(e=>e.amount>0),...v.entries.filter(e=>e.amount<=0)]
+  :v.entries;
  const inv=v.inventory||[];
  const allocFor=e=>{if(!inv.length)return'';
   const isSalesLedger=v.type==='Sales'&&e.amount>0&&/^Sales/i.test(e.ledger);
@@ -2812,7 +2819,7 @@ function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-
 <NARRATION>${xmlEsc(xmlAscii(v.narration||""))}</NARRATION>
 <EFFECTIVEDATE>${date}</EFFECTIVEDATE><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>
 <ISPOSTDATED>No</ISPOSTDATED><ISINVOICE>No</ISINVOICE><ISDELETED>No</ISDELETED>
-${v.entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(xmlAscii(e.ledger))}</LEDGERNAME>
+${entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(xmlAscii(e.ledger))}</LEDGERNAME>
 <ISDEEMEDPOSITIVE>${e.amount<0?"Yes":"No"}</ISDEEMEDPOSITIVE><LEDGERFROMITEM>No</LEDGERFROMITEM>
 <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES><ISPARTYLEDGER>${e.ledger===v.party?"Yes":"No"}</ISPARTYLEDGER>
 <AMOUNT>${(+e.amount).toFixed(2)}</AMOUNT>
@@ -4073,7 +4080,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.14";
+const APP_VERSION="2.12.15";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
