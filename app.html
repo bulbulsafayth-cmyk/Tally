@@ -2870,11 +2870,22 @@ function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-
     Tally Day Book Particulars shows the first ledger entry. Contra must
     show the Cr Cash/Bank ledger; Receipt must show the Cr party ledger,
     not Dr Cash. Day-End vouchers are stored Dr-first, so reorder only in
-    the XML; amounts/signs and stored entries stay untouched. Other types
-    keep order (Payment expense Dr first, Sales party/Cash Dr first). */
- const entries=(v.type==='Contra'||v.type==='Receipt')
+    the XML; amounts/signs and stored entries stay untouched. Payment keeps order (expense Dr first); Sales party-first handled below. */
+ let entries=(v.type==='Contra'||v.type==='Receipt')
   ?[...v.entries.filter(e=>e.amount>0),...v.entries.filter(e=>e.amount<=0)]
-  :v.entries;
+  :[...v.entries];
+ /* Sales shop name first (Afia 2026-12-29): Tally Day Book Particulars
+    shows the first ledger entry. A fully cash-collected sale stores only
+    Cash Dr + Sales Cr (party due 0, no party entry), so Tally showed
+    "Cash" instead of the shop (Sheba Mobile Zone Vivo, Esha Teleworld
+    Vivo). Put the party ledger first in the XML only: move it if present
+    (part-due sale), or add a 0.00 party entry with REMOVEZEROENTRIES No
+    so Tally keeps it. Amounts/signs/stored entries untouched, voucher
+    still balances; Cash and Sales ledger follow in stored order. */
+ if(v.type==='Sales'&&v.party){
+  const pi=entries.findIndex(e=>e.ledger===v.party);
+  if(pi>0)entries=[entries[pi],...entries.filter((_,i)=>i!==pi)];
+  else if(pi<0)entries=[{ledger:v.party,amount:0,bills:[]},...entries]}
  const inv=v.inventory||[];
  /* Sales ledger may be "Sale Samsung"/"Sale One Plus" (not "Sales ..."):
     /^Sales/ dropped their inventory allocations, so Tally stock never
@@ -2921,7 +2932,7 @@ function tallyVoucherXML(v){const guid=xmlGuid(v),date=String(v.date).replace(/-
 <EFFECTIVEDATE>${date}</EFFECTIVEDATE><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>
 <ISPOSTDATED>No</ISPOSTDATED><ISINVOICE>No</ISINVOICE><ISDELETED>No</ISDELETED>
 ${entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(xmlAscii(e.ledger))}</LEDGERNAME>
-<ISDEEMEDPOSITIVE>${e.amount<0?"Yes":"No"}</ISDEEMEDPOSITIVE><LEDGERFROMITEM>No</LEDGERFROMITEM>
+<ISDEEMEDPOSITIVE>${(e.amount<0||(e.amount===0&&v.type==='Sales'&&e.ledger===v.party))?"Yes":"No"}</ISDEEMEDPOSITIVE><LEDGERFROMITEM>No</LEDGERFROMITEM>
 <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES><ISPARTYLEDGER>${e.ledger===v.party?"Yes":"No"}</ISPARTYLEDGER>
 <AMOUNT>${(+e.amount).toFixed(2)}</AMOUNT>
 ${(e.bills||[]).map(b=>`<BILLALLOCATIONS.LIST><NAME>${xmlEsc(xmlAscii(b.name))}</NAME><BILLTYPE>${b.amount<0?'New Ref':'Agst Ref'}</BILLTYPE><AMOUNT>${(+b.amount).toFixed(2)}</AMOUNT></BILLALLOCATIONS.LIST>`).join("\n")}
@@ -4182,7 +4193,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.29";
+const APP_VERSION="2.12.30";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
