@@ -2360,8 +2360,39 @@ const SYNC_ALIAS={
  'ucbl fintech company ltd':'Ucbl Fintech Company Ltd(Upay)',
  'palm pay realme bs':'Palm Pay(Realme Bs)',
  'top pay oppo bs':'Top Pay(Oppo Cardless EMI)',
- 'exp mason faruk':'Exp Mason(Construction Site)'};
+ 'exp mason faruk':'Exp Mason(Construction Site)',
+ /* 29 Dec 2026 exact Tally names (29.xml proof, Afia approved demo) */
+ 'naf bs vivo':'Naf Brand Shop Vivo',
+ 'rasel telecom moheshkhali oppo':'Rasel Telecom Moheshkahli Oppo'};
 const SYNC_UNMAPPED=new Set(['market expense (dso)','hire purchase (spc)']);
+/* Afia approved 30-12-2026: this ONE exact ledger may be created on
+   Day-End Accept under Sundry Debtors. No other unknown ledger is
+   created silently. Near-duplicate in Masters blocks creation. */
+const SYNC_APPROVED_CREATE={'brothers & mobile shop oppo':{name:'Brothers & Mobile Shop Oppo',parent:'Sundry Debtors'}};
+function syncApprovedCreateState(name){
+ const raw=String(name||'').trim(),spec=SYNC_APPROVED_CREATE[raw.toLowerCase()];
+ if(!spec)return null;
+ if(typeof company!=='undefined'&&company!=='Sheba Distribution')return 'blocked';
+ const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+ const exact=Object.keys(S.ledgers||{}).find(n=>n.toLowerCase()===spec.name.toLowerCase());
+ if(exact)return exact===spec.name?'exists':'blocked';
+ const near=Object.keys(S.ledgers||{}).filter(n=>{const k=norm(n);return k===norm(spec.name)||k.includes('brothersmobileshop')||k.includes('brotherandmobileshop')});
+ if(near.length)return 'blocked';
+ if(!S.groups||!S.groups[spec.parent])return 'blocked';
+ return 'create'}
+function syncEnsureApprovedLedgers(rows){
+ const wanted=new Set();
+ for(const x of rows||[]){const p=syncPlan(x,rows);
+  for(const q of [p,...(p.extra||[])])for(const e of q.entries||[])
+   if(SYNC_APPROVED_CREATE[String(e.ledger||'').trim().toLowerCase()])wanted.add(e.ledger)}
+ let created=0;
+ for(const name of wanted){
+  const state=syncApprovedCreateState(name),spec=SYNC_APPROVED_CREATE[String(name).trim().toLowerCase()];
+  if(state==='exists')continue;
+  if(state!=='create')return {ok:false,created,name};
+  S.ledgers[spec.name]={name:spec.name,parent:spec.parent,opening:0};created++}
+ return {ok:true,created}}
+window.__sapSyncApprovedCreate={state:syncApprovedCreateState,ensure:syncEnsureApprovedLedgers};
 function syncLedgerName(name){const raw=String(name||'').trim();if(!raw)return raw;
  const bs=brandShopLedgerAlias(raw);if(bs)return bs; /* Brand Shop variant -> Masters exact, even if empty variant ledger exists */
  const low=raw.toLowerCase();
@@ -2442,9 +2473,12 @@ function syncItemNorm(name,brandHint){
   if(m)parts=[m[1],m[2]];
   for(const x of parts)toks.push(...(x.match(/[a-z]+|\d+/g)||[x]))}
  return (brand||hintBrand)+'|'+[...new Set(toks)].sort().join('')+'|'+variant}
+const SYNC_ITEM_ALIAS={'nokia nokia 150 ds':'Nokia 150 Ds 2023','nokia 150 ds':'Nokia 150 Ds 2023','nokia hmd 101 ds':'HMD 101 Ds','hmd 101 ds':'HMD 101 Ds'};
 function syncStockMatch(name,brandHint){
  const raw=String(name||'').trim();if(!raw)return null;
  for(const n in S.stock)if(n.toLowerCase()===raw.toLowerCase())return n;
+ const aliasTarget=SYNC_ITEM_ALIAS[raw.toLowerCase()];
+ if(aliasTarget){for(const n in S.stock)if(n.toLowerCase()===aliasTarget.toLowerCase())return n;return null}
  const key=syncItemNorm(raw,brandHint);
  const hits=Object.keys(S.stock).filter(n=>syncItemNorm(n,brandHint)===key);
  return hits.length===1?hits[0]:null}
@@ -4343,7 +4377,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.50";
+const APP_VERSION="2.12.51";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4507,9 +4541,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Stock opening value at Avg. Cost",
- "Stock Summary total matches visible rows",
- "Zero-quantity value shown as its own line"];
+ "Exact Tally ledger names in Day-End Fetch",
+ "Nokia item names matched to Masters",
+ "Brothers & Mobile Shop Oppo ledger on Accept"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -14964,7 +14998,7 @@ function partyFor(type,entries,fallback){
 function exactErrorsFor(q){
  const out=[];
  for(const e of q.entries||[])
-  if(!has(S.ledgers,e.ledger))
+  if(!has(S.ledgers,e.ledger)&&syncApprovedCreateState(e.ledger)!=='create')
    out.push(q.label+": ledger not in Masters (exact match required): "+e.ledger);
  for(const w of q.itemWarnings||[])
   out.push(q.label+": stock item not matched (exact match required): "+w);
@@ -15141,7 +15175,7 @@ window.syncVerify=function(x,p,all,opts){
  for(const s of subs){
   if(done.has(s.id))continue;
   for(const e of s.q.entries||[])
-   if(!has(S.ledgers,e.ledger))
+   if(!has(S.ledgers,e.ledger)&&syncApprovedCreateState(e.ledger)!=='create')
     res.errors.push(s.q.label+": ledger not in Masters (exact match required, Accept blocked): "+e.ledger);
   if(!(opts&&opts.mainPosted&&s.q===p))
    for(const w of s.q.itemWarnings||[])
@@ -15250,6 +15284,8 @@ async function accept43(){
  const toPost=subs.filter(s=>!s.posted&&s.q.entries.length);
  const skipDup=subs.filter(s=>s.posted).length;
  if(toPost.length&&!confirm("Post "+toPost.length+" vouchers into "+company+"?"))return;
+ const approved=syncEnsureApprovedLedgers(syncRows);
+ if(!approved.ok){alert("Accept blocked — approved ledger could not be created safely: "+approved.name+". Nothing was posted.");return}
  S.syncPosted=S.syncPosted||[];
  let n=0;
  for(const s of toPost){
