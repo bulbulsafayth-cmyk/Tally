@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.40";
+const APP_VERSION="2.12.41";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -11257,7 +11257,8 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   olProgress="Finishing sync — checking RP prices…";olRenderProgress(true);
   const _rpDone=await olRpAutoSync(!quiet,!quiet);
   if(olConflicts.length)toast("Conflict warning: same record changed on two PCs. Tap the cloud status and choose which version stays.",9000);
-  if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(_rpDone&&_rpDone.uploaded?" RP uploaded online: "+_rpDone.uploaded+" prices.":_rpDone&&_rpDone.error?" RP sync failed: "+_rpDone.error:"")+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""));
+  const _dpMsg=_rpDone&&_rpDone.dp?(_rpDone.dp.published?" DP price published online: "+_rpDone.dp.published+" prices. SeaWave Sales Purchase Rate will auto-fill.":_rpDone.dp.error?" DP price not published: "+_rpDone.dp.error:_rpDone.dp.already?" DP price already online: "+_rpDone.dp.already+" prices.":""):"";
+  if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(_rpDone&&_rpDone.uploaded?" RP uploaded online: "+_rpDone.uploaded+" prices.":_rpDone&&_rpDone.error?" RP sync failed: "+_rpDone.error:"")+_dpMsg+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""),_dpMsg?10000:4500);
   _olLastFullSyncAt=Date.now();
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
  }catch(e){_olLocalDirty=true;olSetStatus(_olCancel?"Saved Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — Pending":"Offline — Pending");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
@@ -11494,44 +11495,98 @@ function olRpKey(brand,model,variant){return [brand,model,variant].map(x=>String
    Purchase na thakle purono DP muche na (partial-data PC office-er
    DP noshto korte parbe na). updated_at chhoya hoy na, RP manual
    freshness logic ultabe na. */
-let _dpWarned=false;
-async function olDpPublish(){
+let _dpWarned=false,_dpDoneOnce=false;
+/* v2.12.41 DP publish fix (Afia 30 Dec: sync-e DP uthchilo na,
+   online 157 row-te dp_price 0 chilo). Karon-gulo:
+   1) Partial upsert (shudhu product_id+dp_price POST) — NOT NULL /
+      RLS insert-check-e atke jete pare. Ekhon proti existing row-te
+      PATCH, RP/updated_at ekdom chhoya hoy na.
+   2) Exact brand|model|variant key — online duplicate row
+      variant "4/64" ar "4GB/64GB" alada key, model-e brand/variant
+      lekha thakle-o key milto na, DP nirobe 0 publish hoto.
+      Ekhon canonical key (brand alias, model theke brand/variant/
+      5G/GB bad, variant normalize) ar duplicate sob row-tei DP jay,
+      Sales je product_id-i poruk DP pabe.
+   3) Local priceList khali/stale hole matchRow null hoye DP 0 hoto.
+      Ekhon stock item naam theke-o direct canonical key hoy.
+   4) DP toast porer "Online sync complete" toast-e dheke jeto.
+      Ekhon DP result sync toast-er bhetorei ashe (olSyncNow). */
+function olDpCanon(brand,model,variant){
+ const alias={sam:"samsung",galaxy:"samsung",hmd:"nokia"};
+ let b=String(brand||"").trim().toLowerCase();b=alias[b]||b;
+ let m=String(model||"").toLowerCase();
+ const vm=(String(variant||"")+" "+m).match(/(\d+)\s*(?:gb)?\s*\/\s*(\d+)/i);
+ const v=vm?vm[1]+"/"+vm[2]:"";
+ m=m.replace(/\d+\s*(?:gb)?\s*\/\s*\d+\s*(?:gb)?/g," ")
+    .replace(/\b[45]g\b/g," ").replace(/[^a-z0-9]+/g," ").trim();
+ const toks=m.split(/\s+/).filter(t=>t&&t!=="gb"&&t!==b&&
+   !(alias[t]&&alias[t]===b)&&t!=="blade"&&t!=="nubia");
+ if(!b&&toks.length){const a=alias[toks[0]]||toks[0];
+  if(["samsung","oppo","vivo","zte","nokia","xtra","realme","honor",
+      "infinix","tecno","xiaomi","redmi","poco","apple","iphone","htc",
+      "riro","coolpad"].includes(a)){b=a;toks.shift()}}
+ return b+"|"+toks.sort().join("")+"|"+v}
+async function olDpPublish(visible){
  if(company!=="Sheba Distribution"||olViewOnly()||olOnlineBlockedCompany())return null;
- if(typeof matchRow!=="function"||typeof rateIndex!=="function"||
-    typeof stockItemNames!=="function")return null;
+ if(typeof rateIndex!=="function"||typeof stockItemNames!=="function")return null;
  const purch=rateIndex().purch||{};
  const byKey=new Map();
- for(const name of stockItemNames()){
-  const hit=purch[name];if(!hit||!(+hit.rate>0))continue;
-  const row=matchRow(name);if(!row)continue;
-  const key=olRpKey(row.brand,row.model,row.variant),cur=byKey.get(key);
+ const put=(key,hit,name)=>{if(!key||key==="||")return;
+  const cur=byKey.get(key);
   if(!cur||String(hit.date||"")>cur.date||
      (String(hit.date||"")===cur.date&&(hit.seq||0)>=cur.seq))
-   byKey.set(key,{rate:+hit.rate,date:String(hit.date||""),seq:hit.seq||0,item:name})}
- if(!byKey.size)return{published:0,matched:0,verified:0};
+   byKey.set(key,{rate:+hit.rate,date:String(hit.date||""),
+    seq:hit.seq||0,item:name})};
+ for(const name of stockItemNames()){
+  const hit=purch[name];if(!hit||!(+hit.rate>0))continue;
+  if(/live\s*demo|\(lost\)|\blost\b/i.test(String(name)))continue;
+  put(olDpCanon("",name,""),hit,name);
+  if(typeof matchRow==="function"){const row=matchRow(name);
+   if(row)put(olDpCanon(row.brand,row.model,row.variant),hit,name)}}
+ if(!byKey.size)return{published:0,matched:0,verified:0,already:0,
+  error:"no last purchase price matched any stock item on this PC"};
  let online;
  try{online=[];for(let off=0;;off+=1000){
-   const page=await olApi("apex_price_list?select=product_id,brand,model,variant,dp_price&order=product_id.asc&limit=1000&offset="+off);
+   const page=await olApi("apex_price_list?select=product_id,brand,model,item_name,variant,dp_price&order=product_id.asc&limit=1000&offset="+off);
    if(!Array.isArray(page)||!page.length)break;
    online.push(...page);if(page.length<1000)break}}
  catch(e){const msg=(e&&e.message)||String(e);
   if(/dp_price|column|schema cache/i.test(msg)){
    if(!_dpWarned){_dpWarned=true;
     if(typeof toast==="function")toast("DP price not published: dp_price column is missing online. Run purchase-price-sync-setup.sql once in the Tally Supabase project, then press Sync Now. RP sync is unaffected.",14000)}
-   return{published:0,matched:byKey.size,verified:0,error:"dp_price column missing"}}
+   return{published:0,matched:byKey.size,verified:0,
+    error:"dp_price column missing online — run purchase-price-sync-setup.sql once, then Sync Now"}}
   throw e}
- const updates=[];
+ const updates=[];let onlineMatched=0,already=0;
  for(const r of online){
-  const hit=byKey.get(olRpKey(r.brand,r.model,r.variant));
+  const hit=byKey.get(olDpCanon(r.brand,r.model,r.variant))||
+            byKey.get(olDpCanon(r.brand,r.item_name,r.variant));
   if(!hit)continue;
-  if(Math.abs((+r.dp_price||0)-hit.rate)<0.005)continue;
+  onlineMatched++;
+  if(Math.abs((+r.dp_price||0)-hit.rate)<0.005){already++;continue}
   updates.push({product_id:r.product_id,dp_price:hit.rate,
    purchase_rate:hit.rate,last_purchase_date:hit.date||null})}
- if(!updates.length)return{published:0,matched:byKey.size,verified:0,already:online.filter(r=>+r.dp_price>0).length};
- for(let i=0;i<updates.length;i+=100)
-  await olApi("apex_price_list?on_conflict=product_id",{method:"POST",
-   body:updates.slice(i,i+100),
-   headers:{Prefer:"resolution=merge-duplicates,return=minimal"}});
+ if(!updates.length){
+  if(onlineMatched)_dpDoneOnce=true;
+  return{published:0,matched:byKey.size,verified:0,already,onlineMatched,
+   error:onlineMatched?"":"no online price row matched a purchase item — check Price List Fetch on this PC, then Sync Now"}}
+ /* PATCH each existing row: no partial upsert, no new row,
+    RP/mrp/updated_at untouched. */
+ let idx=0;const failures=[];
+ const worker=async()=>{while(idx<updates.length){
+  const u=updates[idx++];
+  try{await olApi("apex_price_list?product_id=eq."+
+    encodeURIComponent(u.product_id),
+    {method:"PATCH",headers:{Prefer:"return=minimal"},
+     body:{dp_price:u.dp_price,purchase_rate:u.purchase_rate,
+      last_purchase_date:u.last_purchase_date}})}
+  catch(e){failures.push((e&&e.message)||String(e))}}};
+ await Promise.all([worker(),worker(),worker(),worker(),
+  worker(),worker(),worker(),worker()]);
+ if(failures.length)
+  throw new Error("DP price publish failed for "+failures.length+
+   " of "+updates.length+" prices: "+failures[0]+
+   " Press Sync Now again (no duplicates).");
  /* verify online-e sotti uthlo kina — blind success noy */
  const want=new Map(updates.map(u=>[u.product_id,u.dp_price]));
  let verified=0;
@@ -11543,14 +11598,14 @@ async function olDpPublish(){
   if(page.length<1000)break}
  if(verified<updates.length)
   throw new Error("DP price publish could not be verified ("+verified+" of "+updates.length+" matched online). Press Sync Now again (no duplicates).");
- if(typeof toast==="function")toast("DP price published online: "+updates.length.toLocaleString()+" prices. SeaWave Sales Purchase Rate will auto-fill.",7000);
+ _dpDoneOnce=true;
  audit("DP Price Publish",updates.length+" prices");
- return{published:updates.length,matched:byKey.size,verified}}
+ return{published:updates.length,matched:byKey.size,verified,already,onlineMatched}}
 window.olDpPublish=olDpPublish;
 async function olRpAutoSync(force,visible){
  if(_rpSyncing)return null;
  if(company!=="Sheba Distribution"||olViewOnly()||olOnlineBlockedCompany())return null;
- if(!force&&Date.now()-_rpLastSync<600000)return null;
+ if(!force&&_dpDoneOnce&&Date.now()-_rpLastSync<60000)return null; /* v2.12.41: DP na utha porjonto auto-sync-e abar try; pore 60s throttle (age 10 min-e notun Purchase-er DP atke thakto) */
  _rpSyncing=true;
  const localRows0=((S.priceList||{}).rows||[]).filter(r=>r&&(+r.rp>0)&&(r.model||r.brand));
  try{
@@ -11612,8 +11667,9 @@ async function olRpAutoSync(force,visible){
    if(push.length)audit("RP Manual Auto Upload",push.length+" price rows");
   }
   let dp=null;
-  try{dp=await olDpPublish()}catch(e){
-   if(typeof toast==="function")toast("DP price publish failed: "+((e&&e.message)||e),12000)}
+  try{dp=await olDpPublish(visible)}catch(e){
+   dp={published:0,error:((e&&e.message)||String(e))};
+   if(visible&&typeof toast==="function")toast("DP price publish failed: "+dp.error,12000)}
   let fetched=0;
   if(company!=="Sheba Distribution")return{online:onRows.length,local:localRows.length,uploaded,fetched:0,dp};
   if(uploaded&&localRows.length>onRows.length){
@@ -11631,7 +11687,7 @@ async function olRpAutoSync(force,visible){
   }
   _rpLastSync=Date.now();
   return {online:onRows.length,local:localRows.length,uploaded,fetched,dp};
- }catch(e){_rpLastSync=Date.now();
+ }catch(e){_rpLastSync=Date.now()-55000; /* v2.12.41: fail hole 5s porei auto retry, 10 min atke noy */
   const msg=(e&&e.message)||String(e);
   if(typeof toast==="function")toast("RP sync failed: "+msg,12000);
   return {error:msg,online:0,local:localRows0.length,uploaded:0,fetched:0}}
