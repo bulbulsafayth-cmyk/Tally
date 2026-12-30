@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.36";
+const APP_VERSION="2.12.37";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5580,10 +5580,17 @@ let cbReturn=false;
 const _cbCache={};
 function cbGroups(){
  const totals=ledgerTotals(); // cached closing balances as on period.to
- const defs=[['Cash-in-hand','Cash-in-Hand'],['Bank Accounts','Bank Accounts']];
+ /* v2.12.37 D-A-C includes Bank OD A/c (Afia): Tally Cash/Bank Book
+    shows Cash-in-hand, Bank Accounts and Bank OD A/c. Each ledger is
+    assigned once: an OD ledger never also appears under Bank Accounts. */
+ const defs=[['Cash-in-hand','Cash-in-Hand'],['Bank Accounts','Bank Accounts'],['Bank OD A/c','Bank OD A/c']];
  return defs.map(([label,key])=>{
   const ledgers=Object.keys(S.ledgers)
-   .filter(n=>chainHas(groupChain(S.ledgers[n].parent||''),key))
+   .filter(n=>{const c=groupChain(S.ledgers[n].parent||'');
+    if(!chainHas(c,key))return false;
+    if(key!=='Bank OD A/c'&&chainHas(c,'Bank OD A/c'))return false;
+    if(key==='Cash-in-Hand'&&chainHas(c,'Bank Accounts'))return false;
+    return true})
    .sort((a,b)=>a.localeCompare(b))
    .map(n=>({name:n,bal:(totals[n]||{}).closing||0}));
   return{label,key,ledgers,bal:ledgers.reduce((s,r)=>s+r.bal,0)}});
@@ -5601,6 +5608,9 @@ function cbShell(title,boxTop,from,to,inner,grand,side,boxHtml){
  <div class="prime-bottom noprint"><span><b>Q</b>: Quit</span><span><b>Enter</b>: Drill Down</span><span><b>Esc</b>: Back</span><span><b>F2</b>: Period</span><span><b>F3</b>: Company</span></div>`}
 function cbGrand(dr,cr){return `<div class="erp-grand"><span class="gl">Grand Total</span><span class="ga">${dr?fmt(dr):''}</span><span class="ga">${cr?fmt(cr):''}</span></div>`}
 function cbAmt(b){return `<td class="r" style="width:190px">${b<-0.005?fmt(-b):''}</td><td class="r" style="width:190px">${b>0.005?fmt(b):''}</td>`}
+function cbGross(ledgers){let dr=0,cr=0;ledgers.forEach(r=>r.bal<0?dr+=-r.bal:cr+=r.bal);return{dr,cr}}
+function cbAmtGross(ledgers){const g=cbGross(ledgers);
+ return `<td class="r" style="width:190px">${g.dr>0.005?fmt(g.dr):''}</td><td class="r" style="width:190px">${g.cr>0.005?fmt(g.cr):''}</td>`}
 function cbBind(){document.querySelectorAll('.cbrow').forEach((tr,i)=>{
  const act=()=>{cb.sel=i;cbEnter()};
  tr.onclick=act;tr.onmouseenter=()=>{cb.sel=i;cbHi()};tr.onkeydown=e=>{if(e.key==='Enter')act()}});
@@ -5614,10 +5624,10 @@ function cbSummary(){
  const groups=cbGroups();cb.rows=[];let body='',dr=0,cr=0;
  groups.forEach(g=>{
   cb.rows.push({kind:'group',group:g.label});
-  body+=`<tr class="cbrow cb-grp" tabindex="0"><td>${esc(g.label)}</td>${cbAmt(g.bal)}</tr>`;
+  body+=`<tr class="cbrow cb-grp" tabindex="0"><td>${esc(g.label)}</td>${cbAmtGross(g.ledgers)}</tr>`;
   if(!cb.condensed)g.ledgers.forEach(r=>{cb.rows.push({kind:'ledger',name:r.name,group:g.label});
    body+=`<tr class="cbrow cb-led" tabindex="0"><td>${esc(r.name)}</td>${cbAmt(r.bal)}</tr>`});
-  if(g.bal<0)dr+=-g.bal;else cr+=g.bal});
+  const gg=cbGross(g.ledgers);dr+=gg.dr;cr+=gg.cr});
  if(cb.sel>=cb.rows.length)cb.sel=Math.max(0,cb.rows.length-1);
  $('main').innerHTML=cbShell('Cash/Bank Summary','Bank Accounts',cb.from,cb.to,
   `<table class="cb-tbl"><tbody>${body||'<tr><td class="muted">No Cash/Bank ledgers found.</td></tr>'}</tbody></table>`,
