@@ -2103,8 +2103,20 @@ function stockItemNames(){/* cached: scanning lakhs of vouchers per keystroke ma
  const names=[...set].sort();_sinCache={key,names};return names}
 function stockOpening(name){const it=S.stock[name]||{};
  const qty=+it.openingQty||0;
- let value=it.openingValue!==undefined&&+it.openingValue!==0?Math.abs(+it.openingValue):qty*(+it.openingRate||0);
+ /* openingValue is stored signed as -value (Tally convention).
+    Never Math.abs it: a zero-qty residual keeps its sign, and an
+    abnormal sign is warned about instead of silently flipped. */
+ let value;
+ if(it.openingValue!==undefined&&+it.openingValue!==0)
+  value=qty?Math.sign(qty)*Math.abs(+it.openingValue):-(+it.openingValue);
+ else value=qty*(+it.openingRate||0);
  return{qty,value}}
+function stockOpeningWarnings(){const names=[];
+ for(const n in (S.stock||{})){const it=S.stock[n],o=stockOpening(n);
+  if((+it.openingValue||0)>0.005||o.qty<0||(!o.qty&&Math.abs(o.value)>0.005))names.push(n)}
+ return{count:names.length,names:names.slice(0,5)}}
+function stockOpeningWarningHtml(){const w=stockOpeningWarnings();
+ return w.count?`<p class="warn" style="padding:4px 14px">Opening stock value warning (${w.count} item${w.count>1?"s":""}): abnormal opening value sign — value is shown as stored, not flipped. Sync from the full-history PC to carry opening value at Avg. Cost. ${esc(w.names.join(", "))}</p>`:""}
 let stockRange={name:"",from:"",to:""},stockPickQ="",stockAlterQ="",groupAlterQ="";
 function stockMovements(name){const out=[];
  for(const v of S.vouchers)for(const i of(v.inventory||[]))if(i.item===name){
@@ -4331,7 +4343,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.49";
+const APP_VERSION="2.12.50";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4495,9 +4507,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "New Cycle Wave logo",
- "Logo updated everywhere",
- "Delete old shortcut, reinstall for new icon"];
+ "Stock opening value at Avg. Cost",
+ "Stock Summary total matches visible rows",
+ "Zero-quantity value shown as its own line"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -5310,12 +5322,13 @@ function stkSummaryRows(){const items=stkItems();let rows;
     qty:0,value:0,profit:0,unit:i.unit};
    g[k].qty+=i.qty;g[k].value+=i.value;g[k].profit+=i.profit}
   rows=Object.values(g).map(r=>({...r,rate:r.qty?r.value/r.qty:0}))}
- /* v2.12.21 (Afia): only current-quantity stock shows; zero-qty old
-    groups/items hidden. Their residual value stays in Grand Total. */
- const _hz=rows.filter(r=>!r.qty);
- stk.hiddenZero={count:_hz.length,value:_hz.reduce((x,r)=>x+r.value,0),
-  profit:_hz.reduce((x,r)=>x+r.profit,0)};
- rows=rows.filter(r=>r.qty);
+ /* Zero-qty old groups/items with no value stay hidden (Afia
+    v2.12.21). A zero-qty group that still carries value shows as
+    its own line, so Grand Total always equals the visible rows. */
+ const _hz=rows.filter(r=>!r.qty&&Math.abs(r.value)<=0.005);
+ stk.hiddenZero={count:_hz.length,value:0,profit:0,
+  valueRows:rows.filter(r=>!r.qty&&Math.abs(r.value)>0.005).length};
+ rows=rows.filter(r=>r.qty||Math.abs(r.value)>0.005);
  rows=rows.filter(r=>!stk.removed.has(r.kind+":"+r.name));
  if(stk.filter)rows=rows.filter(r=>r.name.toLowerCase().includes(stk.filter.toLowerCase()));
  return rows.sort((a,b)=>a.name.localeCompare(b.name))}
@@ -5323,7 +5336,7 @@ function stkSummary(){stripTitle("Stock Summary",company);
  const rows=stkSummaryRows();stk.rows=rows;
  if(stk.sel>=rows.length)stk.sel=Math.max(0,rows.length-1);
  const _hz=stk.hiddenZero||{count:0,value:0,profit:0};
- const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0)+_hz.value,tp=rows.reduce((s,r)=>s+r.profit,0)+_hz.profit;
+ const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0),tp=rows.reduce((s,r)=>s+r.profit,0);
  $("main").innerHTML=`<div class="stk">${stkHead("Stock Summary",
   `<b>${esc(company)}</b>For ${fmtDateShort(period.to)}<b>Closing Balance</b>`)}
  <table><thead><tr><th></th><th class="r">Quantity</th><th class="r"><i>Rate</i></th><th class="r">Value</th>
@@ -5336,7 +5349,9 @@ function stkSummary(){stripTitle("Stock Summary",company);
  </tbody><tfoot><tr><th>Grand Total</th><th class="r">${tq?fmt(tq):""}</th><th></th>
  <th class="r">${fmt(tv)}</th>${stk.profit?`<th class="r">${fmt(tp)}</th>`:""}</tr></tfoot></table>
  ${stk.profit?'<p class="muted" style="padding:4px 14px">Gross Profit is an estimate: outward value minus outward qty at average inward rate.</p>':""}
- ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items hidden (${_hz.count}). Their value ${fmt(_hz.value)} is included in Grand Total.</p>`:""}
+ ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items (${_hz.count}): Qty 0 \u2022 Value 0.00 \u2022 not included in Grand Total.</p>`:""}
+ ${_hz.valueRows?`<p class="muted" style="padding:4px 14px">Zero-quantity group(s) with value are shown as their own line and included in Grand Total \u2014 never hidden inside the total.</p>`:""}
+ ${stockOpeningWarningHtml()}
  ${stkBottom([["Q","Quit",0,"stkBack()"],["Space","Select",0,"stkSelect()"],["","","1"],["","","1"],
   ["R","Remove Line",0,"stkRemove()"],["U","Restore Line",0,"stkRestore()"]])}</div>`}
 function stkGroup(){stripTitle("Stock Group Summary",company);
@@ -5350,15 +5365,15 @@ function stkGroup(){stripTitle("Stock Group Summary",company);
   if(!g[k])g[k]={kind:isSub?"group":"item",name,qty:0,value:0,profit:0,unit:i.unit};
   g[k].qty+=i.qty;g[k].value+=i.value;g[k].profit+=i.profit}
  let rows=Object.values(g).map(r=>({...r,rate:r.qty?r.value/r.qty:0}));
- const _hzr=rows.filter(r=>!r.qty);
- const _hz={count:_hzr.length,value:_hzr.reduce((x,r)=>x+r.value,0),
-  profit:_hzr.reduce((x,r)=>x+r.profit,0)};
- rows=rows.filter(r=>r.qty);
+ const _hzr=rows.filter(r=>!r.qty&&Math.abs(r.value)<=0.005);
+ const _hz={count:_hzr.length,value:0,profit:0,
+  valueRows:rows.filter(r=>!r.qty&&Math.abs(r.value)>0.005).length};
+ rows=rows.filter(r=>r.qty||Math.abs(r.value)>0.005);
  rows=rows.filter(r=>!stk.removed.has(r.kind+":"+r.name));
  if(stk.filter)rows=rows.filter(r=>r.name.toLowerCase().includes(stk.filter.toLowerCase()));
  rows.sort((a,b)=>a.name.localeCompare(b.name));stk.rows=rows;
  if(stk.sel>=rows.length)stk.sel=Math.max(0,rows.length-1);
- const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0)+_hz.value,tp=rows.reduce((s,r)=>s+r.profit,0)+_hz.profit;
+ const tq=rows.reduce((s,r)=>s+r.qty,0),tv=rows.reduce((s,r)=>s+r.value,0),tp=rows.reduce((s,r)=>s+r.profit,0);
  $("main").innerHTML=`<div class="stk">${stkHead("Stock Group Summary",
   `<i>${esc(stk.group)}</i><b>${esc(company)}</b>For ${fmtDateShort(period.to)}<b>Closing Balance</b>`)}
  <table><thead><tr><th></th><th class="r">Quantity</th><th class="r"><i>Rate</i></th><th class="r">Value</th>
@@ -5372,7 +5387,9 @@ function stkGroup(){stripTitle("Stock Group Summary",company);
  <th class="r">${fmt(tv)}</th>${stk.profit?`<th class="r">${fmt(tp)}</th>`:""}</tr></tfoot></table>
  ${stkBottom([["Q","Quit",0,"stkBack()"],["Space","Select",0,"stkSelect()"],["","","1"],["","","1"],
   ["R","Remove Line",0,"stkRemove()"],["U","Restore Line",0,"stkRestore()"]])}
- ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items hidden (${_hz.count}). Their value ${fmt(_hz.value)} is included in Grand Total.</p>`:""}</div>`}
+ ${_hz.count?`<p class="muted" style="padding:4px 14px">Zero-quantity items (${_hz.count}): Qty 0 \u2022 Value 0.00 \u2022 not included in Grand Total.</p>`:""}
+ ${_hz.valueRows?`<p class="muted" style="padding:4px 14px">Zero-quantity group(s) with value are shown as their own line and included in Grand Total \u2014 never hidden inside the total.</p>`:""}
+ ${stockOpeningWarningHtml()}</div>`}
 function stkMonths(){const out=[];const d=new Date(period.from+"T00:00:00");
  d.setDate(1);const M=["January","February","March","April","May","June","July","August","September","October","November","December"];
  for(let i=0;i<12;i++){const y=d.getFullYear(),m=d.getMonth();
@@ -10168,19 +10185,43 @@ function olInvDir(v,i){if(i.amount<0)return 1;if(i.amount>0)return -1;
 function olPreSumsKey(state,selected){
  const years=typeof selected==="number"?[selected]:olNormYears(selected&&selected.size?[...selected]:selected);
  return company+"|"+years.join(",")+"|"+(typeof _dataVer!=="undefined"?_dataVer:0)+"|"+(state.vouchers||[]).length+"|"+Object.keys(state.ledgers||{}).length+"|"+Object.keys(state.stock||{}).length}
+/* Opening stock carry at Tally Avg. Cost: pre-cutoff years run the
+   same year-by-year average chain as stkItems(), so the scoped
+   opening value is the Avg. Cost closing value on the day before
+   the cutoff year -- never net transaction (sale-price) value. */
+function olStockYearsAdd(map,v){if(v.cancelled)return;
+ for(const i of (v.inventory||[])){if(!i.item)continue;
+  const sign=olInvDir(v,i),q=Math.abs(+i.qty||0),
+   val=Math.abs(+i.amount||0)||q*Math.abs(+i.rate||0),y=olYearOf(v);
+  if(!map[i.item])map[i.item]={};
+  if(!map[i.item][y])map[i.item][y]={inQty:0,inVal:0,outQty:0,outVal:0};
+  const yy=map[i.item][y];
+  if(sign>0){yy.inQty+=q;yy.inVal+=val}else{yy.outQty+=q;yy.outVal+=val}}}
+function olStockCarryFinalize(state,yearsMap){
+ const stockQty={},stockVal={};
+ for(const name in yearsMap){
+  const it=(state.stock||{})[name]||{};
+  let oq=+it.openingQty||0;
+  const ov0=(+it.openingValue||0)?-(+it.openingValue||0):oq*(+it.openingRate||0);
+  let ov=ov0,netQ=0;
+  for(const y of Object.keys(yearsMap[name]).sort()){
+   const yy=yearsMap[name][y];
+   const avg=(oq+yy.inQty)>0?(ov+yy.inVal)/(oq+yy.inQty):0;
+   oq=oq+yy.inQty-yy.outQty;ov=oq*avg;netQ+=yy.inQty-yy.outQty}
+  stockQty[name]=netQ;stockVal[name]=ov-ov0}
+ return{stockQty,stockVal}}
 function olPreSums(state,selected){
  /* selected = ticked years array/Set; number = legacy cutoff (years >= cutoff) */
  const _cacheKey=olPreSumsKey(state,selected);
  if(_olPreSumsCache&&_olPreSumsCache.state===state&&_olPreSumsCache.key===_cacheKey)return _olPreSumsCache.val;
  const sel=typeof selected==="number"?null:new Set(olNormYears(selected&&selected.size?[...selected]:selected));
- const ledger={},stockQty={},stockVal={},oldYears=new Set();let oldCount=0,onlineCount=0;
+ const ledger={},stockYears={},oldYears=new Set();let oldCount=0,onlineCount=0;
  for(const v of (state.vouchers||[])){const y=olYearOf(v);
   if(sel?sel.has(y):y>=selected){onlineCount++;continue}
   oldCount++;if(y)oldYears.add(y);
   if(!v.cancelled&&!v.optional)for(const e of (v.entries||[]))ledger[e.ledger]=(ledger[e.ledger]||0)+(+e.amount||0);
-  for(const i of (v.inventory||[])){if(!i.item)continue;const sign=olInvDir(v,i);
-   stockQty[i.item]=(stockQty[i.item]||0)+sign*Math.abs(+i.qty||0);
-   stockVal[i.item]=(stockVal[i.item]||0)+sign*(Math.abs(+i.amount||0)||Math.abs(+i.qty||0)*Math.abs(+i.rate||0))}}
+  olStockYearsAdd(stockYears,v)}
+ const{stockQty,stockVal}=olStockCarryFinalize(state,stockYears);
  const _preVal={ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount};
  _olPreSumsCache={state,key:_cacheKey,val:_preVal};return _preVal}
 let olPreCache=null;
@@ -10252,19 +10293,18 @@ async function olPreSumsAsync(state,selected){
   if(olBusy)olSetProgress("Opening balance ready — no full rescan needed",true);
   return _olPreSumsCache.val}
  const sel=new Set(olNormYears(selected));
- const ledger={},stockQty={},stockVal={},oldYears=new Set();let oldCount=0,onlineCount=0;
+ const ledger={},stockYears={},oldYears=new Set();let oldCount=0,onlineCount=0;
  const vs=state.vouchers||[];const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
  let sliceStart=_now();
  for(let idx=0;idx<vs.length;idx++){const v=vs[idx];const y=olYearOf(v);
   if(sel.has(y)){onlineCount++}
   else{oldCount++;if(y)oldYears.add(y);
    if(!v.cancelled&&!v.optional)for(const e of (v.entries||[]))ledger[e.ledger]=(ledger[e.ledger]||0)+(+e.amount||0);
-   for(const i of (v.inventory||[])){if(!i.item)continue;const sign=olInvDir(v,i);
-    stockQty[i.item]=(stockQty[i.item]||0)+sign*Math.abs(+i.qty||0);
-    stockVal[i.item]=(stockVal[i.item]||0)+sign*(Math.abs(+i.amount||0)||Math.abs(+i.qty||0)*Math.abs(+i.rate||0))}}
+   olStockYearsAdd(stockYears,v)}
   if((idx&4095)===4095){olThrowIfCancelled();
    if(olBusy)olSetProgress("Preparing opening balance "+(idx+1).toLocaleString()+" / "+vs.length.toLocaleString()+" vouchers checked…");
    if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
+ const{stockQty,stockVal}=olStockCarryFinalize(state,stockYears);
  const _preVal={ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount};
  _olPreSumsCache={state,key:_cacheKey,val:_preVal};return _preVal}
 async function olEntitiesAsync(state,archivedYears,selectedYears){
@@ -12227,7 +12267,7 @@ async function olDownloadFull(selectedArg,opts){if(olOnlineBlockedCompany())retu
   olMeta.enabled=true;olMeta.queue=[];
   olMeta.uploadedYears=dlYears;olMeta.selectedYears=dlYears;
   olMeta.partialYears=allOnlineYears.filter(y=>!dlSet.has(y));
-  olMeta.carryAdjust={ledger:carry.ledger,stockQty:carry.stockQty,stockVal:carry.stockVal};
+  olMeta.carryAdjust={v:2,ledger:carry.ledger,stockQty:carry.stockQty,stockVal:carry.stockVal};
   olMeta.archivedYears=olPreSums(S,dlYears).oldYears;
   olMeta.lastSync=olNow();olMeta.lastPull=rows.reduce((x,r)=>r.updated_at>x?r.updated_at:x,"");
   olSuppress=true;try{await saveNow()}finally{olSuppress=false}
