@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.38";
+const APP_VERSION="2.12.39";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5250,20 +5250,21 @@ function stkMonthlyView(){stripTitle("Stock Item Monthly Summary",company);
  const last=rows[rows.length-1]||{closeQty:opening.qty,closeVal:opening.value};
  const maxV=Math.max(1,...rows.map(r=>Math.abs(r.closeVal)));
  const M3=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
- $("main").innerHTML=`<div class="stk">${stkHead("Stock Item Monthly Summary",
-  `<i>${esc(stk.item)}</i><b>${esc(company)}</b>For ${fmtDateShort(period.from)}<b></b>`)}
- <table><thead><tr><th></th><th class="r" colspan="3" style="text-align:center">Inwards</th><th class="r" colspan="3" style="text-align:center">Outwards</th>
+ $("main").innerHTML=`<div class="stk stk-monthly-seawave">${stkHead("Stock Item Monthly Summary",
+  `<i>${esc(stk.item)}</i><b>${esc(company)}</b>${fmtDateShort(period.from)} to ${fmtDateShort(period.to)}`)}
+ <table><colgroup><col class="stk-part-col"><col><col><col><col><col><col></colgroup>
+ <thead><tr><th></th><th class="r" colspan="2" style="text-align:center">Inwards</th><th class="r" colspan="2" style="text-align:center">Outwards</th>
  <th class="r" colspan="2" style="text-align:center">Closing Balance</th></tr>
- <tr><th></th><th class="r">Quantity</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">Quantity</th><th class="r">Rate</th><th class="r">Amount</th>
+ <tr><th></th><th class="r">Quantity</th><th class="r">Value</th><th class="r">Quantity</th><th class="r">Value</th>
  <th class="r">Quantity</th><th class="r">Value</th></tr></thead><tbody>
- <tr><td><i>Opening Balance</i></td><td class="r" colspan="6"></td>
+ <tr><td><i>Opening Balance</i></td><td class="r"></td><td class="r"></td><td class="r"></td><td class="r"></td>
  <td class="r">${stkQty(opening.qty,unit)}</td><td class="r">${opening.value?fmt(opening.value):""}</td></tr>
  ${rows.map((r,i)=>`<tr class="click ${i===stk.sel?"stkyel":""}" onclick="stk.sel=${i};stkEnter()">
-  <td>${r.label}</td><td class="r">${stkQty(r.inQty,unit)}</td><td class="r">${r.inQty&&r.inVal?fmt(r.inVal/r.inQty):""}</td><td class="r">${r.inVal?fmt(r.inVal):""}</td>
-  <td class="r">${stkQty(r.outQty,unit)}</td><td class="r">${r.outQty&&r.outVal?fmt(r.outVal/r.outQty):""}</td><td class="r">${r.outVal?fmt(r.outVal):""}</td>
+  <td>${r.label}</td><td class="r">${stkQty(r.inQty,unit)}</td><td class="r">${r.inVal?fmt(r.inVal):""}</td>
+  <td class="r">${stkQty(r.outQty,unit)}</td><td class="r">${r.outVal?fmt(r.outVal):""}</td>
   <td class="r">${stkQty(r.closeQty,unit)}</td><td class="r">${r.closeVal?fmt(r.closeVal):""}</td></tr>`).join("")}
- </tbody><tfoot><tr><th>Grand Total</th><th class="r">${stkQty(tiq,unit)}</th><th></th><th class="r">${fmt(tiv)}</th>
- <th class="r">${stkQty(toq,unit)}</th><th></th><th class="r">${fmt(tov)}</th>
+ </tbody><tfoot><tr><th>Grand Total</th><th class="r">${stkQty(tiq,unit)}</th><th class="r">${fmt(tiv)}</th>
+ <th class="r">${stkQty(toq,unit)}</th><th class="r">${fmt(tov)}</th>
  <th class="r">${stkQty(last.closeQty,unit)}</th><th class="r">${fmt(last.closeVal)}</th></tr></tfoot></table>
  <div class="stkchart"><div class="stkyax"><span>${fmt(maxV)}</span><span>${fmt(maxV*2/3)}</span><span>${fmt(maxV/3)}</span><span>0</span></div>${rows.map(r=>`<div class="stkbar">
   <i style="height:${Math.max(1,Math.round(Math.abs(r.closeVal)/maxV*92))}%"></i>
@@ -14114,5 +14115,29 @@ window.__sapEscBack36={depth:()=>stack.length,labels:()=>stack.map(s=>s.label)};
 .selrow:hover{background:#ffe082!important}
 @media(max-width:1000px){.vch-body{padding:8px 10px 12px!important}.vch-typeline{padding:8px 10px 2px!important}}
 @media print{.vch-main[class*="bg-"]{background:#fff!important}.selpanel{display:none!important}}
+`;document.head.appendChild(st);})();
+</script>
+<script>
+/* v2.12.39 (Afia approved demo 30 Dec): Stock Item Monthly Summary
+   separate Quantity | Value columns for Inwards, Outwards and
+   Closing Balance, in SeaWave colour (navy/teal + light blue),
+   not Tally yellow. Layout only: monthly values and totals are
+   the same avg-cost figures as before. */
+(function(){const st=document.createElement('style');st.textContent=`
+.stk-monthly-seawave{background:#eef6fb;color:#10222e}
+.stk-monthly-seawave .stkhead{background:#dceef8;border-bottom:2px solid #0a2e4f}
+.stk-monthly-seawave .stkpart{color:#0a2e4f}
+.stk-monthly-seawave .stkr{color:#17322f}
+.stk-monthly-seawave table{background:#fff;border-collapse:collapse}
+.stk-monthly-seawave .stk-part-col{width:34%}
+.stk-monthly-seawave th{background:#0a2e4f!important;color:#fff!important;border:1px solid #7fb0c9!important;padding:6px 10px!important}
+.stk-monthly-seawave td{border-left:1px solid #b9d2e2!important;border-right:1px solid #b9d2e2!important;border-top:0!important;border-bottom:1px solid #e3eef6!important;padding:5px 10px!important;background:#fff}
+.stk-monthly-seawave tbody tr:nth-child(even) td{background:#f2f8fc}
+.stk-monthly-seawave tbody tr:hover td{background:#e0f2fe}
+.stk-monthly-seawave tr.stkyel td{background:#8ec9ec!important;color:#10222e!important}
+.stk-monthly-seawave tfoot th{background:#dceef8!important;color:#0a2e4f!important;border-top:2px solid #0a2e4f!important;border-bottom:3px double #0a2e4f!important}
+.stk-monthly-seawave .stkchart{background:#eef6fb;border-top:1px solid #b9d2e2}
+.stk-monthly-seawave .stkbar i{background:#0e7c86}
+@media print{.stk-monthly-seawave,.stk-monthly-seawave table{background:#fff}.stk-monthly-seawave th{background:#dceef8!important;color:#0a2e4f!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 `;document.head.appendChild(st);})();
 </script>
