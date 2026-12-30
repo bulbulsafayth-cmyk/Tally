@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.35";
+const APP_VERSION="2.12.36";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13921,5 +13921,149 @@ syncAccept=async function(){
    if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';
    return}}
  return _smartAccept()};
+})();
+</script>
+
+<script>
+/* ===== v2.12.36 Esc back one step (Afia 30 Dec) =====
+   Ledger/report er bhitore dhuke Esc dile sorasori main page-e
+   chole jeto. Ekhon prottek drill screen ager screen mone rakhe:
+   Esc = ek dhap pichone (Chart -> Ledger -> Voucher, Trial ->
+   Group -> Ledger Monthly -> Ledger, D-A-L list -> Ledger).
+   Modal/search-clear/F7-monthly/prime-drill/cashbank/stock Esc
+   handler gulo agei chole (stopPropagation), voucher entry Esc
+   ager motoi, real Gateway-te Esc = Quit popup ager motoi. */
+(function(){
+const stack=[];let restoring=false,pending=null,primeMonthly=null;
+function push(s){if(!s)return;
+ const top=stack[stack.length-1];
+ if(top&&top.label===s.label&&top.key&&top.key===s.key)return;
+ stack.push(s);if(stack.length>30)stack.shift()}
+function snap(){
+ if(document.querySelector("#main .gwlayout"))
+  return{label:"gateway",key:"gateway",restore:()=>go("gateway")};
+ if(primeMonthly&&document.querySelector(".prime-tbl")){
+  const a={name:primeMonthly.name,from:primeMonthly.from,to:primeMonthly.to};
+  return{label:"ledgerMonthly",key:a.name+a.from+a.to,
+   restore:()=>{ledgerMonthly(a.name,a.from,a.to);_drillStack.pop()}}}
+ if(document.querySelector(".prime-tbl")&&typeof _lastRender==="function"){
+  const f=_lastRender;
+  return{label:"prime",key:String(_drillStack.length),
+   restore:()=>{const dl=_drillStack.length;f();
+    if(_drillStack.length>dl)_drillStack.length=dl}}}
+ if(ledgerOpen&&ledgerRange.name){
+  const a={name:ledgerRange.name,from:ledgerRange.from,to:ledgerRange.to,mode:ledgerViewMode};
+  return{label:"ledger",key:a.name+a.from+a.to+a.mode,
+   restore:()=>{ledgerViewMode=a.mode;ledgerStatement(a.name,a.from,a.to)}}}
+ if(view==="stockanalysis"&&stockRange.name){
+  const a={name:stockRange.name,from:stockRange.from,to:stockRange.to};
+  return{label:"stockanalysis",key:a.name+a.from+a.to,
+   restore:()=>viewStockAnalysis(a.name,a.from,a.to)}}
+ if(view==="chart")
+  return{label:"chart",key:"chart",
+   restore:()=>{go("chart");if(typeof renderSide==="function")renderSide();focusChartQ()}};
+ const main=$("main"),side=document.querySelector(".side"),strip=$("gwStripTitle");
+ const html=main?main.innerHTML:"",v=view,lo=ledgerOpen,sy=window.scrollY||0;
+ const sideHtml=side?side.innerHTML:"",sideDisp=side?side.style.display:"",
+  stripHtml=strip?strip.innerHTML:"";
+ return{label:"html:"+v,key:v+html.length,
+  restore:()=>{view=v;ledgerOpen=lo;
+   if(main)main.innerHTML=html;
+   if(side){side.innerHTML=sideHtml;side.style.display=sideDisp}
+   if(strip)strip.innerHTML=stripHtml;
+   window.scrollTo(0,sy)}};
+}
+function takePending(){const p=pending;pending=null;return p}
+/* top-level section jump (menu/Gateway) resets history: Esc from a
+   section goes to Gateway; explicit go('gateway') clears all */
+const _go36=go;
+go=function(v,arg){
+ if(!restoring){
+  _drillStack.length=0;pending=null;primeMonthly=null;
+  if(v==="gateway")stack.length=0;
+  else if(v!==view){stack.length=0;
+   stack.push({label:"gateway",key:"gateway",restore:()=>go("gateway")})}
+ }
+ _go36(v,arg)};
+/* drill pop that re-renders Group Summary must not push a duplicate
+   drill entry, or Trial needs two Esc to reach Gateway */
+const _drillPop36=_drillStack.pop.bind(_drillStack);
+_drillStack.pop=function(){const f=_drillPop36();
+ if(typeof f!=="function")return f;
+ return function(){const dl=_drillStack.length;const r=f();
+  if(_drillStack.length>dl)_drillStack.length=dl;return r}};
+const _primeTable36=_primeTable;
+_primeTable=function(){primeMonthly=null;return _primeTable36.apply(this,arguments)};
+const _groupSummary36=_groupSummary;
+_groupSummary=function(){primeMonthly=null;return _groupSummary36.apply(this,arguments)};
+const _ledgerMonthly36=ledgerMonthly;
+ledgerMonthly=function(name,from,to){
+ const r=_ledgerMonthly36(name,from,to);
+ primeMonthly={name:name,from:from||period.from,to:to||period.to};return r};
+const _ledgerStatement36=ledgerStatement;
+ledgerStatement=function(name,from,to){
+ if(!restoring){
+  const p=takePending();
+  const sameLedger=ledgerOpen&&ledgerRange.name===name&&
+   !document.querySelector(".prime-tbl");
+  if(p)push(p);else if(!sameLedger)push(snap());
+ }
+ const r=_ledgerStatement36(name,from,to);primeMonthly=null;return r};
+const _viewVoucher36=viewVoucher;
+viewVoucher=function(id){
+ if(!restoring&&view!=="voucher"){const p=takePending();push(p||snap())}
+ const r=_viewVoucher36(id);primeMonthly=null;return r};
+const _printInvoice36=printInvoice;
+printInvoice=function(id){
+ if(!restoring&&view!=="voucher"){const p=takePending();push(p||snap())}
+ const r=_printInvoice36(id);primeMonthly=null;return r};
+const _viewStockAnalysis36=viewStockAnalysis;
+viewStockAnalysis=function(name,from,to){
+ if(!restoring&&name){
+  const p=takePending();
+  if(p)push(p);
+  else if(!(view==="stockanalysis"&&stockRange.name===name))push(snap());
+ }
+ const r=_viewStockAnalysis36(name,from,to);primeMonthly=null;return r};
+/* D-A-L / D-I-M-I list theke ledger/item khulle Esc list-ei firbe */
+const _dalOpen36=dalOpen;
+dalOpen=function(){
+ const q=($("dalQ")||{}).value||"",sel=dalSel,under=snap();
+ pending={label:"dal",key:"dal"+q+sel,restore:()=>{
+  under.restore();openLedgerSearch();
+  const el=$("dalQ");if(el){el.value=q;dalSel=sel;dalRender();el.focus()}}};
+ return _dalOpen36()};
+const _dimiOpen36=dimiOpen;
+dimiOpen=function(){
+ const q=($("dimiQ")||{}).value||"",sel=dimiSel,under=snap();
+ pending={label:"dimi",key:"dimi"+q+sel,restore:()=>{
+  under.restore();openStockItemPicker();
+  const el=$("dimiQ");if(el){el.value=q;dimiSel=sel;dimiRender();el.focus()}}};
+ return _dimiOpen36()};
+/* window capture runs before every document Esc handler, so one
+   Esc can never double-step (stopPropagation does not stop
+   same-node document listeners) */
+window.addEventListener("keydown",e=>{
+ if(e.key!=="Escape"||e.repeat)return;
+ if(document.getElementById("modal").innerHTML)return;
+ if(typeof calEl!=="undefined"&&calEl)return;
+ if(typeof keySeq!=="undefined"&&keySeq)return;
+ if(view==="voucher")return;
+ /* earlier capture Esc handlers use stopPropagation only, which does
+    not stop same-node listeners: never double-step their screens */
+ if(view==="cashbank"||view==="stock")return;
+ if(ledgerOpen&&(ledgerMonthlyReturn||ledgerViewMode==="monthly"))return;
+ if(document.querySelector(".prime-tbl")&&_drillStack.length)return;
+ if(document.querySelector("#main .gwlayout"))return;
+ if(!stack.length)return;
+ const t=e.target;
+ if(t&&t.id==="chartQ"&&typeof chartFilter!=="undefined"&&
+    (chartFilter.q||chartFilter.group))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ const s=stack.pop();restoring=true;
+ try{s.restore()}finally{restoring=false}
+ if(document.querySelector("#main .gwlayout"))stack.length=0;
+},true);
+window.__sapEscBack36={depth:()=>stack.length,labels:()=>stack.map(s=>s.label)};
 })();
 </script>
