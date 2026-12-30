@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.46";
+const APP_VERSION="2.12.47";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4393,9 +4393,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Exact Tally-style voucher posting",
- "Type-wise voucher serial",
- "Small What's New update note"];
+ "Safe Check for large sync changes",
+ "Faster sync with clear progress",
+ "No silent delete or double upload"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -9952,6 +9952,10 @@ do $$ begin
   end if;
 end $$;`;
 let olMeta=null, olBusy=false, _olCancel=false, olStatus="Offline", olConflicts=[], olScanT=null, olSuppress=false, olStorage=null, olProgress="", olOnlineInfo=null, _olApplying=false, _olLastDataVer=-1, _olProgAt=0;
+let _olLargeReview=null,_olSafeResult=null,_olPreSumsCache=null,_olVchIndexCache=null;
+function olSetProgress(text,force){olProgress=text||"";try{olRenderProgress(!!force)}catch(e){}}
+function olThrowIfCancelled(){if(_olCancel)throw new Error("Sync cancelled")}
+function olYield(){return new Promise(r=>setTimeout(r,0))}
 function olNow(){return new Date().toISOString()}
 function olOnlineBlockedCompany(name){return !(typeof isOnlineCompany==="function"?isOnlineCompany(name):/sheba distribution/i.test(String(name||company||"")))}
 function olLohagaraMsg(){return "Online is blocked for company \""+company+"\". Online companies are Sheba Distribution, Lohagara Office, and each showroom created as \"Showroom: <name>\" (F3 → Create Showroom Company). Each company stays separate and never mixes."}
@@ -9997,14 +10001,17 @@ function olPrepare(state){const vs=state.vouchers||[];
  for(let i=c.len;i<vs.length;i++){const v=vs[i];
   if(!v.id||c.seen.has(v.id)){v.id=olDetId(v,c);fixed++}c.seen.add(v.id)}
  c.len=vs.length;return fixed}
-async function olPrepareAsync(state){const vs=state.vouchers||[];
+async function olPrepareAsync(state){const vs=state.vouchers||[];olThrowIfCancelled();
+ if(olBusy)olSetProgress("Preparing local records 0 / "+vs.length.toLocaleString()+" vouchers checked…",true);
  let c=_olPrepCache.get(state);
  if(!c||c.arr!==vs||vs.length<c.len){c={arr:vs,len:0,seen:new Set(),hashCounts:new Map()};_olPrepCache.set(state,c)}
  let fixed=0;const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
  let sliceStart=_now();
  for(let i=c.len;i<vs.length;i++){const v=vs[i];
   if(!v.id||c.seen.has(v.id)){v.id=olDetId(v,c);fixed++}c.seen.add(v.id);
-  if((i&4095)===4095&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
+  if((i&4095)===4095){olThrowIfCancelled();
+   if(olBusy)olSetProgress("Preparing local records "+(i+1).toLocaleString()+" / "+vs.length.toLocaleString()+" vouchers checked…");
+   if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
  c.len=vs.length;return fixed}
 function olCurrentYear(){try{return parseInt(dhakaNow().date.slice(0,4))}catch(e){return new Date().getFullYear()}}
 function olDefaultYears(){const y=olCurrentYear();return[y-1,y]}
@@ -10055,8 +10062,13 @@ function olYearOf(v){return parseInt(String((v&&v.date)||"").slice(0,4))||0}
 function olInvDir(v,i){if(i.amount<0)return 1;if(i.amount>0)return -1;
  return(v.type==="Purchase"||v.type==="Receipt")?1:-1}
 /* cutoff-er ager (purono year) balance: ledger opening carry + stock opening carry */
+function olPreSumsKey(state,selected){
+ const years=typeof selected==="number"?[selected]:olNormYears(selected&&selected.size?[...selected]:selected);
+ return company+"|"+years.join(",")+"|"+(typeof _dataVer!=="undefined"?_dataVer:0)+"|"+(state.vouchers||[]).length+"|"+Object.keys(state.ledgers||{}).length+"|"+Object.keys(state.stock||{}).length}
 function olPreSums(state,selected){
  /* selected = ticked years array/Set; number = legacy cutoff (years >= cutoff) */
+ const _cacheKey=olPreSumsKey(state,selected);
+ if(_olPreSumsCache&&_olPreSumsCache.state===state&&_olPreSumsCache.key===_cacheKey)return _olPreSumsCache.val;
  const sel=typeof selected==="number"?null:new Set(olNormYears(selected&&selected.size?[...selected]:selected));
  const ledger={},stockQty={},stockVal={},oldYears=new Set();let oldCount=0,onlineCount=0;
  for(const v of (state.vouchers||[])){const y=olYearOf(v);
@@ -10066,7 +10078,8 @@ function olPreSums(state,selected){
   for(const i of (v.inventory||[])){if(!i.item)continue;const sign=olInvDir(v,i);
    stockQty[i.item]=(stockQty[i.item]||0)+sign*Math.abs(+i.qty||0);
    stockVal[i.item]=(stockVal[i.item]||0)+sign*(Math.abs(+i.amount||0)||Math.abs(+i.qty||0)*Math.abs(+i.rate||0))}}
- return{ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount}}
+ const _preVal={ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount};
+ _olPreSumsCache={state,key:_cacheKey,val:_preVal};return _preVal}
 let olPreCache=null;
 function olPreSumsLocal(){return olPreCache||olPreSums(S,olSelectedYears())}
 function olCarryAdjust(){return (olMeta&&olMeta.carryAdjust)||{ledger:{},stockQty:{},stockVal:{}}}
@@ -10112,6 +10125,11 @@ function olPushEntity(out,kind,key,data,year){
   out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash,bytes:json.length});return}
  const json=olStable(data);
  out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:olHash(json),bytes:json.length})}
+function olExtraEntity(state,sc){const st=sc.state;const out=[];
+ olPushEntity(out,"extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
+  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
+   yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
+ return out[0]}
 function olEntities(state,archivedYears,selectedYears){
  const sc=olScopedState(state,selectedYears),st=sc.state;const out=[];
  const push=(kind,key,data,year)=>olPushEntity(out,kind,key,data,year);
@@ -10122,11 +10140,14 @@ function olEntities(state,archivedYears,selectedYears){
  for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
  for(const k in (st.units||{}))push("unit",k,st.units[k]);
  for(const v of st.vouchers)push("voucher",v.id,v,olYearOf(v)||null);
- push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
-  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
-   yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
+ out.push(olExtraEntity(state,sc));
  return out}
 async function olPreSumsAsync(state,selected){
+ olThrowIfCancelled();
+ const _cacheKey=olPreSumsKey(state,selected);
+ if(_olPreSumsCache&&_olPreSumsCache.state===state&&_olPreSumsCache.key===_cacheKey){
+  if(olBusy)olSetProgress("Opening balance ready — no full rescan needed",true);
+  return _olPreSumsCache.val}
  const sel=new Set(olNormYears(selected));
  const ledger={},stockQty={},stockVal={},oldYears=new Set();let oldCount=0,onlineCount=0;
  const vs=state.vouchers||[];const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();
@@ -10138,29 +10159,74 @@ async function olPreSumsAsync(state,selected){
    for(const i of (v.inventory||[])){if(!i.item)continue;const sign=olInvDir(v,i);
     stockQty[i.item]=(stockQty[i.item]||0)+sign*Math.abs(+i.qty||0);
     stockVal[i.item]=(stockVal[i.item]||0)+sign*(Math.abs(+i.amount||0)||Math.abs(+i.qty||0)*Math.abs(+i.rate||0))}}
-  if((idx&4095)===4095&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
- return{ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount}}
+  if((idx&4095)===4095){olThrowIfCancelled();
+   if(olBusy)olSetProgress("Preparing opening balance "+(idx+1).toLocaleString()+" / "+vs.length.toLocaleString()+" vouchers checked…");
+   if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
+ const _preVal={ledger,stockQty,stockVal,oldYears:[...oldYears].sort((a,b)=>a-b),oldCount,onlineCount};
+ _olPreSumsCache={state,key:_cacheKey,val:_preVal};return _preVal}
 async function olEntitiesAsync(state,archivedYears,selectedYears){
+ olThrowIfCancelled();
  const years=olNormYears(selectedYears&&selectedYears.length?selectedYears:olSelectedYears());
  const pre=await olPreSumsAsync(state,years);
  const sc=olScopedState(state,years,pre),st=sc.state;const out=[];
  const push=(kind,key,data,year)=>olPushEntity(out,kind,key,data,year);
+ const _masterTotal=Object.keys(st.groups||{}).length+Object.keys(st.ledgers||{}).length+Object.keys(st.stock||{}).length+Object.keys(st.stockGroups||{}).length+Object.keys(st.godowns||{}).length+Object.keys(st.units||{}).length;
+ const _entityTotal=_masterTotal+(st.vouchers||[]).length+1;
+ if(olBusy)olSetProgress("Preparing local records 0 / "+_entityTotal.toLocaleString()+"…",true);
  for(const k in (st.groups||{}))push("group",k,{name:k,parent:st.groups[k]});
  const _lk=Object.keys(st.ledgers||{});
  for(let i=0;i<_lk.length;i++){push("ledger",_lk[i],st.ledgers[_lk[i]]);
-  if((i&511)===511)await new Promise(r=>setTimeout(r,0))}
- for(const k in (st.stock||{}))push("stock",k,st.stock[k]);
- await new Promise(r=>setTimeout(r,0));
+  if((i&511)===511){olThrowIfCancelled();
+   if(olBusy)olSetProgress("Preparing local records "+out.length.toLocaleString()+" / "+_entityTotal.toLocaleString()+"…");
+   await olYield()}}
+ const _sk=Object.keys(st.stock||{});
+ for(let i=0;i<_sk.length;i++){push("stock",_sk[i],st.stock[_sk[i]]);
+  if((i&511)===511){olThrowIfCancelled();await olYield()}}
+ await olYield();
  for(const k in (st.stockGroups||{}))push("stockGroup",k,{name:k,parent:st.stockGroups[k]});
  for(const k in (st.godowns||{}))push("godown",k,st.godowns[k]);
  for(const k in (st.units||{}))push("unit",k,st.units[k]);
  const vs=st.vouchers||[];const _now=()=>typeof performance!=="undefined"?performance.now():Date.now();let sliceStart=_now();
  for(let i=0;i<vs.length;i++){const v=vs[i];push("voucher",v.id,v,olYearOf(v)||null);
-  if((i&1023)===1023&&_now()-sliceStart>8){
-   await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
- push("extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
-  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
-   yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
+  if((i&1023)===1023){olThrowIfCancelled();
+   if(olBusy)olSetProgress("Preparing local records "+out.length.toLocaleString()+" / "+_entityTotal.toLocaleString()+"…");
+   if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
+ out.push(olExtraEntity(state,sc));
+ return out}
+async function olLocalEntitiesForIds(ids){
+ /* Pull only needs the local copy of online head records. Building the
+    full scoped entity map for 52 heads scanned/hashed the whole book
+    and looked frozen; masters still use cached opening carry. */
+ olThrowIfCancelled();
+ const want=[...new Set(ids||[])],out=new Map(),years=olSelectedYears(),sel=new Set(years);
+ if(olBusy)olSetProgress("Preparing local records 0 / "+want.length.toLocaleString()+" online records…",true);
+ const vchIds=want.filter(id=>id.startsWith("voucher:"));
+ if(vchIds.length){
+  const _key=company+"|"+(typeof _dataVer!=="undefined"?_dataVer:0)+"|"+(S.vouchers||[]).length;
+  if(!_olVchIndexCache||_olVchIndexCache.state!==S||_olVchIndexCache.key!==_key){
+   const map=new Map();const vs=S.vouchers||[];let sliceStart=Date.now();
+   for(let i=0;i<vs.length;i++){if(vs[i]&&vs[i].id)map.set(String(vs[i].id),vs[i]);
+    if((i&8191)===8191){olThrowIfCancelled();
+     if(olBusy)olSetProgress("Preparing local voucher index "+(i+1).toLocaleString()+" / "+vs.length.toLocaleString()+"…");
+     if(Date.now()-sliceStart>8){await olYield();sliceStart=Date.now()}}}
+   _olVchIndexCache={state:S,key:_key,map}}
+  for(const id of vchIds){const v=_olVchIndexCache.map.get(id.slice(8));
+   if(v&&sel.has(olYearOf(v))){const arr=[];olPushEntity(arr,"voucher",v.id,v,olYearOf(v)||null);out.set(id,arr[0])}}}
+ const masterIds=want.filter(id=>!id.startsWith("voucher:"));
+ if(masterIds.length){
+  const pre=await olPreSumsAsync(S,years),sc=olScopedState(S,years,pre),st=sc.state;
+  for(let i=0;i<masterIds.length;i++){const id=masterIds[i],cut=id.indexOf(":");
+   const kind=id.slice(0,cut),key=id.slice(cut+1),arr=[];
+   if(kind==="group"&&st.groups&&key in st.groups)olPushEntity(arr,kind,key,{name:key,parent:st.groups[key]});
+   else if(kind==="ledger"&&st.ledgers&&st.ledgers[key])olPushEntity(arr,kind,key,st.ledgers[key]);
+   else if(kind==="stock"&&st.stock&&st.stock[key])olPushEntity(arr,kind,key,st.stock[key]);
+   else if(kind==="stockGroup"&&st.stockGroups&&key in st.stockGroups)olPushEntity(arr,kind,key,{name:key,parent:st.stockGroups[key]});
+   else if(kind==="godown"&&st.godowns&&st.godowns[key])olPushEntity(arr,kind,key,st.godowns[key]);
+   else if(kind==="unit"&&st.units&&st.units[key])olPushEntity(arr,kind,key,st.units[key]);
+   else if(id==="extra:company")arr.push(olExtraEntity(S,sc));
+   if(arr.length)out.set(id,arr[0]);
+   if((i&255)===255){olThrowIfCancelled();await olYield()}}}
+ if(olBusy)olSetProgress("Preparing local records "+want.length.toLocaleString()+" / "+want.length.toLocaleString()+" online records…",true);
  return out}
 function olStateFromEntities(rows){
  const st=blankState();
@@ -10186,7 +10252,9 @@ async function olDiffAsync(entities,baseHashes){
  let sliceStart=_now();
  for(let i=0;i<entities.length;i++){const e=entities[i];cur.set(e.entity_id,e);
   if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
-  if((i&8191)===8191&&_now()-sliceStart>8){await new Promise(r=>setTimeout(r,0));sliceStart=_now()}}
+  if((i&8191)===8191){olThrowIfCancelled();
+   if(olBusy)olSetProgress("Comparing local records "+(i+1).toLocaleString()+" / "+entities.length.toLocaleString()+"…");
+   if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
  for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock")deleted.push(id);
  return{changed,deleted,cur}}
 function olArchiveYearsFor(nowYear,yearsPresent){
@@ -10335,7 +10403,9 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
  if(!force&&!olMeta._forceExtra&&_olScanCompany===company&&_olScanVer===_olVer()&&olMeta._entities)
   return{changed:olMeta._entities.filter(e=>olMeta.queue.includes(e.entity_id)),
    deleted:olMeta.queue.filter(id=>!olMeta._entities.some(e=>e.entity_id===id))};
+ if(olBusy)olSetProgress("Checking local changes…",true);
  await olPrepareAsync(S);const entities=await olEntitiesAsync(S,olMeta.archivedYears);
+ if(olBusy)olSetProgress("Comparing local records 0 / "+entities.length.toLocaleString()+"…",true);
  const d=await olDiffAsync(entities,olMeta.hashes);
  /* extra (scope) entity shudhu explicit Upload-e jabe; auto sync-e stale
     selected years diye office-er tick expansion ultabe na */
@@ -10504,7 +10574,8 @@ async function olPull(full,sweepDeleted,overlapMs){
     porer sync abar check kore — duplicate/delete hobe na). */
  let cursor=full?"":(olMeta.lastPull||"");let applied=0,maxSeen=cursor,offset=0,seen=0,sinceSave=0;
  _olApplying=true;
- const vchIndex=new Map((S.vouchers||[]).map((v,i)=>[v.id,i]));
+ let vchIndex=null;
+ const ensureVchIndex=()=>{if(!vchIndex)vchIndex=new Map((S.vouchers||[]).map((v,i)=>[v.id,i]));return vchIndex};
  const applyBulk=rows=>{
   const delV=new Set();
   for(const r of rows){
@@ -10514,13 +10585,13 @@ async function olPull(full,sweepDeleted,overlapMs){
      olMeta.hashes[r.entity_id]="deleted-by-date";
      if(!olMeta.queue.includes(r.entity_id))olMeta.queue.push(r.entity_id);
      continue}
-    const i=vchIndex.get(r.data.id);
+    const _vi=ensureVchIndex(),i=_vi.get(r.data.id);
     if(i!=null&&S.vouchers[i])S.vouchers[i]=r.data;
-    else{vchIndex.set(r.data.id,S.vouchers.length);S.vouchers.push(r.data)}
+    else{_vi.set(r.data.id,S.vouchers.length);S.vouchers.push(r.data)}
     continue}
    olApplyRow(r)}
   if(delV.size){S.vouchers=S.vouchers.filter(v=>!delV.has(v.id));
-   vchIndex.clear();S.vouchers.forEach((v,i)=>vchIndex.set(v.id,i))}};
+   if(vchIndex){vchIndex.clear();S.vouchers.forEach((v,i)=>vchIndex.set(v.id,i))}}};
  /* v2.8.81: manual Sync Now-e tombstone sweep — lastPull cursor
     periye geleo, base hash na thakleo (imported/pending copy),
     online deleted record local theke sorbe, queue/conflict clear,
@@ -10547,12 +10618,14 @@ async function olPull(full,sweepDeleted,overlapMs){
   /* v2.12.1: build the local entity map lazily — when the pull cursor
      page is empty (nothing new online) a sync must finish in one
      request, not after hashing every scoped voucher again. */
-  let localMap=null;
-  const ensureLocalMap=async()=>{if(localMap)return localMap;
-   olPreCache=olPreSums(S,olSelectedYears());
-   const localEntities=await olEntitiesAsync(S,olMeta.archivedYears);
-   localMap=new Map(localEntities.map(e=>[e.entity_id,e]));return localMap};
-  olProgress="Checking online changes…";olRenderProgress(true);
+  const localMap=new Map();
+  const ensureLocalMap=async rows=>{
+   const ids=rows.filter(r=>r.kind!=="lock"&&!(r.hash===olMeta.hashes[r.entity_id]&&!r.deleted))
+    .map(r=>r.entity_id).filter(id=>!localMap.has(id));
+   if(ids.length){const found=await olLocalEntitiesForIds(ids);
+    for(const id of ids)localMap.set(id,found.get(id)||null)}
+   return localMap};
+  olSetProgress("Checking online changes…",true);
   for(;;){if(_olCancel)throw new Error("Sync cancelled");
    let path="apex_online_entities?company=eq."+encodeURIComponent(company)+"&order=updated_at.asc,entity_id.asc&limit=1000&offset="+offset+"&select=entity_id,kind,entity_key,year,hash,version,deleted,updated_at";
    /* Overlap window: updated_at is the pushing PC clock. A home PC
@@ -10562,8 +10635,9 @@ async function olPull(full,sweepDeleted,overlapMs){
    if(_qCursor)path+="&updated_at=gt."+encodeURIComponent(_qCursor);
    const rows=await olApi(path,{timeout:30000});if(!rows.length)break;
    seen+=rows.length;
-   olProgress="Downloading online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…";olRenderProgress();
-   await ensureLocalMap();
+   olSetProgress("Checking online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…",true);
+   await ensureLocalMap(rows);
+   olSetProgress("Comparing online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…",true);
    const need=[];
    for(const r of rows){if(r.kind==="lock")continue; /* upload lock hisab na, cursor-o egobe na */
     if(r.updated_at>maxSeen)maxSeen=r.updated_at;
@@ -10587,7 +10661,8 @@ async function olPull(full,sweepDeleted,overlapMs){
      const q=chunk.map(r=>'"'+String(r.entity_id).replace(/"/g,'\\"')+'"').join(",");
      const fullRows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,data",{timeout:15000});
      for(const fr of fullRows)dataMap.set(fr.entity_id,fr.data);
-     await new Promise(r=>setTimeout(r,0))}};
+     olSetProgress("Downloading online changes "+dataMap.size.toLocaleString()+" / "+needData.length.toLocaleString()+" records…");
+     await olYield()}};
    await Promise.all([dworker(),dworker(),dworker(),dworker()]);
    const ready=[];
    for(const r of need){if(!r.deleted){if(!dataMap.has(r.entity_id))continue;r.data=dataMap.get(r.entity_id);
@@ -10601,7 +10676,7 @@ async function olPull(full,sweepDeleted,overlapMs){
     else{olMeta.hashes[r.entity_id]=r.hash;localMap.set(r.entity_id,{entity_id:r.entity_id,hash:r.hash})}
     olMeta.versions[r.entity_id]=r.version}
    if(ready.length){applyBulk(ready);applied+=ready.length;sinceSave+=ready.length;
-    olProgress="Downloading online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…";olRenderProgress()}
+    olSetProgress("Downloading online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…",true)}
    if(sinceSave>=25000){olSuppress=true;try{await saveNow()}finally{olSuppress=false}sinceSave=0;await olSaveMeta()}
    if(rows.length<1000)break;offset+=1000;
    await new Promise(r=>setTimeout(r,0))}
@@ -11212,6 +11287,155 @@ async function olDayEndRescue(entities){
    if(d.base)olMeta.hashes[d.id]=d.base;else delete olMeta.hashes[d.id];
    out.push(e);have.add(d.id)}}catch(e){}
  return out}
+
+/* ---- Safe Sync Review (Afia approved demo 2026-12-30) ----
+   Large change never auto-uploads and manual Sync Now no longer offers
+   a blind OK. Safe Check compares every changed/deleted id with the
+   online head (and canonical data hash when the stored hash differs):
+   exact-same records re-baseline with NO upload, genuine changes stay
+   Pending for an explicit Upload Changed Only tap, conflicts keep
+   both sides untouched, and deleted records never delete online
+   without a separate decision. Old years are never ticked here. */
+function olLargeSummary(changed,deleted){
+ const byKind={},byYear={};
+ const add=(kind,year)=>{byKind[kind]=(byKind[kind]||0)+1;
+  const y=year?String(year):"No year";byYear[y]=(byYear[y]||0)+1};
+ for(const e of changed||[])add(e.kind||"record",e.year);
+ for(const id of deleted||[])add(String(id).split(":")[0]||"record",null);
+ return{changed:(changed||[]).length,deleted:(deleted||[]).length,byKind,byYear,
+  years:olSelectedYears(),company,at:olNow()}}
+function olSetLargeReview(changed,deleted,result){
+ _olLargeReview={...olLargeSummary(changed,deleted),result:result||null};
+ if(olMeta){olMeta.largeReview=_olLargeReview;olSaveMeta()}
+ return _olLargeReview}
+function olSafeClassify(changed,deleted,heads,baseHashes,verifiedSame){
+ const exact=[],uploadable=[],conflicts=[],deletedExact=[],deletedBlocked=[];
+ const same=verifiedSame||new Set();
+ for(const e of changed||[]){const h=heads[e.entity_id],base=baseHashes[e.entity_id];
+  if(same.has(e.entity_id)||(h&&!h.deleted&&h.hash===e.hash))exact.push(e);
+  else if(h&&h.deleted&&base&&e.hash!==base)conflicts.push(e);
+  else if(h&&!h.deleted&&base&&h.hash!==base&&h.hash!==e.hash)conflicts.push(e);
+  else if(!h&&base)conflicts.push(e); /* was online, now missing: never guess */
+  else uploadable.push(e)}
+ for(const id of deleted||[]){const h=heads[id];
+  if(!h||h.deleted)deletedExact.push(id);else deletedBlocked.push(id)}
+ return{exact,uploadable,conflicts,deletedExact,deletedBlocked}}
+async function olSafeCheck(){
+ if(olBusy)return;if(olOnlineBlockedCompany())return alert(olLohagaraMsg());
+ if(olViewOnly())return alert("Drive View is ON — Safe Check is off here. Back to Live Accounts first.");
+ if(!(await olEnsureToken())){olSetStatus("Login needed — Pending");olModal();return}
+ if(!confirm("Safe Check — "+company+"\n\nOnline years: "+olSelectedYears().join(" + ")+"\n\nPlease take a backup of this PC first (Download Backup button). Safe Check uploads nothing and deletes nothing online. Exact-same records will clear from Pending; real changes stay Pending.\n\nPress OK only if your backup is done."))
+  return;
+ olBusy=true;_olCancel=false;olSetStatus("Safe Check…");
+ olSetProgress("Safe Check — verifying company and online years…",true);
+ let locked=false;
+ try{
+  await olAcquireUploadLock("Safe Check");locked=true;
+  await olRefreshOnlineYears();
+  if(olOnlineInfo&&olOnlineInfo.unknown)throw new Error("Online years could not be checked. Nothing was changed — check internet/login, then press Safe Check again.");
+  const onlineYears=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
+  const localYears=olNormYears(olMeta.uploadedYears);
+  if(!onlineYears.length)throw new Error("No online year found for "+company+". Nothing was changed.");
+  if(localYears.join(",")!==onlineYears.join(","))
+   throw new Error("Online year mismatch for "+company+": this PC shows "+(localYears.join(" + ")||"none")+", online shows "+onlineYears.join(" + ")+". Nothing was changed.");
+  const d=await olScan(true);
+  const changed=d.changed||[],deleted=d.deleted||[];
+  const ids=[...changed.map(e=>e.entity_id),...deleted];
+  olSetProgress("Safe Check — checking online records 0 / "+ids.length.toLocaleString()+"…",true);
+  const heads=ids.length?await olRemoteHeads(ids,(n,total,attempt)=>
+   olSetProgress("Safe Check — checking online records "+n.toLocaleString()+" / "+total.toLocaleString()+(attempt?" — retry "+attempt+" …":"…"))):{};
+  /* Stored online hash may be an old format: verify canonical data
+     hash before calling a record different (same rule as reconcile). */
+  const want=new Map(changed.map(e=>[e.entity_id,e]));
+  const verify=changed.filter(e=>{const h=heads[e.entity_id];
+   return h&&!h.deleted&&h.hash!==e.hash}).map(e=>e.entity_id);
+  const verifiedSame=new Set();
+  if(verify.length){let vi=0,vdone=0;
+   olSetProgress("Safe Check — verifying exact records 0 / "+verify.length.toLocaleString()+"…",true);
+   const worker=async()=>{while(vi<verify.length){olThrowIfCancelled();
+    const chunk=verify.slice(vi,vi+=50);
+    const q=chunk.map(id=>'"'+String(id).replace(/"/g,'\\"')+'"').join(",");
+    const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,data,hash,version,deleted",{timeout:30000});
+    for(const r of rows){const e=want.get(r.entity_id);
+     if(e&&!r.deleted&&r.data&&olDataHash(r.data)===e.hash)verifiedSame.add(r.entity_id)}
+    vdone+=chunk.length;
+    olSetProgress("Safe Check — verifying exact records "+vdone.toLocaleString()+" / "+verify.length.toLocaleString()+"…");
+    await olYield()}};
+   await Promise.all([worker(),worker(),worker(),worker()])}
+  const c=olSafeClassify(changed,deleted,heads,olMeta.hashes,verifiedSame);
+  for(const e of c.exact){olMeta.hashes[e.entity_id]=e.hash;
+   if(heads[e.entity_id])olMeta.versions[e.entity_id]=heads[e.entity_id].version}
+  for(const id of c.deletedExact){delete olMeta.hashes[id];
+   if(heads[id])olMeta.versions[id]=heads[id].version}
+  for(const e of c.conflicts){const h=heads[e.entity_id];
+   olAddConflict(e.entity_id,e,h?{hash:h.hash,version:h.version}:{hash:"missing-online",version:0})}
+  olMeta.queue=[...new Set([...c.uploadable.map(e=>e.entity_id),
+   ...c.conflicts.map(e=>e.entity_id),...c.deletedBlocked])];
+  const result={exact:c.exact.length,uploadable:c.uploadable.length,
+   conflicts:c.conflicts.length,deletedExact:c.deletedExact.length,
+   deletedBlocked:c.deletedBlocked.length,pending:olMeta.queue.length,at:olNow()};
+  _olSafeResult={...result,uploadableEntities:c.uploadable,deletedBlocked:c.deletedBlocked,
+   conflictIds:c.conflicts.map(e=>e.entity_id)};
+  olSetLargeReview(c.uploadable.concat(c.conflicts),c.deletedBlocked,result);
+  if(!olMeta.queue.length&&!olConflicts.length){
+   olMeta.largeReview=null;_olLargeReview=null;olMeta.lastSync=olNow();
+   olSetStatus("Saved Online")}
+  else olSetStatus("Pending "+olMeta.queue.length.toLocaleString());
+  await olSaveMeta();olRenderChip();
+  toast("Safe Check complete. "+result.exact.toLocaleString()+" exact record(s) cleared without upload, "+
+   result.uploadable.toLocaleString()+" real change(s) still Pending, "+
+   result.deletedBlocked.toLocaleString()+" deleted record(s) blocked — nothing was deleted online.",12000);
+ }catch(e){_olLocalDirty=true;
+  olSetStatus(_olCancel?"Pending "+(olMeta?olMeta.queue.length.toLocaleString():""):"Offline — Pending");
+  if(!_olCancel)alert("Safe Check failed: "+e.message+"\nNothing was uploaded or deleted online. Your records are safe on this PC.")}
+ finally{if(locked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();
+  if(document.getElementById("olBody"))olModal()}}
+async function olUploadReviewedChanged(){
+ if(olBusy)return;
+ if(!_olSafeResult||!_olSafeResult.uploadableEntities||!_olSafeResult.uploadableEntities.length)
+  return alert("Press Safe Check first. Only reviewed real changes can upload here; deleted records stay blocked.");
+ if(!confirm("Upload "+_olSafeResult.uploadableEntities.length.toLocaleString()+" reviewed changed record(s) for "+company+"?\n\nDeleted records will NOT be deleted online. Conflicts will not be overwritten."))
+  return;
+ olBusy=true;_olCancel=false;olSetStatus("Syncing…");
+ olSetProgress("Uploading reviewed changes…",true);let locked=false;
+ try{await olAcquireUploadLock("Safe Check upload");locked=true;
+  const pushed=await olPush(_olSafeResult.uploadableEntities,[],false);
+  const done=new Set(pushed||[]);
+  const still=_olSafeResult.uploadableEntities.filter(e=>!done.has(e.entity_id)).map(e=>e.entity_id);
+  olMeta.queue=[...new Set([...still,...(_olSafeResult.conflictIds||[]),
+   ...(_olSafeResult.deletedBlocked||[]),...olConflicts.map(c=>c.entity_id)])];
+  _olSafeResult={..._olSafeResult,uploadable:still.length,pending:olMeta.queue.length,
+   uploadableEntities:_olSafeResult.uploadableEntities.filter(e=>still.includes(e.entity_id))};
+  if(!olMeta.queue.length&&!olConflicts.length){
+   olMeta.largeReview=null;_olLargeReview=null;olMeta.lastSync=olNow();olSetStatus("Saved Online")}
+  else olSetStatus("Pending "+olMeta.queue.length.toLocaleString());
+  await olSaveMeta();olRenderChip();
+  toast("Reviewed changes uploaded. "+olMeta.queue.length.toLocaleString()+" still Pending. Nothing was deleted online.",9000);
+ }catch(e){_olLocalDirty=true;olSetStatus("Offline — Pending");
+  if(!_olCancel)alert("Upload failed: "+e.message+"\nNo deleted record was sent online.")}
+ finally{if(locked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();
+  if(document.getElementById("olBody"))olModal()}}
+function olLargeReviewHtml(){
+ const r=_olLargeReview||(olMeta&&olMeta.largeReview);
+ if(!r||(!r.changed&&!r.deleted&&!(r.result&&r.result.pending)))return"";
+ const kinds=Object.entries(r.byKind||{}).map(([k,n])=>esc(k)+" "+n.toLocaleString()).join(" • ");
+ const years=Object.entries(r.byYear||{}).map(([k,n])=>esc(k)+" "+n.toLocaleString()).join(" • ");
+ const res=r.result;
+ return `<div style="border:2px solid #b45309;border-radius:10px;padding:12px;background:#fff8ec;margin:10px 0">
+ <p style="margin:0 0 8px"><b>Large Change Review — ${esc(r.company||company)}</b>
+ <span class="muted">Online years: ${esc((r.years||olSelectedYears()).join(" + "))} • Old years stay on this PC / Drive</span></p>
+ <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+  <div style="background:#fff3d6;border:1px solid #e7c37a;border-radius:8px;padding:10px"><b>Changed</b><div style="font-size:24px;font-weight:800">${(r.changed||0).toLocaleString()}</div></div>
+  <div style="background:#fdecec;border:1px solid #efb3b3;border-radius:8px;padding:10px"><b>Deleted</b><div style="font-size:24px;font-weight:800">${(r.deleted||0).toLocaleString()}</div><span class="muted">Review first — no silent delete</span></div>
+ </div>
+ <p class="muted" style="margin:8px 0 0">By kind: ${kinds||"—"}<br>By year: ${years||"—"}</p>
+ <p style="margin:8px 0"><b>No upload yet. Nothing is deleted.</b> Check company, year, Cash and Trial Balance, then press Safe Check.</p>
+ ${res?`<p class="muted">Safe Check: ${res.exact.toLocaleString()} exact cleared without upload • ${res.uploadable.toLocaleString()} real change(s) Pending • ${res.conflicts.toLocaleString()} conflict(s) • ${res.deletedBlocked.toLocaleString()} deleted blocked</p>`:""}
+ <p class="row"><button class="btn2" onclick="backupJSON()">Download Backup</button>
+ <button class="btn" onclick="olSafeCheck()">Safe Check</button>
+ ${res&&res.uploadable?'<button class="btn2" onclick="olUploadReviewedChanged()">Upload Changed Only</button>':""}
+ <button class="btn2" onclick="toast('Nothing uploaded. Pending stays for review.',6000)">Do Not Upload Yet</button></p>
+ </div>`}
 async function olSyncNow(quiet,opts){if(olBusy)return;
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
@@ -11236,7 +11460,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
    await olRpAutoSync(false,false);
    olSetStatus(olConflicts.length?"Conflict — check Online SeaWave":"Saved Online");
    if(_appliedFast)olRenderChip();
-  }catch(e){olSetStatus(_olCancel?"Saved Online":"Offline — Pending")}
+  }catch(e){olSetStatus(_olCancel?((olMeta&&olMeta.queue.length)?"Pending "+olMeta.queue.length.toLocaleString():"Saved Online"):"Offline — Pending")}
   finally{olBusy=false;olProgress="";olRenderChip();
    if(_olResyncNeeded){_olResyncNeeded=false;if(_olLocalDirty)olScheduleScan()}}
   return}
@@ -11280,15 +11504,15 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   /* One Accounts safety: stale PC theke ekbare hajar hajar change/delete
      auto-sync-e jabe na. Manual Sync Now-te review confirm lagbe. */
   const largeChange=d.changed.length>2000||d.deleted.length>50;
-  if(largeChange&&quiet){
+  if(largeChange){
    olMeta.queue=[...new Set([...d.changed.map(e=>e.entity_id),...d.deleted])];
+   olSetLargeReview(d.changed,d.deleted,null);_olSafeResult=null;
    await olSaveMeta();
-   olSetStatus("Large change — press Sync Now to review");
-   await olRpAutoSync(false,false);
-   toast("Large change ("+d.changed.length.toLocaleString()+" changed, "+d.deleted.length.toLocaleString()+" deleted) was not auto-synced. Please check, then press Sync Now.",9000);
+   olSetStatus("Large change — Safe Check needed");
+   if(quiet)await olRpAutoSync(false,false);
+   toast("Large change ("+d.changed.length.toLocaleString()+" changed, "+d.deleted.length.toLocaleString()+" deleted) was not uploaded. Open Online SeaWave and press Safe Check.",12000);
+   if(!quiet&&document.getElementById("olBody"))olModal();
    return}
-     if(largeChange&&!quiet&&!confirm("Large change: "+d.changed.length.toLocaleString()+" record(s) changed, "+d.deleted.length.toLocaleString()+" deleted.\n\nIf this is an old / stale PC, the online accounts could be changed wrongly.\n\nPress OK only if you are sure — there will be no double upload, and a warning will show if there is a conflict.")){
-   _olLocalDirty=true;olSetStatus("Pending "+olMeta.queue.length);return}
   const g=await olGuardScopeDeletes(d.deleted);
   const pushed=await olPush(d.changed,g.deletedIds,false);
   try{const _dk="sap-dirty-vouchers::"+company,_done=new Set(pushed||[]);
@@ -11311,6 +11535,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
      pull cursor nijer push timestamp periye egiye jabe. */
   if(_olLastPushAt&&_olLastPushAt>(olMeta.lastPull||""))olMeta.lastPull=_olLastPushAt;
   olMeta.lastSync=olNow();_olLastDataVer=_olVer();await olSaveMeta();try{remClear()}catch(e){}
+  if(!olMeta.queue.length&&!olConflicts.length){olMeta.largeReview=null;_olLargeReview=null;_olSafeResult=null}
   olSetStatus(olConflicts.length?"Conflict — check Online SeaWave":"Saved Online");
   olProgress="Finishing sync — checking RP prices…";olRenderProgress(true);
   const _rpDone=await olRpAutoSync(!quiet,!quiet);
@@ -11319,7 +11544,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   if(!quiet)toast("Online sync complete. "+applied+" change(s) downloaded, "+olMeta.queue.length+" pending."+(_rpDone&&_rpDone.uploaded?" RP uploaded online: "+_rpDone.uploaded+" prices.":_rpDone&&_rpDone.error?" RP sync failed: "+_rpDone.error:"")+_dpMsg+(olConflicts.length?" "+olConflicts.length+" conflict(s) need your choice.":""),_dpMsg?10000:4500);
   _olLastFullSyncAt=Date.now();
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
- }catch(e){_olLocalDirty=true;olSetStatus(_olCancel?"Saved Online":/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — Pending":"Offline — Pending");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
+ }catch(e){_olLocalDirty=true;olSetStatus(_olCancel?((olMeta&&olMeta.queue.length)?"Pending "+olMeta.queue.length.toLocaleString():"Saved Online"):/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — Pending":"Offline — Pending");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
  finally{if(_syncLocked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal();
   if(_olResyncNeeded){_olResyncNeeded=false;if(_olLocalDirty)olScheduleScan()}}}
 /* v2.8.95 (Afia): master/item/RP alada upload — voucher charai
@@ -12103,6 +12328,7 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <span class="muted">Auto-sync on. Without internet, entry stays Pending; when internet returns it syncs automatically.</span></p>
 
  </div>
+ ${olLargeReviewHtml()}
  <p class="muted"><b>Auto-sync is on</b> — only changed records sync, double upload is blocked, and the same record changed on two PCs shows a conflict warning. <b>No year is ticked by default.</b> Tick only a new year to add it online; re-upload is blocked. Old years stay in Google Drive archive, with opening balance carry so Trial/ledger/stock stay correct. Sheba Distribution, Lohagara Office and each Showroom company sync separately and never mix. Without internet, entry continues and stays Pending; when internet returns it syncs automatically.</p>
  <p class="row"><b>Upload years:</b>
  <button class="btn2" onclick="olYearPreset('all')">All Years</button></p>
@@ -12184,7 +12410,7 @@ window.addEventListener("offline",()=>olSetStatus("Offline — Pending"));
 setInterval(()=>{try{if(document.visibilityState==="visible")olAutoSync("interval")}catch(e){}},90000);
 window.olIdleStatus=olIdleStatus;window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
-window.olSyncNow=olSyncNow;window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…")};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.olSyncNow=olSyncNow;window.olSafeCheck=olSafeCheck;window.olUploadReviewedChanged=olUploadReviewedChanged;window.__sapOlSafe={summary:olLargeSummary,classify:olSafeClassify,reviewHtml:olLargeReviewHtml,setReview:olSetLargeReview,getReview:()=>_olLargeReview||(olMeta&&olMeta.largeReview),localForIds:olLocalEntitiesForIds,_set:(st,meta)=>{if(st)S=st;if(meta)olMeta=meta},_state:()=>({S,olMeta,olProgress,olBusy}),_busy:(b,c)=>{olBusy=b;_olCancel=c}};window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…");olSetProgress("Cancelling sync — nothing new will upload…",true)};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.olOneSetup=olOneSetup;window.olOneSetupModal=olOneSetupModal;window.olAutoDataSource=olAutoDataSource;window.olOneLiveDownload=olOneLiveDownload;window.OL_SQL=OL_SQL;window.OL_HARDEN_SQL=OL_HARDEN_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
