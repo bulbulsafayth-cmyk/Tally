@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.41";
+const APP_VERSION="2.12.42";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -6963,6 +6963,10 @@ function rateInfo(name){
                    :"No last purchase rate — type Rate"}}
 function lastRate(name){return rateInfo(name).rate}
 window.vfLastRate=lastRate;window.vfRateInfo=rateInfo;
+/* v2.12.42: DP publish (online block) rateIndex khuje peto na —
+   IIFE-r bhetore chilo, export chilo na, tai DP kokhonoi utheni.
+   Ekhon window-te export. */
+window.rateIndex=rateIndex;
 /* ---- vfSetPick resolves partial -> full master name (+ rate auto-fill) ---- */
 const _setPick=vfSetPick;
 vfSetPick=function(target,value){
@@ -7171,6 +7175,7 @@ function matchRow(name){
  return pickCandidate(rows.filter(c=>c.relaxed===it.relaxed&&c.variant===it.variant),it.brand)}
 window.apexRpForItem=function(name){
  const r=matchRow(name);return r&&+r.rp>0?+r.rp:0};
+window.matchRow=matchRow; /* v2.12.42: DP publish-er jonno export */
 function recomputeUnmatched(){
  const pl=priceList(),names=stockItemNames();
  pl.matchedItems=[];pl.unmatched=[];const matchedKeys=new Set();
@@ -11468,7 +11473,13 @@ async function olUploadRp(){
   olMeta.lastSync=olNow();await olSaveMeta();try{remClear()}catch(e){}
   olSetStatus("Online");
   audit("Online Upload RP",rows.length+" price rows");save();
-  alert("RP upload complete — "+rows.length.toLocaleString()+" price rows.\nNo masters, items or vouchers were uploaded.");
+  let _dpMsg="";
+  try{const _dp=await olDpPublish(true);
+   _dpMsg=_dp&&_dp.published?"\nDP price published online: "+_dp.published+" prices. SeaWave Sales Purchase Rate will auto-fill."
+    :_dp&&_dp.already?"\nDP price already online: "+_dp.already+" prices."
+    :_dp&&_dp.error?"\nDP price not published: "+_dp.error:""}
+  catch(e){_dpMsg="\nDP price publish failed: "+((e&&e.message)||String(e))}
+  alert("RP upload complete — "+rows.length.toLocaleString()+" price rows.\nNo masters, items or vouchers were uploaded."+_dpMsg);
  }catch(e){olSetStatus(_olCancel?"Online":"Offline — queue saved");
   if(_olCancel)toast("RP upload cancelled — press Upload RP Only again to continue (no duplicates).");
   else alert("RP upload failed: "+e.message+"\nPress Upload RP Only again to continue (no duplicates).")}
@@ -11528,8 +11539,15 @@ function olDpCanon(brand,model,variant){
  return b+"|"+toks.sort().join("")+"|"+v}
 async function olDpPublish(visible){
  if(company!=="Sheba Distribution"||olViewOnly()||olOnlineBlockedCompany())return null;
- if(typeof rateIndex!=="function"||typeof stockItemNames!=="function")return null;
- const purch=rateIndex().purch||{};
+ /* v2.12.42 root cause: rateIndex/matchRow IIFE-r bhetore chilo,
+    ekhan theke dekha jeto na — guard nirobe null ferot dito, DP
+    kokhonoi online utheni (157 row-te dp_price null). Ekhon
+    window export diye ney, helper na thakle error dekhabe. */
+ const _rateIndex=window.rateIndex,_matchRow=window.matchRow;
+ if(typeof _rateIndex!=="function"||typeof stockItemNames!=="function")
+  return{published:0,matched:0,verified:0,already:0,
+   error:"purchase price index is not ready on this PC — reopen SeaWave Accounting, then press Sync Now"};
+ const purch=_rateIndex().purch||{};
  const byKey=new Map();
  const put=(key,hit,name)=>{if(!key||key==="||")return;
   const cur=byKey.get(key);
@@ -11541,7 +11559,7 @@ async function olDpPublish(visible){
   const hit=purch[name];if(!hit||!(+hit.rate>0))continue;
   if(/live\s*demo|\(lost\)|\blost\b/i.test(String(name)))continue;
   put(olDpCanon("",name,""),hit,name);
-  if(typeof matchRow==="function"){const row=matchRow(name);
+  if(typeof _matchRow==="function"){const row=_matchRow(name);
    if(row)put(olDpCanon(row.brand,row.model,row.variant),hit,name)}}
  if(!byKey.size)return{published:0,matched:0,verified:0,already:0,
   error:"no last purchase price matched any stock item on this PC"};
@@ -11624,6 +11642,11 @@ async function olRpAutoSync(force,visible){
    online.push(...page);if(page.length<1000)break}
   const onRows=(Array.isArray(online)?online:[]).filter(r=>r&&r.is_active!==false&&(+r.rp>0)&&(r.model||r.brand));
   const localRows=localRows0;
+  /* v2.12.42: DP age publish — RP upload-e error hole-o DP atkabe na */
+  let dp=null;
+  try{dp=await olDpPublish(visible)}catch(e){
+   dp={published:0,error:((e&&e.message)||String(e))};
+   if(visible&&typeof toast==="function")toast("DP price publish failed: "+dp.error,12000)}
   const manualRows=localRows.filter(r=>r.manual);
   let uploaded=0;
   const _onKeys=new Set(onRows.map(r=>olRpKey(r.brand,r.model||r.item_name,r.variant)));
@@ -11666,10 +11689,7 @@ async function olRpAutoSync(force,visible){
    uploaded+=push.length;
    if(push.length)audit("RP Manual Auto Upload",push.length+" price rows");
   }
-  let dp=null;
-  try{dp=await olDpPublish(visible)}catch(e){
-   dp={published:0,error:((e&&e.message)||String(e))};
-   if(visible&&typeof toast==="function")toast("DP price publish failed: "+dp.error,12000)}
+
   let fetched=0;
   if(company!=="Sheba Distribution")return{online:onRows.length,local:localRows.length,uploaded,fetched:0,dp};
   if(uploaded&&localRows.length>onRows.length){
