@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.39";
+const APP_VERSION="2.12.40";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -14140,4 +14140,134 @@ window.__sapEscBack36={depth:()=>stack.length,labels:()=>stack.map(s=>s.label)};
 .stk-monthly-seawave .stkbar i{background:#0e7c86}
 @media print{.stk-monthly-seawave,.stk-monthly-seawave table{background:#fff}.stk-monthly-seawave th{background:#dceef8!important;color:#0a2e4f!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 `;document.head.appendChild(st);})();
+</script>
+<script>
+/* ===== v2.12.40 Ledger typing: no first-match auto-fill (Afia 30 Dec) =====
+   Screenshot: Purchase Cr ghore ek okkor "S" likhtei prothom ledger
+   "S A Telecom Eidgah Vivo" auto boshe jacchilo (draft auto-save
+   syncDom + focusout partial->first-match resolve), Dr-te Purchase
+   Vivo-o auto. Niyom ekhon: typed partial lekha jemon ache temon-i
+   thakbe; ledger/item select hobe shudhu Enter (highlighted row)
+   ba list-e click korle. Exact full name type korle seta-i thakbe.
+   Accept-e partial item thakle select korte bolbe, guess korbe na;
+   partial ledger-e ager Unknown Ledger dialog-i asbe. */
+(function(){
+const typed40=new Map();let explicit40=0;
+function kind40(t){
+ if(/^item-/.test(t||""))return "item";
+ if(vf&&["Receipt","Payment","Contra"].includes(vf.type)&&vf.mode==="single"
+    &&["accountLedger","fromAcc","toAcc"].includes(t))return "cashbank";
+ return "ledger"}
+function names40(kind){
+ try{return kind==="item"?stockItemNames()
+   :kind==="cashbank"?bankLedgers():Object.keys(S.ledgers||{})}catch(e){return[]}}
+function exact40(kind,v){
+ const q=String(v||"").trim().toLowerCase();if(!q)return "";
+ return names40(kind).find(n=>n.toLowerCase()===q)||""}
+function setField40(t,v){
+ if(!vf)return;
+ if(t==="party")vf.party=v;
+ else if(t==="accountLedger")vf.accountLedger=v;
+ else if(t==="fromAcc")vf.fromAcc=v;
+ else if(t==="toAcc")vf.toAcc=v;
+ else{const m=String(t).match(/^(item|add|part|line|split)-(\d+)$/);if(!m)return;
+  const arr={item:vf.items,add:vf.addLines,part:vf.parts,line:vf.lines,
+    split:vf.splitLines}[m[1]];
+  if(arr&&arr[+m[2]]){if(m[1]==="item")arr[+m[2]].item=v;else arr[+m[2]].ledger=v}}
+ if(window.vfDirty)vfDirty()}
+function box40(t){return document.querySelector('[data-target="'+t+'"]')}
+/* record what the user actually typed, per field */
+document.addEventListener("input",e=>{
+ const el=e.target;
+ if(!el.classList||!el.classList.contains("vf-pick")||!el.dataset.target)return;
+ const v=(el.value||"").trim();
+ if(v)typed40.set(el.dataset.target,v);else typed40.delete(el.dataset.target);
+},true);
+/* Alt+C / Create click = explicit creation, not auto-fill */
+document.addEventListener("keydown",e=>{
+ if(e.altKey&&(e.key==="c"||e.key==="C")&&e.target.dataset&&e.target.dataset.target)
+  typed40.delete(e.target.dataset.target);
+},true);
+document.addEventListener("mousedown",e=>{
+ if(e.target.closest&&e.target.closest(".selacts")&&vfPickState)
+  typed40.delete(vfPickState.target);
+},true);
+/* leaving a field must not fill the first match either (Contra box
+   was rewritten directly on focusout); record clears shortly after
+   so the delayed focusout resolve is still caught, then forgotten */
+document.addEventListener("focusout",e=>{
+ const el=e.target;
+ if(view!=="voucher"||!el.classList||!el.classList.contains("vf-pick")
+    ||!el.dataset.target)return;
+ const t=el.dataset.target,typed=typed40.get(t);
+ if(typed&&!exact40(kind40(t),typed)&&el.value.trim()!==typed
+    &&el.value.trim().toLowerCase().includes(typed.toLowerCase()))
+  el.value=typed;
+ setTimeout(()=>{const cur=box40(t);
+  if(!cur||document.activeElement!==cur)typed40.delete(t)},700);
+},true);
+/* core guard: any non-explicit vfSetPick that would turn the typed
+   partial into a full first-match name is reverted to the typed text,
+   including the auto brand-ledger and item-rate side effects */
+const _setPick40=vfSetPick;
+vfSetPick=function(target,value){
+ const typed=typed40.get(target);
+ const val=String(value||"").trim();
+ if(explicit40||!typed||!vf||exact40(kind40(target),typed)
+    ||!val.toLowerCase().includes(typed.toLowerCase()))
+  return _setPick40(target,value);
+ const accBefore=vf.accountLedger,accManual=vf._accManual,accAuto=vf._accAutoVal;
+ const ix=/^item-(\d+)$/.test(target||"")?+target.slice(5):-1;
+ const row=ix>=0&&vf.items?vf.items[ix]:null;
+ const rateBefore=row?{rate:row.rate,_autoRate:row._autoRate,
+   _rateSource:row._rateSource,_rateWarning:row._rateWarning,
+   _manualRate:row._manualRate}:null;
+ const out=_setPick40(target,typed);
+ setField40(target,typed);
+ const el=box40(target);if(el&&el.value!==typed)el.value=typed;
+ if(target!=="accountLedger"&&vf.accountLedger!==accBefore){
+  vf.accountLedger=accBefore;vf._accManual=accManual;vf._accAutoVal=accAuto;
+  const ab=box40("accountLedger");
+  if(ab&&ab.value!==(accBefore||""))ab.value=accBefore||""}
+ if(row&&rateBefore){Object.assign(row,rateBefore);
+  const rb=document.querySelector('[data-amt="rate-'+ix+'"]');
+  if(rb&&rb.value!==String(row.rate==null?"":row.rate))
+   rb.value=row.rate==null?"":row.rate}
+ return typed};
+/* explicit selection: Enter (highlighted row) or click on the list */
+const _choose40=vfPickChoose;
+vfPickChoose=function(i){
+ const t=vfPickState&&vfPickState.target;
+ explicit40++;try{return _choose40(i)}finally{explicit40--;
+  if(t)typed40.delete(t)}};
+const _key40=vfFieldKey;
+vfFieldKey=function(e,el){
+ if(e&&e.key==="Enter"&&el&&el.dataset&&el.dataset.target){
+  explicit40++;try{return _key40(e,el)}finally{explicit40--;
+   typed40.delete(el.dataset.target)}}
+ return _key40(e,el)};
+/* name resolution elsewhere (split sync, Contra/Journal/Payment Enter
+   helpers): exact name only, except during an explicit Enter where
+   the highlighted list row is the selection */
+window.vfResolveName=function(kind,value){
+ const typed=String(value||"").trim();if(!typed)return "";
+ if(explicit40&&vfPickState&&(vfPickState.list||[]).length
+    &&String(vfPickState.q||"").trim().toLowerCase()===typed.toLowerCase()){
+  const sel=vfPickState.list[vfPickState.sel||0];
+  if(sel)return sel}
+ return exact40(kind,typed)};
+/* Accept: a partial item name must be selected, never guessed */
+const _accept40=vfAccept;
+vfAccept=function(){
+ if(vf&&view==="voucher"){
+  for(const el of document.querySelectorAll('[data-target^="item-"]')){
+   const v=(el.value||"").trim();
+   if(v&&!exact40("item",v)){
+    alert("Please select the stock item from the list: "+v);
+    el.focus();if(el.select)el.select();
+    if(window.vfPick)vfPick(el);
+    return}}}
+ return _accept40()};
+window.__sapNoAutofill40={typed:typed40,exact:exact40};
+})();
 </script>
