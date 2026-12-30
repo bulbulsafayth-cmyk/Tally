@@ -543,7 +543,7 @@ let company=localStorage.getItem("sap-company")||"Sheba Distribution";
 let period=(()=>{const y=new Date().getFullYear();return{from:y+"-01-01",to:y+"-12-31"}})();
 let S=null, view="gateway";let ledgerOpen=false;
 const BUILTIN_GROUPS={"Primary":"","Capital Account":"Primary","Reserves & Surplus":"Capital Account","Current Assets":"Primary","Bank Accounts":"Current Assets","Cash-in-Hand":"Current Assets","Sundry Debtors":"Current Assets","Stock-in-Hand":"Current Assets","Deposits (Asset)":"Current Assets","Loans & Advances (Asset)":"Current Assets","Fixed Assets":"Primary","Investments":"Primary","Misc. Expenses (ASSET)":"Primary","Suspense A/c":"Primary","Current Liabilities":"Primary","Sundry Creditors":"Current Liabilities","Duties & Taxes":"Current Liabilities","Provisions":"Current Liabilities","Loans (Liability)":"Primary","Bank OD A/c":"Loans (Liability)","Secured Loans":"Loans (Liability)","Unsecured Loans":"Loans (Liability)","Sales Accounts":"Primary","Purchase Accounts":"Primary","Direct Incomes":"Primary","Direct Expenses":"Primary","Indirect Incomes":"Primary","Indirect Expenses":"Primary","Branch / Divisions":"Primary"};
-function blankState(){return{groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],bankImports:[],modules:{}}}
+function blankState(){return{__company:company,groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],bankImports:[],modules:{}}}
 /* IndexedDB */
 let dbp=new Promise((res,rej)=>{const r=indexedDB.open("sheba-accounts-prime",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function idbGet(k){const db=await dbp;return new Promise(res=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}
@@ -582,19 +582,99 @@ function stateKey(){if(hisabMode()==="drive")return company+"::drive-view";
  return company}
 function onlineViewBlock(){if(!onlineViewOnly())return false;
  alert("Drive View is ON — entry/edit is off here.\n\nThis PC only shows the Google Drive backup accounts (old years). Press Sync Now or Back to Live Accounts to return to the live accounts.");return true}
-function save(){_dataVer++;if(onlineViewOnly())return;clearTimeout(saveT);const k=stateKey(),st=S;saveT=setTimeout(()=>idbSet(k,st),250)}
-async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;const ok=await idbSet(stateKey(),S);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
-async function loadCompany(){const _mode=hisabMode();
- if(_mode==="drive"){S=await idbGet(company+"::drive-view")||blankState();
-  for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
-  ensureSettings();$("compSub").textContent=company+"  •  Drive View (read-only, old years)";go("gateway");return}
- if(isOneAccountsCompany()&&oneAccountsPc()==="live"){
-  S=await idbGet(companyStateKey(company))||await idbGet(company+"::online-view")||blankState();
-  for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
-  ensureSettings();try{healSyncLedgerNames()}catch(e){}try{if(healLohagaraIntegrateInv())save()}catch(e){}
-  $("compSub").textContent=company+"  •  One Accounts (live)";go("gateway");return}
- S=await idbGet(company)||blankState();for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups).some(x=>x.trim().toLowerCase()===g.toLowerCase()))S.groups[g]=BUILTIN_GROUPS[g];
- ensureSettings();try{healSyncLedgerNames()}catch(e){}try{if(healStockOpeningDoubleCount())save()}catch(e){}try{if(healLohagaraIntegrateInv())save()}catch(e){}$("compSub").textContent=company+"  •  "+period.from+" to "+period.to;go("gateway");setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}
+/* v2.12.48 Company Safety (Afia approved demo 2026-12-30): company
+   switch/load/save/auto-sync race-e Sheba data Lohagara namer niche
+   dhuke Pending 50,629 hoyechilo. Ekhon protita load/save/sync nijer
+   company name + sequence capture kore; state-e company identity
+   stamp thake; mismatch hole Sync/Upload auto block, shudhu Download
+   Backup + Repair Data. Hisab kokhono mix hobe na. */
+let _coSeq=0,_coMismatch=null,_coSwitching=false,_coRepairing=false;
+function coKeyCompany(k){return String(k||"").split("::")[0]}
+function coStateHasData(st){return !!st&&(((st.vouchers||[]).length>0)||Object.keys(st.ledgers||{}).length>=2)}
+function coFingerprint(st){const bal={};for(const n in (st.ledgers||{}))bal[n]=+st.ledgers[n].opening||0;
+ for(const v of (st.vouchers||[])){if(v.cancelled||v.optional)continue;
+  for(const e of (v.entries||[]))bal[e.ledger]=(bal[e.ledger]||0)+(+e.amount||0)}
+ let dr=0;for(const n in bal)if(bal[n]<0)dr+=-bal[n];
+ return{vouchers:(st.vouchers||[]).length,ledgers:Object.keys(st.ledgers||{}).length,
+  trialDr:Math.round(dr*100)/100}}
+function coFpGet(name){try{return JSON.parse(localStorage.getItem("sap-co-fp::"+name)||"null")}catch(e){return null}}
+function coFpStore(name,st){try{if(coStateHasData(st))
+  localStorage.setItem("sap-co-fp::"+name,JSON.stringify(coFingerprint(st)))}catch(e){}}
+function coIdentityCheck(name,st){
+ if(!coStateHasData(st))return null;
+ const fp=coFingerprint(st);
+ if(st.__company&&st.__company!==name)
+  return{company:name,found:st.__company,reason:"identity stamp",...fp};
+ /* Lohagara/showroom-er full history kokhonoi 2 lakh voucher na —
+    eto boro state mane Sheba Distribution-er data bhul name-e ache. */
+ if(name!=="Sheba Distribution"&&fp.vouchers>=200000)
+  return{company:name,found:"Sheba Distribution",reason:"voucher count",...fp};
+ const mine=coFpGet(name);
+ try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
+   if(!k||!k.startsWith("sap-co-fp::"))continue;
+   const other=k.slice(11);if(other===name)continue;
+   const ofp=coFpGet(other);
+   if(ofp&&ofp.vouchers===fp.vouchers&&ofp.ledgers===fp.ledgers&&
+      Math.abs(ofp.trialDr-fp.trialDr)<0.01&&
+      (!mine||mine.vouchers!==fp.vouchers||Math.abs(mine.trialDr-fp.trialDr)>=0.01))
+    return{company:name,found:other,reason:"fingerprint",...fp}}}catch(e){}
+ return null}
+function coMismatchActive(name){return !!(_coMismatch&&_coMismatch.company===(name||company)&&!_coRepairing)}
+function coShowMismatch(){const m=_coMismatch;if(!m||m.company!==company)return;
+ try{openModal(`<h2>Company Data Warning</h2>
+ <p><b>${esc(m.company)}</b> is showing another company's data
+ (${esc(m.found||"unknown")} — ${esc(m.reason||"mismatch")}).</p>
+ <p>This PC: <b>${(m.vouchers||0).toLocaleString()} vouchers</b> •
+ Trial Dr <b>${fmt(m.trialDr||0)}</b></p>
+ <p><b>Sync and Upload are blocked</b> so hisab cannot mix.
+ Nothing was uploaded or deleted.</p>
+ <p class="row"><button class="btn2" onclick="backupJSON()">Download Backup</button>
+ <button class="btn" onclick="olRepairCompanyData()">Repair Data</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>
+ <p class="muted">Repair keeps the wrong data in quarantine (not deleted),
+ then reloads the correct ${esc(m.company)} accounts and verifies
+ voucher count, Trial Balance and Cash before Safe Check.</p>`)}catch(e){}}
+window.__coSafety={check:coIdentityCheck,fingerprint:coFingerprint,
+ mismatch:()=>_coMismatch,seq:()=>_coSeq,
+ _setMismatch:m=>{_coMismatch=m}};
+function save(){_dataVer++;if(onlineViewOnly())return;
+ const k=stateKey(),st=S,co=company;
+ if(st&&st.__company&&st.__company!==coKeyCompany(k))return; /* bhul company key-te save na */
+ if(coMismatchActive(co))return; /* mismatch state save kore perpetuate na */
+ clearTimeout(saveT);saveT=setTimeout(()=>{if(st&&st.__company&&st.__company!==coKeyCompany(k))return;idbSet(k,st)},250)}
+async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;
+ const k=stateKey(),st=S,co=company;
+ if(st&&st.__company&&st.__company!==coKeyCompany(k))return 0;
+ if(coMismatchActive(co))return 0;
+ const ok=await idbSet(k,st);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
+async function loadCompany(){const _co=company,_seq=++_coSeq,_mode=hisabMode();
+ const _stale=()=>_seq!==_coSeq||company!==_co;
+ const _finish=(st,sub)=>{
+  if(_stale())return false;
+  S=st;
+  for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups||{}).some(x=>x.trim().toLowerCase()===g.toLowerCase())){S.groups=S.groups||{};S.groups[g]=BUILTIN_GROUPS[g]}
+  ensureSettings();
+  const mm=_mode==="drive"?null:coIdentityCheck(_co,S);
+  if(mm){_coMismatch=mm;$("compSub").textContent=_co+"  •  Company Data Warning";go("gateway");
+   try{if(typeof olRenderChip==="function")olRenderChip()}catch(e){}
+   setTimeout(coShowMismatch,700);return true}
+  if(_coMismatch&&_coMismatch.company===_co)_coMismatch=null;
+  if(!S.__company)S.__company=_co;
+  coFpStore(_co,S);
+  if(_mode!=="drive"){try{healSyncLedgerNames()}catch(e){}
+   try{if(healStockOpeningDoubleCount())save()}catch(e){}
+   try{if(healLohagaraIntegrateInv())save()}catch(e){}}
+  $("compSub").textContent=_co+"  •  "+sub;go("gateway");return true};
+ if(_mode==="drive"){const st=await idbGet(_co+"::drive-view")||blankState();
+  _finish(st,"Drive View (read-only, old years)");return}
+ if(isOneAccountsCompany(_co)&&oneAccountsPc(_co)==="live"){
+  const st=await idbGet(companyStateKey(_co))||await idbGet(_co+"::online-view")||blankState();
+  if(_stale())return;_finish(st,"One Accounts (live)");return}
+ const st=await idbGet(_co)||blankState();
+ if(_stale())return;
+ if(_finish(st,period.from+" to "+period.to)){
+  setTimeout(checkScheduledBackup,600);setTimeout(checkDriveBackup,1500)}}
+
 
 /* v2.8.74 heal (27 Dec Trial Balance vs Tally, 1-24 Dec):
    a) 24 Dec sync Expense created Ucbl/Palm/Top Pay as new Indirect
@@ -3940,7 +4020,29 @@ function companyModal(){openModal(`<h2>Select Company (F3)</h2>
  ${sapCompanies().map((co,i)=>`<p><button class="${co.name===company?"btn":"btn2"}" style="width:100%" onclick="selectCompanyRow(${i})">${esc(co.name)}${co.name===company?" ✓":""}</button></p>`).join("")}
  <p><button class="btn2" style="width:100%" onclick="createShowroomCompany()">Create Showroom Company</button></p>
  <p class="muted">Each company has completely separate data.</p>`)}
-async function switchCompany(c){company=c;localStorage.setItem("sap-company",c);closeModal();await loadCompany()}
+let _coPendingSwitch="";
+async function switchCompany(c){if(c===company&&!_coSwitching){closeModal();return}
+ if(_coSwitching){_coPendingSwitch=c;return} /* druto F3: shesh switch-tai jitbe */
+ _coSwitching=true;
+ try{
+  /* Safe Company Switch: ager company-r timer/auto-sync cancel,
+     cholti sync cancel kore shesh hote dao, save flush, tarpor-i
+     notun company load. Identity check-er age sync shuru na. */
+  try{clearTimeout(_olAutoT)}catch(e){}
+  try{clearTimeout(olScanT)}catch(e){}
+  try{if(typeof olBusy!=="undefined"&&(olBusy||_olAutoRunning)){
+   _olCancel=true;olSetStatus("Cancelling…");
+   for(let i=0;i<80&&(olBusy||_olAutoRunning);i++)
+    await new Promise(r=>setTimeout(r,100))}}catch(e){}
+  try{await saveNow()}catch(e){}
+  _coSeq++; /* ager sob load stale */
+  company=c;try{localStorage.setItem("sap-company",c)}catch(e){}
+  try{olMeta=null;olConflicts=[];_olLargeReview=null;_olSafeResult=null;
+   olOnlineInfo=null;olStatus="Loading accounts…";_olLocalDirty=true}catch(e){}
+  closeModal();await loadCompany();
+ }finally{_coSwitching=false;
+  if(_coPendingSwitch&&_coPendingSwitch!==company){const _n=_coPendingSwitch;_coPendingSwitch="";switchCompany(_n)}
+  else _coPendingSwitch=""}}
 function periodModal(){openModal(`<h2>Period (F2)</h2>
  <label>From<input type="date" id="pFrom" class="inp" value="${period.from}"></label>
  <label class="mt" style="display:block">To<input type="date" id="pTo" class="inp" value="${period.to}"></label>
@@ -4229,7 +4331,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.47";
+const APP_VERSION="2.12.48";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4393,9 +4495,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Safe Check for large sync changes",
- "Faster sync with clear progress",
- "No silent delete or double upload"];
+ "Safe company switch — hisab never mixes",
+ "Company Data Warning + Repair Data",
+ "Sync stops if company changes"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -9952,9 +10054,10 @@ do $$ begin
   end if;
 end $$;`;
 let olMeta=null, olBusy=false, _olCancel=false, olStatus="Offline", olConflicts=[], olScanT=null, olSuppress=false, olStorage=null, olProgress="", olOnlineInfo=null, _olApplying=false, _olLastDataVer=-1, _olProgAt=0;
-let _olLargeReview=null,_olSafeResult=null,_olPreSumsCache=null,_olVchIndexCache=null;
+let _olLargeReview=null,_olSafeResult=null,_olPreSumsCache=null,_olVchIndexCache=null,_olSyncCompany="";
 function olSetProgress(text,force){olProgress=text||"";try{olRenderProgress(!!force)}catch(e){}}
-function olThrowIfCancelled(){if(_olCancel)throw new Error("Sync cancelled")}
+function olThrowIfCancelled(){if(_olCancel)throw new Error("Sync cancelled");
+ if(_olSyncCompany&&company!==_olSyncCompany)throw new Error("Company changed — sync stopped safely. Nothing was uploaded under the new company.")}
 function olYield(){return new Promise(r=>setTimeout(r,0))}
 function olNow(){return new Date().toISOString()}
 function olOnlineBlockedCompany(name){return !(typeof isOnlineCompany==="function"?isOnlineCompany(name):/sheba distribution/i.test(String(name||company||"")))}
@@ -10269,6 +10372,7 @@ async function olLoadMeta(){const _seq=++_olMetaSeq,_co=company;
  const _m=await idbGet(_co+"::online");
  if(_seq!==_olMetaSeq||company!==_co)return olMeta; /* stale load must not overwrite newer meta */
  olMeta=_m||{enabled:false,hashes:{},versions:{},queue:[],lastSync:"",lastPull:"",archivedYears:[],storageBytes:0,email:localStorage.getItem("sap-online-email")||""};
+ olMeta.__company=_co;
  if(!olMeta.hashes)olMeta.hashes={};if(!olMeta.versions)olMeta.versions={};if(!olMeta.queue)olMeta.queue=[];
  if(!olMeta.archivedYears)olMeta.archivedYears=[];
  if(!Array.isArray(olMeta.uploadedYears))
@@ -10284,9 +10388,10 @@ async function olLoadMeta(){const _seq=++_olMetaSeq,_co=company;
  olConflicts=olMeta.conflicts||[];
  if(typeof olHealEnabled==="function")olHealEnabled();
  return olMeta}
-async function olSaveMeta(){if(!olMeta)return;olMeta.conflicts=olConflicts;
+async function olSaveMeta(){if(!olMeta)return;const _meta=olMeta,_co=_meta.__company||company;
+ _meta.conflicts=(_co===company?olConflicts:(_meta.conflicts||[]));
  /* _entities (96k record) IDB-te likhle proti save-e second-er freeze */
- const{_entities,_forceExtra,...rest}=olMeta;await idbSet(company+"::online",rest)}
+ const{_entities,_forceExtra,...rest}=_meta;await idbSet(_co+"::online",rest)}
 /* v2.8.61: login session persistent (refresh token) — age access token
    shudhu sessionStorage-e chilo, app restart / 1 ghonta expiry-te token
    hariye "Offline • pending" atke thakto, auto sync bondho hoye jeto.
@@ -10347,14 +10452,16 @@ async function olLogin(email,pass){const r=await fetch(SYNC_URL+"/auth/v1/token?
 function olSetStatus(s){olStatus=s;olRenderChip()}
 function olRenderChip(){try{let el=document.getElementById("olChip");const strip=document.querySelector(".gwstrip");
  if(!strip)return;if(!el){el=document.createElement("span");el.id="olChip";el.className="upd";el.style.display="";el.onclick=()=>olModal();strip.insertBefore(el,strip.querySelector(".x"))}
- const q=olViewOnly()?0:(olMeta?olMeta.queue.length:0);
- el.textContent="☁ "+(olOnlineBlockedCompany()?"Online blocked — company name"
+ const _metaMine=olMeta&&(!olMeta.__company||olMeta.__company===company);
+ const q=olViewOnly()?0:(_metaMine?olMeta.queue.length:0);
+ el.textContent="☁ "+(typeof coMismatchActive==="function"&&coMismatchActive()?"Company Data Warning — tap to repair"
+  :olOnlineBlockedCompany()?"Online blocked — company name"
   :olMode()==="drive"?"Drive View (read-only) — old years"
   :olConflicts.length?"Conflict — tap to choose"
   :olBusy?"Syncing…"
   :q?(navigator.onLine===false?"Offline — Pending "+q:"Pending "+q)
   :(olStatus&&/Login needed/.test(olStatus)?olStatus:olIdleStatus()))
-  +(olMeta&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
+  +(_metaMine&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online SeaWave (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
 let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
@@ -10433,7 +10540,7 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
    Pending thakbe, internet firlei nije sync hobe. Sync Now-o ache. */
 let _olAutoT=null,_olAutoRunning=false,_olLocalDirty=true,_olResyncNeeded=false,_olLastFullSyncAt=0;
 window.__sapOlBusy=()=>!!(olBusy||_olAutoRunning);
-function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&olMeta&&olMeta.enabled&&olHasSession()}
+function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&!(typeof coMismatchActive==="function"&&coMismatchActive())&&!(typeof _coSwitching!=="undefined"&&_coSwitching)&&olMeta&&olMeta.enabled&&olHasSession()}
 /* v2.12.19 (Afia screenshot 29 Dec: chip stuck "Loading accounts…"
    with data + last entry present): meta.enabled could stay false
    (baseline scope check failed once / stale meta load race), then
@@ -10457,6 +10564,8 @@ function olHealRetry(){if(olOnlineBlockedCompany()||olViewOnly()||olBusy||_olAut
  if(Date.now()-_olHealAt<60000)return false;_olHealAt=Date.now();
  try{olAutoDataSource()}catch(e){}return true}
 function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
+ if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();return}
+ if(typeof _coSwitching!=="undefined"&&_coSwitching)return;
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return}
  if(olMeta&&olMeta.enabled&&!olHasSession()){olSetStatus("Login needed — Pending");return}
  if(olMeta&&!olHealEnabled()){olHealRetry();return}
@@ -10479,7 +10588,7 @@ async function olRemoteHeads(ids,onProgress){const heads={};let idx=0,checked=0;
  const worker=async()=>{while(idx<ids.length){if(_olCancel)throw new Error("Sync cancelled");
   const chunk=ids.slice(idx,idx+=50);
   const q=chunk.map(id=>'"'+String(id).replace(/"/g,'\\"')+'"').join(",");
-  const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,hash,version,deleted",{timeout:15000},
+  const rows=await olApiRetry("apex_online_entities?company=eq."+encodeURIComponent(_olSyncCompany||company)+"&entity_id=in.("+encodeURIComponent(q)+")&select=entity_id,hash,version,deleted",{timeout:15000},
    attempt=>{if(onProgress)onProgress(checked,ids.length,attempt)});
   for(const r of rows)heads[r.entity_id]=r;
   checked+=chunk.length;if(onProgress)onProgress(checked,ids.length,0);await new Promise(r=>setTimeout(r,0))}};
@@ -10496,7 +10605,7 @@ async function olPushBatch(rows){
      weak direct upsert that a stale PC could use to overwrite online. */
   let r;
   try{r=await olApi("rpc/apex_online_push",{method:"POST",
-    body:{p_company:company,p_pc:olPcId(),p_rows:rows}})}
+    body:{p_company:_olSyncCompany||company,p_pc:olPcId(),p_rows:rows}})}
   catch(e){if(olRpcMissing(e))throw olGuardMissingError();throw e}
   if(r&&r.blocked)throw new Error("Upload is already running from "+(r.by||"another PC")+".\nDouble upload is blocked — wait for that upload to finish, then press Sync Now here.");
   if(r&&Array.isArray(r.results))return r.results;
@@ -10537,10 +10646,10 @@ async function olPush(entities,deletedIds,force){
   if(!force&&base!=="deleted-by-date"&&h&&!h.deleted&&h.hash!==base){olAddConflict(id,null,h);continue}
   okDeleted.push(id)}
  const baseOf=(id,h)=>force&&h?h.hash:(olMeta.hashes[id]||"");
- const rows=[...okEntities.map(e=>({company,entity_id:e.entity_id,kind:e.kind,entity_key:e.entity_key,year:e.year,data:e.data,hash:e.hash,
+ const rows=[...okEntities.map(e=>({company:_olSyncCompany||company,entity_id:e.entity_id,kind:e.kind,entity_key:e.entity_key,year:e.year,data:e.data,hash:e.hash,
    base_hash:baseOf(e.entity_id,heads[e.entity_id]),
    version:(olMeta.versions[e.entity_id]||0)+1,deleted:false,updated_by:olMeta.email||"",updated_at:olNow()})),
-  ...okDeleted.map(id=>({company,entity_id:id,kind:id.split(":")[0],entity_key:id.slice(id.indexOf(":")+1),year:null,data:null,hash:"deleted",
+  ...okDeleted.map(id=>({company:_olSyncCompany||company,entity_id:id,kind:id.split(":")[0],entity_key:id.slice(id.indexOf(":")+1),year:null,data:null,hash:"deleted",
    base_hash:baseOf(id,heads[id]),
    version:(olMeta.versions[id]||0)+1,deleted:true,updated_by:olMeta.email||"",updated_at:olNow()}))];
  const rowById=new Map(rows.map(r=>[r.entity_id,r]));
@@ -11094,6 +11203,8 @@ async function olDriveViewApply(){const r=window._olDriveView;if(!r)return;
  }catch(e){alert(e.message)}}
 async function olViewDownload(){return olOneLiveDownload()}
 async function olOneLiveDownload(){
+ if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
+ const _dlCo=company;
  /* Live PC activation/refresh: online live accounts download kore
     ::one-live state hobe. Purono local hisab (company key) bodlay na,
     mucheo na. Pending/conflict thakle replace hobe na. */
@@ -11113,15 +11224,16 @@ async function olOneLiveDownload(){
    if(page.length<1000)break;offset+=1000}
   if(!rows.length)throw new Error("No online data for "+company+". Upload from the office PC first.");
   const liveRows=rows.filter(r=>r.kind!=="lock"&&(r.kind!=="voucher"||ySet.has(r.year||olYearOf(r.data))));
-  const st=olStateFromEntities(liveRows);
+  if(company!==_dlCo)throw new Error("Company changed — download stopped safely. Nothing was applied under the new company.");
+  const st=olStateFromEntities(liveRows);st.__company=_dlCo;
   st.vouchers=st.vouchers.filter(v=>ySet.has(olYearOf(v)));
   const t=olTrial(st);
-  const prev=await idbGet(company+"::one-live");
-  if(prev&&(prev.vouchers||[]).length)await idbSet(company+"::one-live-prev",prev);
+  const prev=await idbGet(_dlCo+"::one-live");
+  if(prev&&(prev.vouchers||[]).length)await idbSet(_dlCo+"::one-live-prev",prev);
   S=st;ensureSettings();
   try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("live");else localStorage.setItem("sap-one-accounts","live");
    localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
-  await idbSet(company+"::one-live",S);
+  await idbSet(_dlCo+"::one-live",S);try{if(typeof coFpStore==="function")coFpStore(_dlCo,S)}catch(e){}
   if(!olMeta)await olLoadMeta();
   olMeta.enabled=true;olMeta.queue=[];olConflicts=[];olMeta.conflicts=[];
   olMeta.hashes={};olMeta.versions={};let maxAt="";
@@ -11162,6 +11274,7 @@ let _olAutoSourceBusy="";
    + download live accounts from Online automatically. Local data is
    never overwritten or deleted; double-upload/conflict guards unchanged. */
 async function olAutoDataSource(){
+ if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();return ""}
  if(olOnlineBlockedCompany()||olViewOnly())return "";
  if(_olAutoSourceBusy===company)return "";
  _olAutoSourceBusy=company;
@@ -11321,12 +11434,13 @@ function olSafeClassify(changed,deleted,heads,baseHashes,verifiedSame){
   if(!h||h.deleted)deletedExact.push(id);else deletedBlocked.push(id)}
  return{exact,uploadable,conflicts,deletedExact,deletedBlocked}}
 async function olSafeCheck(){
- if(olBusy)return;if(olOnlineBlockedCompany())return alert(olLohagaraMsg());
+ if(olBusy)return;if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
+ if(olOnlineBlockedCompany())return alert(olLohagaraMsg());
  if(olViewOnly())return alert("Drive View is ON — Safe Check is off here. Back to Live Accounts first.");
  if(!(await olEnsureToken())){olSetStatus("Login needed — Pending");olModal();return}
  if(!confirm("Safe Check — "+company+"\n\nOnline years: "+olSelectedYears().join(" + ")+"\n\nPlease take a backup of this PC first (Download Backup button). Safe Check uploads nothing and deletes nothing online. Exact-same records will clear from Pending; real changes stay Pending.\n\nPress OK only if your backup is done."))
   return;
- olBusy=true;_olCancel=false;olSetStatus("Safe Check…");
+ olBusy=true;_olCancel=false;_olSyncCompany=company;olSetStatus("Safe Check…");
  olSetProgress("Safe Check — verifying company and online years…",true);
  let locked=false;
  try{
@@ -11388,15 +11502,15 @@ async function olSafeCheck(){
  }catch(e){_olLocalDirty=true;
   olSetStatus(_olCancel?"Pending "+(olMeta?olMeta.queue.length.toLocaleString():""):"Offline — Pending");
   if(!_olCancel)alert("Safe Check failed: "+e.message+"\nNothing was uploaded or deleted online. Your records are safe on this PC.")}
- finally{if(locked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();
+ finally{if(locked)await olReleaseUploadLock();olBusy=false;_olSyncCompany="";olProgress="";olRenderChip();
   if(document.getElementById("olBody"))olModal()}}
 async function olUploadReviewedChanged(){
- if(olBusy)return;
+ if(olBusy)return;if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
  if(!_olSafeResult||!_olSafeResult.uploadableEntities||!_olSafeResult.uploadableEntities.length)
   return alert("Press Safe Check first. Only reviewed real changes can upload here; deleted records stay blocked.");
  if(!confirm("Upload "+_olSafeResult.uploadableEntities.length.toLocaleString()+" reviewed changed record(s) for "+company+"?\n\nDeleted records will NOT be deleted online. Conflicts will not be overwritten."))
   return;
- olBusy=true;_olCancel=false;olSetStatus("Syncing…");
+ olBusy=true;_olCancel=false;_olSyncCompany=company;olSetStatus("Syncing…");
  olSetProgress("Uploading reviewed changes…",true);let locked=false;
  try{await olAcquireUploadLock("Safe Check upload");locked=true;
   const pushed=await olPush(_olSafeResult.uploadableEntities,[],false);
@@ -11413,7 +11527,7 @@ async function olUploadReviewedChanged(){
   toast("Reviewed changes uploaded. "+olMeta.queue.length.toLocaleString()+" still Pending. Nothing was deleted online.",9000);
  }catch(e){_olLocalDirty=true;olSetStatus("Offline — Pending");
   if(!_olCancel)alert("Upload failed: "+e.message+"\nNo deleted record was sent online.")}
- finally{if(locked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();
+ finally{if(locked)await olReleaseUploadLock();olBusy=false;_olSyncCompany="";olProgress="";olRenderChip();
   if(document.getElementById("olBody"))olModal()}}
 function olLargeReviewHtml(){
  const r=_olLargeReview||(olMeta&&olMeta.largeReview);
@@ -11437,6 +11551,7 @@ function olLargeReviewHtml(){
  <button class="btn2" onclick="toast('Nothing uploaded. Pending stays for review.',6000)">Do Not Upload Yet</button></p>
  </div>`}
 async function olSyncNow(quiet,opts){if(olBusy)return;
+ if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();if(!quiet)coShowMismatch();return}
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
     chaple Online View-te switch kore Supabase accounts download hobe.
@@ -11446,7 +11561,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   try{await loadCompany()}catch(e){}}
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  try{await olDiscoverOnlineCompanies(!quiet)}catch(e){}
- olBusy=true;_olCancel=false;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
+ olBusy=true;_olCancel=false;_olSyncCompany=company;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
  let _syncLocked=false;
  /* v2.12.1 fast path (Afia: useless sync loop): quiet auto-sync with
     no unsynced local change only pulls new online rows by cursor.
@@ -11545,7 +11660,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   _olLastFullSyncAt=Date.now();
   await Promise.race([olMaybeArchive(),new Promise(r=>setTimeout(r,20000))]);
  }catch(e){_olLocalDirty=true;olSetStatus(_olCancel?((olMeta&&olMeta.queue.length)?"Pending "+olMeta.queue.length.toLocaleString():"Saved Online"):/jwt|token|unauthorized|401/i.test(e.message||"")?"Login needed — Pending":"Offline — Pending");if(!quiet&&!_olCancel)alert("Online sync failed: "+e.message+"\nYour records are safe on this PC and queued changes will sync later.")}
- finally{if(_syncLocked)await olReleaseUploadLock();olBusy=false;olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal();
+ finally{if(_syncLocked)await olReleaseUploadLock();olBusy=false;_olSyncCompany="";olProgress="";olRenderChip();if(document.getElementById("olBody"))olModal();
   if(_olResyncNeeded){_olResyncNeeded=false;if(_olLocalDirty)olScheduleScan()}}}
 /* v2.8.95 (Afia): master/item/RP alada upload — voucher charai
    shudhu oi part update hobe. Masters = group+ledger, Items =
@@ -11671,7 +11786,7 @@ async function olServerYearGuard(newYears){
    if(olYearOf(v)===y&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])hashed++;
   if(online>hashed)blocked.push({year:y,online,hashed})}
  return blocked}
-async function olUploadPart(part){
+async function olUploadPart(part){if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
  if(olOnlineBlockedCompany())return alert(olLohagaraMsg());
  const label=part==="masters"?"Masters":"Items";
  if(olViewOnly())return alert("Drive View is ON — upload is off here. Back to Live Accounts first.");
@@ -11728,7 +11843,7 @@ function olRpRows(){
    item_name:(brand+" "+model+" "+variant).trim(),variant:variant||null,
    rp:+r.rp,mrp:+r.mrp||null,is_active:true,updated_at:olNow()})}
  return[...byId.values()]}
-async function olUploadRp(){
+async function olUploadRp(){if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
  if(olOnlineBlockedCompany())return alert(olLohagaraMsg());
  if(company!=="Sheba Distribution")return alert("RP Price List belongs to Sheba Distribution (Sheba Sales) only. It will not be uploaded from "+company+", so showroom/Lohagara accounts cannot overwrite the Sheba RP list.");
  if(olViewOnly())return alert("Drive View is ON — upload is off here. Back to Live Accounts first.");
@@ -11991,7 +12106,7 @@ async function olRpAutoSync(force,visible){
   return {error:msg,online:0,local:localRows0.length,uploaded:0,fetched:0}}
  finally{_rpSyncing=false}}
 window.olRpAutoSync=olRpAutoSync;
-async function olUploadFull(selectedArg){if(olOnlineBlockedCompany())return alert(olLohagaraMsg());if(olViewOnly())return alert("Drive View is ON — upload is off here. Back to Live Accounts first.");if(olBusy)return;if(!olToken())return olModal();
+async function olUploadFull(selectedArg){if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();if(olOnlineBlockedCompany())return alert(olLohagaraMsg());if(olViewOnly())return alert("Drive View is ON — upload is off here. Back to Live Accounts first.");if(olBusy)return;if(!olToken())return olModal();
  const ticked=olNormYears(selectedArg&&selectedArg.length?selectedArg:(olReadTicks("ol-year-check")||[]));
  if(!ticked.length){alert("No year is ticked. Tick only a new year to add it online. Already uploaded years need no tick or re-upload — press Sync Now for changes.");return}
  await olResetStaleUploadFlags();
@@ -12302,6 +12417,74 @@ function olYearPreset(mode){
  const def=new Set(olDefaultYears());
  for(const b of boxes)b.checked=mode==="all"?true:mode==="two"?def.has(parseInt(b.value)):false;
  olYearTickChanged()}
+
+/* v2.12.48 Safe Repair (Afia approved demo): wrong-company local data
+   is quarantined (never deleted) + backup file downloaded, then the
+   correct company accounts reload — first a correct local copy if one
+   exists, otherwise the online live years (2026 + current year; old
+   years stay in Drive backup). Count/Trial/Cash verify, then Safe
+   Check; Pending 0 = Saved Online. */
+async function olRepairCompanyData(){
+ if(olBusy)return;
+ const co=company;
+ if(!confirm("Repair Data — "+co+"\n\nThe wrong data now showing under "+co+
+  " will be kept in quarantine on this PC (not deleted) and a backup file will download.\n\n"+
+  "Then the correct "+co+" accounts will reload (online live years: 2026 + current year; old years stay in Google Drive backup).\n\n"+
+  "Nothing will be uploaded. Continue?"))return;
+ _coRepairing=true;
+ try{
+  const wrong=S;
+  const qkey=co+"::quarantine-"+Date.now();
+  await idbSet(qkey,wrong);
+  if(olMeta)await idbSet(co+"::online-quarantine-"+Date.now(),olMeta);
+  try{download("SeaWave-Quarantine-"+co.replace(/[^A-Za-z0-9]+/g,"-")+"-"+today()+".json",
+   JSON.stringify({app:"SeaWave Accounting",company:co,quarantine:qkey,
+    exportedAt:new Date().toISOString(),state:wrong}),"application/json")}catch(e){}
+  /* correct local copy ache kina: one-live / online-view */
+  let candidate=null,candKey="";
+  for(const k of [co+"::one-live",co+"::online-view"]){
+   const st=await idbGet(k);
+   if(coStateHasData(st)&&!coIdentityCheck(co,st)){candidate=st;candKey=k;break}}
+  _coMismatch=null;
+  if(!olMeta)await olLoadMeta();
+  olMeta.queue=[];olConflicts=[];olMeta.conflicts=[];
+  olMeta.largeReview=null;_olLargeReview=null;_olSafeResult=null;
+  let how="";
+  if(candidate){
+   candidate.__company=co;S=candidate;ensureSettings();
+   try{setOneAccountsPc(candKey.endsWith("::one-live")?"live":"office",co)}catch(e){}
+   await idbSet(stateKey(),S);coFpStore(co,S);
+   how="Correct local copy restored ("+candKey+").";
+   await olSaveMeta();go("gateway");
+  }else{
+   /* online theke sothik live years reload */
+   S=blankState();S.__company=co;ensureSettings();
+   olMeta.hashes={};olMeta.versions={};olMeta.lastPull="";
+   olMeta.carryAdjust={ledger:{},stockQty:{},stockVal:{}};
+   await olSaveMeta();
+   const ok=await olOneLiveDownload();
+   if(!ok)throw new Error("Correct accounts could not be downloaded yet. Wrong data is safe in quarantine ("+qkey+"). Check internet/login, then press Sync Now to load "+co+" from Online.");
+   how="Correct accounts downloaded from Online (live years). Old years stay in Google Drive backup.";
+  }
+  if(company!==co)return;
+  const t=olTrial(S);let cash=0;try{cash=olCashDr(S)}catch(e){}
+  const pending=olMeta?(olMeta.queue||[]).length:0;
+  olSetStatus(pending?"Pending "+pending.toLocaleString():"Saved Online");
+  olRenderChip();
+  openModal(`<h2>Repair Complete — ${esc(co)}</h2>
+   <p>${esc(how)}</p>
+   <p>Wrong data kept in quarantine on this PC (not deleted) + backup file downloaded.</p>
+   <p><b>Verify:</b> ${S.vouchers.length.toLocaleString()} vouchers •
+   Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)} • Cash ${fmt(cash)} •
+   Pending <b>${pending.toLocaleString()}</b></p>
+   <p class="muted">Check voucher count, Trial Balance and Cash. Then press Safe Check — Pending 0 means Saved Online.</p>
+   <p class="row"><button class="btn" onclick="olSafeCheck()">Safe Check</button>
+   <button class="btn2" onclick="closeModal()">Close</button></p>`);
+ }catch(e){
+  alert("Repair Data: "+e.message+"\nNothing was uploaded or deleted online.");
+  try{await loadCompany()}catch(_){}
+ }finally{_coRepairing=false;olRenderChip()}}
+window.olRepairCompanyData=olRepairCompanyData;
 async function olModal(){if(!olMeta)await olLoadMeta();
  if(await olEnsureToken()&&!olBusy){try{await olRefreshStorage();await olResetStaleUploadFlags()}catch(e){}}
  const t=olTrial(S);const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
@@ -12365,7 +12548,19 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  ${olConflicts.map(c=>`<p>${esc(c.entity_id)}<br>
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',true)">Keep this PC version</button>
  <button class="btn2" onclick="olResolveConflict('${esc(c.entity_id)}',false)">Take online version</button></p>`).join("")}</div>`:""}
- </div>`);olRenderProgress();olYearTickChanged()}
+ </div>`);olRenderProgress();olYearTickChanged();
+ if(typeof coMismatchActive==="function"&&coMismatchActive()){
+  const b=document.getElementById("olBody");
+  if(b){b.insertAdjacentHTML("afterbegin",
+   '<div style="border:2px solid #b91c1c;border-radius:10px;padding:12px;background:#fef2f2;margin:10px 0">'
+   +'<p style="margin:0 0 8px"><b>Company Data Warning — '+esc(company)+'</b> is showing another company\'s data. '
+   +'<b>Sync and Upload are blocked</b> so hisab cannot mix. Nothing was uploaded or deleted.</p>'
+   +'<p class="row"><button class="btn2" onclick="backupJSON()">Download Backup</button>'
+   +'<button class="btn" onclick="olRepairCompanyData()">Repair Data</button></p></div>');
+   b.querySelectorAll("button,input").forEach(el=>{
+    const oc=el.getAttribute("onclick")||"";
+    if(/olSyncNow|olUpload|olSafeCheck|olArchiveOldYears|olDupModal|olYearPreset/.test(oc)||el.classList.contains("ol-year-check")){
+     el.disabled=true;el.title="Blocked — Company Data Warning. Press Repair Data first."}})}}}
 async function olLoginUi(){try{await olLogin(document.getElementById("olEmail").value.trim(),document.getElementById("olPass").value);
  toast("Login successful — auto-sync starting…");setTimeout(()=>olAutoSync("login"),600);
  await olRefreshStorage();olModal()}catch(e){alert("Login failed: "+e.message)}}
@@ -12402,15 +12597,20 @@ window.__rem={remCheck,remMarkDirty,remClear,remLoad,REM_MS,setReady:t=>{_remRea
 /* ---- hooks ---- */
 const _olSave=save;save=function(){_olSave();if(!olViewOnly()&&!_olApplying&&!olSuppress){_olLocalDirty=true;olScheduleScan();remMarkDirty()}};
 const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(!olViewOnly()&&!_olApplying&&!olSuppress){_olLocalDirty=true;olScheduleScan();remMarkDirty()}return r};
-const _olLoad=loadCompany;loadCompany=async function(){await _olLoad();try{await olLoadMeta();
- olSetStatus(olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olIdleStatus());
- if(!olOnlineBlockedCompany())setTimeout(()=>olAutoDataSource(),800)}catch(e){}};
+const _olLoad=loadCompany;loadCompany=async function(){const _hookCo=company;await _olLoad();
+ if(company!==_hookCo)return; /* stale load: notun company-r hook cholbe */
+ try{await olLoadMeta();if(company!==_hookCo)return;
+ olSetStatus(typeof coMismatchActive==="function"&&coMismatchActive()?"Company Data Warning":olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olIdleStatus());
+ olRenderChip();
+ if(!olOnlineBlockedCompany()&&!(typeof coMismatchActive==="function"&&coMismatchActive()))
+  setTimeout(()=>{if(company===_hookCo)olAutoDataSource()},800)}catch(e){}};
 window.addEventListener("online",()=>{toast("Internet back — auto-sync starting…");olScheduleScan()});
 window.addEventListener("offline",()=>olSetStatus("Offline — Pending"));
 setInterval(()=>{try{if(document.visibilityState==="visible")olAutoSync("interval")}catch(e){}},90000);
 window.olIdleStatus=olIdleStatus;window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
-window.olSyncNow=olSyncNow;window.olSafeCheck=olSafeCheck;window.olUploadReviewedChanged=olUploadReviewedChanged;window.__sapOlSafe={summary:olLargeSummary,classify:olSafeClassify,reviewHtml:olLargeReviewHtml,setReview:olSetLargeReview,getReview:()=>_olLargeReview||(olMeta&&olMeta.largeReview),localForIds:olLocalEntitiesForIds,_set:(st,meta)=>{if(st)S=st;if(meta)olMeta=meta},_state:()=>({S,olMeta,olProgress,olBusy}),_busy:(b,c)=>{olBusy=b;_olCancel=c}};window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…");olSetProgress("Cancelling sync — nothing new will upload…",true)};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.olSyncNow=olSyncNow;window.olSafeCheck=olSafeCheck;window.olUploadReviewedChanged=olUploadReviewedChanged;window.__sapCoSync={setCompany:v=>{_olSyncCompany=v},getCompany:()=>_olSyncCompany,throwIf:olThrowIfCancelled,renderChip:olRenderChip};
+window.__sapOlSafe={summary:olLargeSummary,classify:olSafeClassify,reviewHtml:olLargeReviewHtml,setReview:olSetLargeReview,getReview:()=>_olLargeReview||(olMeta&&olMeta.largeReview),localForIds:olLocalEntitiesForIds,_set:(st,meta)=>{if(st)S=st;if(meta)olMeta=meta},_state:()=>({S,olMeta,olProgress,olBusy}),_busy:(b,c)=>{olBusy=b;_olCancel=c}};window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…");olSetProgress("Cancelling sync — nothing new will upload…",true)};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.olOneSetup=olOneSetup;window.olOneSetupModal=olOneSetupModal;window.olAutoDataSource=olAutoDataSource;window.olOneLiveDownload=olOneLiveDownload;window.OL_SQL=OL_SQL;window.OL_HARDEN_SQL=OL_HARDEN_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
