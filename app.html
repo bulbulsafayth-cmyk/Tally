@@ -2565,23 +2565,38 @@ async function syncFetch(){const m=$("syncMsg");m.innerHTML='<p class="muted">Fe
    const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||'Login failed');syncToken=j.access_token}
   const _office=dayEndOffice();
   if(!_office)throw new Error('Day-End Sync is blocked in '+company+'. Open Sheba Distribution or a Showroom company first (F3). Nothing was fetched or posted.');
-  const r=await fetch(SYNC_URL+"/rest/v1/apex_sync_vouchers?status=in.(pending,accepted)&office=eq."+encodeURIComponent(_office)+"&order=voucher_date,voucher_no&select=id,voucher_date,voucher_no,voucher,status",
-   {headers:{apikey:SYNC_KEY,Authorization:'Bearer '+syncToken}});
-  const j=await r.json();if(!r.ok)throw new Error(j.message||'Fetch failed');
-  syncRows=j;const posted=new Set([...(S.syncPosted||[]),...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
+  /* Smart Fetch: page through ALL pending rows (1000/page) so a large
+     backlog is never silently truncated; one re-login retry on 401. */
+  const _page=async(off)=>{const r=await fetch(SYNC_URL+"/rest/v1/apex_sync_vouchers?status=in.(pending,accepted)&office=eq."+encodeURIComponent(_office)+"&order=voucher_date,voucher_no,id&limit=1000&offset="+off+"&select=id,voucher_date,voucher_no,voucher,status",
+    {headers:{apikey:SYNC_KEY,Authorization:'Bearer '+syncToken}});
+   const j=await r.json().catch(()=>null);
+   if(r.status===401&&em&&pw){syncToken='';
+    const lr=await fetch(SYNC_URL+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:SYNC_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:em,password:pw})});
+    const lj=await lr.json();if(!lr.ok)throw new Error(lj.error_description||lj.msg||'Login failed');syncToken=lj.access_token;
+    return _page(off)}
+   if(!r.ok)throw new Error((j&&j.message)||'Fetch failed');
+   if(!Array.isArray(j))throw new Error('Fetch failed — unexpected reply from server');
+   return j};
+  syncRows=[];for(let off=0;;off+=1000){const j=await _page(off);syncRows.push(...j);if(j.length<1000)break}const posted=new Set([...(S.syncPosted||[]),...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
   const plans=syncRows.map(x=>syncPlan(x,syncRows));
   const newLed=[...new Set(plans.flatMap(p=>(p.flags||[]).filter(f=>!/^Company mismatch:/.test(f))))];const itemWarn=[...new Set(plans.flatMap(p=>p.itemWarnings||[]))];
   const coMismatch=[...new Set(plans.filter(p=>p.companyMismatch).map(p=>p.payloadCompany))];
+  const verifies=syncRows.map((x,i)=>syncVerify(x,plans[i],syncRows,{mainPosted:posted.has(x.id)}));
+  const vErr=verifies.flatMap((v,i)=>v.errors.map(e=>String(syncRows[i].voucher_no||syncRows[i].id)+': '+e));
+  const vWarn=[...new Set(verifies.flatMap(v=>v.warnings))];
   m.innerHTML=syncRows.length?`<p><b>${plans.reduce((t,p)=>t+1+(p.extra||[]).length,0)} pending vouchers</b> • Total ৳ ${fmt(plans.reduce((t,p)=>t+p.amount,0))}</p>
    ${newLed.length?'<p style="color:#b45309"><b>Check:</b> no Tally ledger matched for '+esc(newLed.join(', '))+' — a new ledger will be created on post.</p>':''}
    ${itemWarn.length?'<p style="color:#b91c1c"><b>Stock warning:</b> '+esc(itemWarn.join('; '))+'</p>':''}
    ${coMismatch.length?'<p style="color:#b91c1c"><b>Company mismatch:</b> voucher(s) are for '+esc(coMismatch.join(', '))+', open company is '+esc(company)+' — Accept is blocked. Open the correct company (F3), then Fetch again.</p>':''}
-   <p class="row"><button class="btn" onclick="syncAccept()">Accept and Post All</button></p>`
+   ${vErr.length?'<p style="color:#b91c1c"><b>Smart check failed — Accept blocked, nothing will post:</b><br>'+esc(vErr.join('; '))+'</p>'
+    :'<p style="color:#0b6e4f"><b>Smart check passed:</b> '+syncRows.length+' voucher(s) verified (balance, party, amount, stock, duplicate, company).</p>'}
+   ${vWarn.length?'<p style="color:#b45309"><b>Smart check warning:</b> '+esc(vWarn.join('; '))+'</p>':''}
+   <p class="row"><button class="btn" onclick="syncAccept()"${vErr.length?' disabled title="Fix the Smart check errors in Sheba Sales/Cafe, then Fetch again"':''}>${vErr.length?'Accept Blocked — Smart Check Failed':'Accept and Post All'}</button></p>`
    :'<p><b>No pending vouchers.</b> Accept a date in '+(String(_office).indexOf('cafe-')===0?'Cafe':'Sheba Sales')+' Day-End Sync first.</p>';
   $("syncOut").innerHTML=syncRows.length?`<table><tr><th>Date</th><th>Voucher No</th><th>Type</th><th>Ledger (Dr → Cr)</th><th>Narration</th><th style="text-align:right">Amount</th><th>Status</th></tr>
    ${syncRows.map((x,i)=>{const p=plans[i];return `<tr><td>${esc(x.voucher_date)}</td><td>${esc(x.voucher_no)}${(p.extra||[]).length?'<br>'+esc(x.voucher_no)+'-R':''}</td><td>${esc(p.label)}${(p.extra||[]).map(q=>'<br>+ '+esc(q.label)).join('')}</td>
    <td>${esc(p.drL)} → ${esc(p.crL)}${(p.extra||[]).map(q=>'<br>+ '+esc(q.label)+': '+esc(q.drL)+' → '+esc(q.crL)+' ৳ '+fmt(q.amount)).join('')}</td><td>${(p.showroom||p.payloadCompany)?'<span class="muted">'+esc([p.showroom?'Showroom: '+p.showroom:'',p.payloadCompany?'Company: '+p.payloadCompany:''].filter(Boolean).join(' • '))+'</span><br>':''}${esc(p.narration)}${p.itemPreview&&p.itemPreview.length?'<br><span class="muted">Items: '+esc(p.itemPreview.map(i=>i.name+' x '+i.qty+' @ '+fmt(i.rate)+(i.matched?'':' (NOT MATCHED)')).join('; '))+'</span>':''}</td><td style="text-align:right">${fmt(p.amount)}</td>
-   <td>${posted.has(x.id)?'Already posted':'Pending'}${p.companyMismatch?'<br><span style="color:#b91c1c"><b>Company mismatch — Accept blocked:</b> voucher company '+esc(p.payloadCompany)+' ≠ open company '+esc(company)+'</span>':''}${p.flags&&p.flags.filter(f=>!/^Company mismatch:/.test(f)).length?'<br><span style="color:#b45309"><b>New ledger will be created:</b> '+esc(p.flags.filter(f=>!/^Company mismatch:/.test(f)).join(', '))+'</span>':''}${p.itemWarnings&&p.itemWarnings.length?'<br><span style="color:#b91c1c"><b>Stock not matched:</b> '+esc(p.itemWarnings.join('; '))+'</span>':''}</td></tr>`}).join('')}</table>`:'';
+   <td>${posted.has(x.id)?'Already posted':'Pending'}${verifies[i].errors.length?'<br><span style="color:#b91c1c"><b>Smart check:</b> '+esc(verifies[i].errors.join('; '))+'</span>':''}${verifies[i].warnings.length?'<br><span style="color:#b45309"><b>Check:</b> '+esc(verifies[i].warnings.join('; '))+'</span>':''}${p.companyMismatch?'<br><span style="color:#b91c1c"><b>Company mismatch — Accept blocked:</b> voucher company '+esc(p.payloadCompany)+' ≠ open company '+esc(company)+'</span>':''}${p.flags&&p.flags.filter(f=>!/^Company mismatch:/.test(f)).length?'<br><span style="color:#b45309"><b>New ledger will be created:</b> '+esc(p.flags.filter(f=>!/^Company mismatch:/.test(f)).join(', '))+'</span>':''}${p.itemWarnings&&p.itemWarnings.length?'<br><span style="color:#b91c1c"><b>Stock not matched:</b> '+esc(p.itemWarnings.join('; '))+'</span>':''}</td></tr>`}).join('')}</table>`:'';
  }catch(e){syncToken='';m.innerHTML='<p style="color:#b91c1c"><b>'+esc(e.message||e)+'</b></p>'}}
 let _syncAcceptBusy=false;
 async function syncAccept(){if(_syncAcceptBusy)return;if(onlineViewBlock())return;if(!syncRows.length)return;_syncAcceptBusy=true;try{await syncAcceptInner()}finally{_syncAcceptBusy=false}}
@@ -4214,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.33";
+const APP_VERSION="2.12.34";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -13150,8 +13165,7 @@ viewDaySync=function(){
  <p class="row"><button class="btn2" onclick="go('gateway')">Back</button></p></div>`};
 
 function unmatchedWarnings(){
- const posted=new Set([...(S.syncPosted||[]),
-  ...S.vouchers.map(v=>v.syncId).filter(Boolean)]);
+ const posted=new Set(S.vouchers.map(v=>v.syncId).filter(Boolean));
  const out=[];
  for(const x of (syncRows||[])){if(posted.has(x.id))continue;
   const p=syncPlan(x,syncRows);
@@ -13661,5 +13675,186 @@ setInterval(()=>{
    &&Date.now()-_badgeAt>4500){el.remove();_badgeSeen=""}
 },1000);
 window.__sapDraftBadge28={fieldVal:fieldVal28};
+})();
+</script>
+<script>
+/* ===== Day-End Smart Verify (30 Dec 2026) =====
+   Fetch Preview verifies EVERY voucher type before Accept:
+   Sales (+separate Receipt), Purchase, Bank Deposit/Withdrawal (Contra),
+   Expense (Payment), Cash Collection, Due Collection, TPP Journal,
+   Cafe showroom Sales, and generic Dr/Cr. Any error blocks the whole
+   Accept (all-or-nothing): nothing posts, no ledger is created, and the
+   rows stay pending so the sender can fix and re-send. Warnings (e.g.
+   due-collection bank not named) are shown but do not block. */
+(function(){
+const TOL=0.01;
+const num=x=>{const n=+x;return Number.isFinite(n)?n:NaN};
+const near=(a,b)=>Math.abs(a-b)<=TOL;
+function syncVerify(x,p,all,opts){
+ const errors=[],warnings=[];
+ const v=(x&&x.voucher)||{},k=String(v.type||'').trim();
+ const amt=num(v.amount);
+ const err=m=>errors.push(m),warn=m=>warnings.push(m);
+ /* identity / date */
+ if(!x||!x.id)err('voucher id missing');
+ if(!String((x&&x.voucher_no)||v.voucher_no||'').trim())err('voucher number missing');
+ const d=String((x&&x.voucher_date)||'');
+ const dm=d.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+ if(!dm)err('voucher date missing/invalid ('+(d||'blank')+')');
+ else{const dt=new Date(+dm[1],+dm[2]-1,+dm[3]);
+  if(dt.getFullYear()!==+dm[1]||dt.getMonth()!==+dm[2]-1||dt.getDate()!==+dm[3])
+   err('voucher date invalid ('+d+')')}
+ if(Array.isArray(all)&&x&&x.id&&all.filter(y=>y&&y.id===x.id).length>1)
+  err('duplicate voucher in this Fetch batch');
+ if(Array.isArray(all)&&x&&all.filter(y=>y&&y!==x&&y.id!==x.id&&y.voucher_date===x.voucher_date&&
+   String(y.voucher_no||'').trim().toUpperCase()===String(x.voucher_no||'').trim().toUpperCase()&&
+   String((y.voucher||{}).type||'')===k).length)
+  err('duplicate voucher number/type/date in this Fetch batch');
+ /* company / showroom scope */
+ if(p&&p.companyMismatch)err('company mismatch: voucher is for '+p.payloadCompany+
+  ', open company is '+(typeof company!=='undefined'?company:''));
+ const cafe=String(v.source||'').trim().toLowerCase()==='cafe';
+ if(cafe){
+  const open=dayEndCanonicalCompany(typeof company!=='undefined'?company:'');
+  const want=v.company?dayEndCanonicalCompany(v.company)
+   :(v.showroom?'Showroom: '+dayEndCanonicalShowroom(v.showroom):'');
+  if(!want)err('Cafe voucher showroom/company missing');
+  else if(want!==open&&!(p&&p.companyMismatch))err('showroom mismatch: voucher is for '+want+', open company is '+open)}
+ /* plan entries: named, finite, balanced, Dr and Cr both present */
+ const subs=p?[p,...(p.extra||[])]:[];
+ if(!p)err('voucher could not be planned');
+ for(const q of subs){
+  const es=q.entries||[];
+  const chequeOnly=q===p&&k==='Due Collection'&&!es.length&&num(v.cheque_new)>0&&
+   !(num(v.cash)>0)&&!(num(v.bank)>0);
+  if(!es.length){if(!chequeOnly)err(q.label+': no entries (incomplete voucher)');continue}
+  let dr=0,cr=0;
+  for(const e of es){
+   if(!String(e.ledger||'').trim())err(q.label+': entry ledger name missing');
+   if(!Number.isFinite(+e.amount)||Math.abs(+e.amount)<=0.005)
+    err(q.label+': entry amount invalid for '+(e.ledger||'?'));
+   if(+e.amount<0)dr-=+e.amount;else cr+=+e.amount}
+  if(!near(dr,cr))err(q.label+' not balanced: Dr '+dr.toFixed(2)+' ≠ Cr '+cr.toFixed(2));
+  if(!(dr>0&&cr>0))err(q.label+': Debit and Credit both required')}
+ /* stock items: matched, qty/rate/amount agree, total agrees */
+ const items=Array.isArray(v.items)?v.items:null;
+ const itemTotal=items?items.reduce((t,it)=>t+Math.abs(num(it&&(it.amount??it.value))||0),0):0;
+ const checkItems=(expect,label)=>{
+  if(!items||!items.length){err(label+': item list missing — stock cannot deduct');return}
+  for(const it of items){
+   const nm=String((it&&(it.stock_item||it.item_name||it.item||it.name||it.model))||'').trim();
+   const qty=Math.abs(num(it&&(it.quantity??it.qty))||0);
+   const rate=Math.abs(num(it&&(it.rate??it.price??it.rp))||0);
+   const a=Math.abs(num(it&&(it.amount??it.value))||0);
+   if(!nm)err(label+': item name missing');
+   if(!(qty>0))err(label+': item quantity missing for '+(nm||'?'));
+   if(!(a>0))err(label+': item amount missing for '+(nm||'?'));
+   else if(rate>0&&qty>0&&!near(qty*rate,a))
+    err(label+': item qty × rate ≠ amount for '+nm+' ('+qty+' × '+rate+' ≠ '+a+')')}
+  if(expect!=null&&!near(itemTotal,expect))
+   err(label+': item total '+itemTotal.toFixed(2)+' ≠ voucher amount '+Number(expect).toFixed(2))};
+ if(!(opts&&opts.mainPosted))for(const wmsg of (p&&p.itemWarnings)||[])err('stock not matched: '+wmsg);
+ /* ledger group sanity where Masters already has the ledger */
+ const parentOf=n=>{const l=Object.keys(S.ledgers).find(m=>m.toLowerCase()===String(n||'').toLowerCase());
+  return l?(S.ledgers[l]||{}).parent||'':null};
+ const groupCheck=(name,ok,label)=>{const par=parentOf(name);
+  if(par!=null&&!ok(par))err(label+' ledger "'+name+'" is under '+par+' in Masters — check')};
+ /* per-type rules */
+ const retail=String(v.ledger||((v.retailer||'')+(v.brand?' '+v.brand:''))).trim();
+ if(cafe){
+  if(!(amt>0))err('Cafe Sales amount missing/invalid');
+  if(!String(v.party||retail||'').trim())err('Cafe Sales party missing');
+  if(!(opts&&opts.mainPosted))checkItems(null,'Cafe Sales');
+  const salesCr=(p?p.entries:[]).filter(e=>e.amount>0&&/^sales?\b/i.test(e.ledger))
+   .reduce((t,e)=>t+e.amount,0);
+  if(salesCr>0&&items&&items.length&&!near(itemTotal,salesCr))
+   err('Cafe Sales item total '+itemTotal.toFixed(2)+' ≠ Sales ledger '+salesCr.toFixed(2));
+ }else if(k==='Sales'){
+  const gross=num(v.gross)||amt,cheque=num(v.cheque)||0,tpp=num(v.tpp)||0,due=num(v.due)||0;
+  const cashDr=(v.cash_only!==undefined&&v.cash_only!==null)?(num(v.cash)||0):(num(v.cash)||0)+cheque;
+  if(!retail)err('Sales party (shop) ledger missing');
+  if(!String(v.brand||'').trim())err('Sales brand missing — brand Sales ledger cannot be chosen');
+  if(!(gross>0))err('Sales gross amount missing/invalid');
+  if(cheque<0||tpp<0||due<0||cashDr<0)err('Sales cash/cheque/TPP/due cannot be negative');
+  if(v.cash_only!==undefined&&v.cash_only!==null&&!near(num(v.cash)||0,(num(v.cash_only)||0)+cheque))
+   err('Sales cash ≠ cash_only + cheque');
+  if(cashDr>gross+TOL)err('Sales received amount is more than gross sale');
+  if(tpp>gross+TOL)err('Sales TPP is more than gross sale');
+  const netDue=Math.max(0,gross-cashDr-tpp);
+  if(gross>0&&!near(due,netDue)&&!near(due,netDue+tpp))
+   err('Sales due mismatch: due '+due.toFixed(2)+', expected '+netDue.toFixed(2)+
+    ' (gross − received − TPP)');
+  if(!(opts&&opts.mainPosted))checkItems(gross>0?gross:null,'Sales');
+  groupCheck(brandLedgerName(v.brand,'Sales'),par=>grpEq(par,'Sales Accounts'),'Sales brand');
+ }else if(k==='Purchase'){
+  const supplier=String(v.ledger||v.supplier||v.credit_ledger||retail).trim();
+  if(!supplier)err('Purchase supplier ledger missing');
+  if(!String(v.brand||'').trim())err('Purchase brand missing — brand Purchase ledger cannot be chosen');
+  if(!(amt>0))err('Purchase amount missing/invalid');
+  if(!(opts&&opts.mainPosted))checkItems(amt>0?amt:null,'Purchase');
+  groupCheck(brandLedgerName(v.brand,'Purchase'),par=>grpEq(par,'Purchase Accounts'),'Purchase brand');
+ }else if(k==='Bank Deposit'||k==='Bank Withdrawal'){
+  const bank=String(v.bank||(k==='Bank Deposit'?v.debit_ledger:v.credit_ledger)||v.ledger||'').trim();
+  if(!bank)err(k+': bank ledger missing');
+  if(!(amt>0))err(k+' amount missing/invalid');
+  if(bank)groupCheck(syncLedgerName(bank),
+   par=>/bank/i.test(par),'Bank');
+ }else if(k==='Expense'){
+  const ex=String(v.expense||v.debit_ledger||v.ledger||'').trim();
+  if(!ex)err('Expense ledger missing');
+  if(!(amt>0))err('Expense amount missing/invalid');
+ }else if(k==='Cash Collection'){
+  if(!retail)err('Cash Collection party ledger missing');
+  if(!(amt>0))err('Cash Collection amount missing/invalid');
+ }else if(k==='Due Collection'){
+  const cash=num(v.cash)||0,bank=num(v.bank)||0,chq=num(v.cheque_new)||0;
+  if(!retail)err('Due Collection party ledger missing');
+  if(cash<0||bank<0||chq<0)err('Due Collection cash/bank/cheque cannot be negative');
+  if(!(cash+bank+chq>0))err('Due Collection amount missing (cash, bank and cheque all zero)');
+  if(amt>0&&!near(amt,cash+bank)&&!near(amt,cash+bank+chq))
+   err('Due Collection amount mismatch: amount '+amt.toFixed(2)+
+    ' ≠ cash+bank '+(cash+bank).toFixed(2)+' (cheque '+chq.toFixed(2)+' is not cash)');
+  const bankName=String(v.bank_ledger||v.bank_name||v.bank_account||v.debit_ledger||'').trim();
+  if(bank>0&&!bankName)
+   warn('Due Collection bank ledger not named in payload — generic Bank will be used, please check');
+  if(bank>0&&bankName)groupCheck(syncLedgerName(bankName),par=>/bank/i.test(par),'Bank');
+ }else if(k==='Journal'||v.apex_type==='Journal'||/JN\d/i.test(String(v.voucher_no||(x&&x.voucher_no)||''))){
+  const drTotal=p?p.entries.filter(e=>e.amount<0).reduce((t,e)=>t-e.amount,0):0;
+  if(!(drTotal>0))err('Journal amount missing/invalid');
+  if(amt>0&&drTotal>0&&!near(amt,drTotal))
+   err('Journal amount mismatch: amount '+amt.toFixed(2)+' ≠ entries '+drTotal.toFixed(2));
+  const drNames=p?p.entries.filter(e=>e.amount<0).map(e=>e.ledger):[];
+  if(drNames.includes('Discount Allowed')&&String(v.brand||'').trim())
+   err('TPP Journal must use the brand Trade Promotion ledger, not Discount Allowed');
+ }else if(v.debit_ledger&&v.credit_ledger){
+  if(!(amt>0))err('Voucher amount missing/invalid');
+  if(String(v.debit_ledger).trim().toLowerCase()===String(v.credit_ledger).trim().toLowerCase())
+   err('Debit and Credit ledger are the same');
+ }else{
+  err('unknown voucher type "'+(k||'blank')+'" — cannot verify, Accept blocked')}
+ return{errors:[...new Set(errors)],warnings:[...new Set(warnings)]};
+}
+window.syncVerify=syncVerify;window.__sapSyncVerify=syncVerify;
+/* Outermost Accept guard: verify BEFORE unknown-ledger dialog, so a bad
+   batch creates no ledger and posts nothing (all-or-nothing). Rows whose
+   every sub-voucher is already posted need no re-verification. */
+const _smartAccept=syncAccept;
+syncAccept=async function(){
+ if(syncRows&&syncRows.length){
+  const done=new Set(S.vouchers.map(v=>v.syncId).filter(Boolean));
+  const bad=[];
+  for(const x of syncRows){
+   const p=syncPlan(x,syncRows);
+   const subIds=[x.id,...(p.extra||[]).map(()=>x.id+'-receipt')];
+   if(subIds.every(id=>done.has(id)))continue;
+   for(const e of syncVerify(x,p,syncRows,{mainPosted:done.has(x.id)}).errors)
+    bad.push(String(x.voucher_no||x.id)+': '+e)}
+  if(bad.length){
+   const msg='Accept blocked — Smart check failed: '+[...new Set(bad)].join('; ')+
+    '. Stock must deduct and every voucher must balance. Nothing was posted and no ledger was created. Fix in Sheba Sales/Cafe, then Fetch again.';
+   alert(msg);const m=document.getElementById('syncMsg');
+   if(m)m.innerHTML='<p style="color:#b91c1c"><b>'+esc(msg)+'</b></p>';
+   return}}
+ return _smartAccept()};
 })();
 </script>
