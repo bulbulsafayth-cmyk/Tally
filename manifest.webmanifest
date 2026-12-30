@@ -1,7 +1,7 @@
 {
- "name": "Sanguine Accounting Software System",
- "short_name": "Sanguine Accounting",
- "description": "Sanguine Accounting Software System",
+ "name": "SeaWave Accounting Software System",
+ "short_name": "SeaWave Accounting",
+ "description": "SeaWave Accounting Software System",
  "lang": "en",
  "dir": "ltr",
  "start_url": "./index.html",
