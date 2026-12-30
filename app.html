@@ -4229,7 +4229,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.43";
+const APP_VERSION="2.12.44";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4386,6 +4386,59 @@ window.addEventListener("load",()=>{setTimeout(()=>checkForUpdate(false),2500);
   setInterval(()=>checkForUpdate(false),30*60*1000)});
 window.addEventListener("online",()=>checkForUpdate(false));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUpdate(false)});
+
+/* Small What's New card (Afia approved demo 2026-12-30): one small
+   centred card after the splash, once per version. Got it / outside
+   tap closes it and it does not return for this version; the next
+   version shows its own three points. If a force update is waiting,
+   the card waits until the app has updated. */
+const WHATS_NEW_POINTS=[
+ "Exact Tally-style voucher posting",
+ "Type-wise voucher serial",
+ "Small What's New update note"];
+const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
+let _whatsNewTimer=null;
+function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
+function closeWhatsNew(){try{localStorage.setItem(WHATS_NEW_SEEN_KEY,APP_VERSION)}catch(e){}
+ const el=document.getElementById("whatsNewCard");if(el)el.remove()}
+function scheduleWhatsNew(ms){clearTimeout(_whatsNewTimer);_whatsNewTimer=setTimeout(tryShowWhatsNew,ms||700)}
+async function tryShowWhatsNew(){
+ if(whatsNewSeen()||document.getElementById("whatsNewCard"))return;
+ if(document.getElementById("seawaveSplash")||document.getElementById("updPrompt")
+    ||(_updAvail&&cmpAppVer(_updAvail,APP_VERSION)>0)){scheduleWhatsNew(700);return}
+ try{
+   if(typeof fetch==="function"){
+     const r=await fetch(UPDATE_VERSION_URL+"?t="+Date.now(),{cache:"no-store"});
+     if(r&&r.ok){const meta=await r.json();
+       if(meta&&meta.version&&cmpAppVer(meta.version,APP_VERSION)>0){scheduleWhatsNew(3000);return}}
+   }
+ }catch(e){/* offline: no false wait, show the card */}
+ if(whatsNewSeen()||document.getElementById("whatsNewCard")
+    ||document.getElementById("seawaveSplash")||document.getElementById("updPrompt")
+    ||(_updAvail&&cmpAppVer(_updAvail,APP_VERSION)>0)){scheduleWhatsNew(700);return}
+ const d=document.createElement("div");d.id="whatsNewCard";d.className="noprint";
+ d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");d.setAttribute("aria-label","What's New");
+ d.style.cssText="position:fixed;inset:0;z-index:99980;background:rgba(15,42,67,.38);display:flex;align-items:center;justify-content:center;padding:18px;font-family:system-ui,Segoe UI,Arial,sans-serif";
+ d.innerHTML='<div style="background:#fff;border-radius:22px;border-top:7px solid #2563eb;box-shadow:0 22px 60px rgba(10,46,68,.35);width:min(380px,100%);padding:24px 26px 22px;color:#12324f;box-sizing:border-box">'
+  +'<div style="display:flex;align-items:center;gap:13px">'
+  +'<div style="width:44px;height:44px;flex:0 0 44px;border-radius:50%;background:#e7eefc;color:#2563eb;font-size:22px;line-height:44px;text-align:center">&#10022;</div>'
+  +'<div><div style="font-size:25px;font-weight:800;line-height:1.15">What\'s New</div>'
+  +'<span style="display:inline-block;margin-top:5px;background:#e7eefc;color:#1e3a8a;border-radius:99px;padding:3px 11px;font-size:13px;font-weight:700">Version '+APP_VERSION+'</span></div></div>'
+  +'<ul style="margin:18px 0 20px;padding:0;list-style:none;font-size:16px;line-height:1.45">'
+  +WHATS_NEW_POINTS.map(p=>'<li style="display:flex;gap:10px;margin:9px 0"><span style="color:#2563eb;font-size:11px;line-height:2">&#9679;</span><span>'+p+'</span></li>').join("")
+  +'</ul>'
+  +'<button id="whatsNewGotIt" style="background:#2563eb;color:#fff;border:0;border-radius:99px;padding:13px 24px;font-size:17px;font-weight:800;cursor:pointer;width:100%">Got it</button>'
+  +'</div>';
+ document.body.appendChild(d);
+ d.addEventListener("click",e=>{if(e.target===d)closeWhatsNew()});
+ const btn=document.getElementById("whatsNewGotIt");
+ if(btn){btn.onclick=closeWhatsNew;setTimeout(()=>{try{btn.focus()}catch(e){}},50)}
+}
+document.addEventListener("keydown",e=>{
+ if(e.key==="Escape"&&document.getElementById("whatsNewCard")&&!document.getElementById("updPrompt")){
+  e.preventDefault();e.stopImmediatePropagation();closeWhatsNew()}},true);
+window.__sapWhatsNew={tryShow:tryShowWhatsNew,close:closeWhatsNew,points:WHATS_NEW_POINTS,seenKey:WHATS_NEW_SEEN_KEY};
+setTimeout(tryShowWhatsNew,2150);
 
 /* ===== v2.2.0 Prime EDU layout & F2-F12 (own branding, no Tally logo) ===== */
 /* v2.12.6 (Afia: current date stuck 24 Dec, today 28 Dec): a date set
