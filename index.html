@@ -647,6 +647,12 @@ function coIdentityCheck(name,st){
     return{company:name,found:other,reason:"fingerprint",...fp}}}catch(e){}
  return null}
 function coMismatchActive(name){return !!(_coMismatch&&_coMismatch.company===(name||company)&&!_coRepairing)}
+/* v2.12.61 blank-state guard: Select Company boot state is marked
+   __sapUnloaded and must NEVER save/scan/sync over any company. */
+function sapStateUnloaded(st){return !st||st.__sapUnloaded===true}
+function sapDamagedEmpty(st,meta){return !!st&&!sapStateUnloaded(st)&&
+ !(st.vouchers||[]).length&&Object.keys(st.ledgers||{}).length<2&&
+ !!meta&&Object.keys(meta.hashes||{}).length>100}
 function coShowMismatch(){const m=_coMismatch;if(!m||m.company!==company)return;
  try{openModal(`<h2>Company Data Warning</h2>
  <p><b>${esc(m.company)}</b> is showing another company's data
@@ -664,12 +670,13 @@ function coShowMismatch(){const m=_coMismatch;if(!m||m.company!==company)return;
 window.__coSafety={check:coIdentityCheck,fingerprint:coFingerprint,
  mismatch:()=>_coMismatch,seq:()=>_coSeq,
  _setMismatch:m=>{_coMismatch=m}};
-function save(){_dataVer++;if(onlineViewOnly())return;
+function save(){_dataVer++;if(onlineViewOnly()||sapStateUnloaded(S)||(typeof olMeta!=="undefined"&&sapDamagedEmpty(S,olMeta)))return;
  const k=stateKey(),st=S,co=company;
  if(st&&st.__company&&st.__company!==coKeyCompany(k))return; /* bhul company key-te save na */
  if(coMismatchActive(co))return; /* mismatch state save kore perpetuate na */
  clearTimeout(saveT);saveT=setTimeout(()=>{if(st&&st.__company&&st.__company!==coKeyCompany(k))return;idbSet(k,st)},250)}
 async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;
+ if(sapStateUnloaded(S)||(typeof olMeta!=="undefined"&&sapDamagedEmpty(S,olMeta)))return 0; /* blank/damaged state never overwrites */
  const k=stateKey(),st=S,co=company;
  if(st&&st.__company&&st.__company!==coKeyCompany(k))return 0;
  if(coMismatchActive(co))return 0;
@@ -678,7 +685,7 @@ async function loadCompany(){const _co=company,_seq=++_coSeq,_mode=hisabMode();
  const _stale=()=>_seq!==_coSeq||company!==_co;
  const _finish=(st,sub)=>{
   if(_stale())return false;
-  S=st;
+  S=st;delete S.__sapUnloaded;
   for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups||{}).some(x=>x.trim().toLowerCase()===g.toLowerCase())){S.groups=S.groups||{};S.groups[g]=BUILTIN_GROUPS[g]}
   ensureSettings();
   const mm=_mode==="drive"?null:coIdentityCheck(_co,S);
@@ -4569,7 +4576,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.60";
+const APP_VERSION="2.12.61";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4733,9 +4740,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Select Company page opens first",
- "Search companies and press Enter to open",
- "Each company stays completely separate"];
+ "Company data repair and restore added",
+ "Blank loading state can never overwrite accounts",
+ "Online accounts stay safe during repair"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -10788,7 +10795,7 @@ async function olReconcile(changed){
   await Promise.all([vworker(),vworker(),vworker(),vworker()])}
  if(same.size)await olSaveMeta();
  return changed.filter(e=>!same.has(e.entity_id))}
-async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],deleted:[]};
+async function olScan(force){if(!olMeta||olSuppress||!S||sapStateUnloaded(S)||sapDamagedEmpty(S,olMeta))return{changed:[],deleted:[]};
  if(!force&&!olMeta._forceExtra&&_olScanCompany===company&&_olScanVer===_olVer()&&olMeta._entities)
   return{changed:olMeta._entities.filter(e=>olMeta.queue.includes(e.entity_id)),
    deleted:olMeta.queue.filter(id=>!olMeta._entities.some(e=>e.entity_id===id))};
@@ -10822,7 +10829,7 @@ async function olScan(force){if(!olMeta||olSuppress||!S)return{changed:[],delete
    Pending thakbe, internet firlei nije sync hobe. Sync Now-o ache. */
 let _olAutoT=null,_olAutoRunning=false,_olLocalDirty=true,_olResyncNeeded=false,_olLastFullSyncAt=0;
 window.__sapOlBusy=()=>!!(olBusy||_olAutoRunning);
-function olAutoEligible(){return !olOnlineBlockedCompany()&&!olViewOnly()&&!(typeof coMismatchActive==="function"&&coMismatchActive())&&!(typeof _coSwitching!=="undefined"&&_coSwitching)&&olMeta&&olMeta.enabled&&olHasSession()}
+function olAutoEligible(){return !sapStateUnloaded(S)&&!sapDamagedEmpty(S,olMeta)&&!olOnlineBlockedCompany()&&!olViewOnly()&&!(typeof coMismatchActive==="function"&&coMismatchActive())&&!(typeof _coSwitching!=="undefined"&&_coSwitching)&&olMeta&&olMeta.enabled&&olHasSession()}
 /* v2.12.19 (Afia screenshot 29 Dec: chip stuck "Loading accounts…"
    with data + last entry present): meta.enabled could stay false
    (baseline scope check failed once / stale meta load race), then
@@ -10845,7 +10852,8 @@ function olHealRetry(){if(olOnlineBlockedCompany()||olViewOnly()||olBusy||_olAut
  if(!olHasSession()||navigator.onLine===false)return false;
  if(Date.now()-_olHealAt<60000)return false;_olHealAt=Date.now();
  try{olAutoDataSource()}catch(e){}return true}
-function olScheduleScan(){if(olOnlineBlockedCompany()||olViewOnly())return;
+function olScheduleScan(){if(sapStateUnloaded(S)||sapDamagedEmpty(S,olMeta))return;
+ if(olOnlineBlockedCompany()||olViewOnly())return;
  if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();return}
  if(typeof _coSwitching!=="undefined"&&_coSwitching)return;
  if(navigator.onLine===false){olSetStatus("Offline — Pending");return}
@@ -11555,6 +11563,20 @@ let _olAutoSourceBusy="";
    history + auto-sync online. No local data for this company -> message
    + download live accounts from Online automatically. Local data is
    never overwritten or deleted; double-upload/conflict guards unchanged. */
+function sapShowCompanyRepair(){
+ const q=olMeta&&olMeta.queue?olMeta.queue.length:0;
+ openModal(`<h2>Company Data Repair — ${esc(company)}</h2>
+ <p><b>This PC is showing blank accounts, but Online accounts are safe.</b></p>
+ <p>Pending ${q.toLocaleString()} is a false deleted warning from the blank local copy.
+ <b>Nothing was uploaded or deleted online.</b></p>
+ <p>Repair will first download a backup and keep the blank copy in quarantine,
+ then check other local copies on this PC. If none is correct, it will restore
+ the live years from Online. Online will not change. Old years stay in Drive backup.</p>
+ <p class="row"><button class="btn2" onclick="backupJSON()">Download Backup</button>
+ <button class="btn" onclick="olRepairCompanyData()">Repair and Restore</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>
+ <p class="muted">After restore, check Last Entry, Cash and Trial Balance. Pending should become 0.</p>`)}
+window.sapShowCompanyRepair=sapShowCompanyRepair;
 async function olAutoDataSource(){
  if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();return ""}
  if(olOnlineBlockedCompany()||olViewOnly())return "";
@@ -11565,6 +11587,7 @@ async function olAutoDataSource(){
   const kind=(typeof oneAccountsPc==="function")?oneAccountsPc():"";
   const local=await idbGet(company),live=await idbGet(company+"::one-live");
   const hasLocal=olStateHasData(local),hasLive=olStateHasData(live);
+  if(sapDamagedEmpty(S,olMeta)){sapShowCompanyRepair();return "repair"}
   const useLocal=async()=>{
    try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("office");
     localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
@@ -11833,6 +11856,8 @@ function olLargeReviewHtml(){
  <button class="btn2" onclick="toast('Nothing uploaded. Pending stays for review.',6000)">Do Not Upload Yet</button></p>
  </div>`}
 async function olSyncNow(quiet,opts){if(olBusy)return;
+ if(sapStateUnloaded(S))return;
+ if(sapDamagedEmpty(S,olMeta)){if(!quiet)sapShowCompanyRepair();return}
  if(typeof coMismatchActive==="function"&&coMismatchActive()){olRenderChip();if(!quiet)coShowMismatch();return}
  if(olOnlineBlockedCompany()){if(!quiet)alert(olLohagaraMsg());return}
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
@@ -12709,7 +12734,7 @@ function olYearPreset(mode){
 async function olRepairCompanyData(){
  if(olBusy)return;
  const co=company;
- if(!confirm("Repair Data — "+co+"\n\nThe wrong data now showing under "+co+
+ if(!confirm("Repair and Restore — "+co+"\n\nThe blank/wrong data now showing under "+co+
   " will be kept in quarantine on this PC (not deleted) and a backup file will download.\n\n"+
   "Then the correct "+co+" accounts will reload (online live years: 2026 + current year; old years stay in Google Drive backup).\n\n"+
   "Nothing will be uploaded. Continue?"))return;
@@ -12724,7 +12749,7 @@ async function olRepairCompanyData(){
     exportedAt:new Date().toISOString(),state:wrong}),"application/json")}catch(e){}
   /* correct local copy ache kina: one-live / online-view */
   let candidate=null,candKey="";
-  for(const k of [co+"::one-live",co+"::online-view"]){
+  for(const k of [co+"::one-live",co+"::online-view",co+"::one-live-prev"]){
    const st=await idbGet(k);
    if(coStateHasData(st)&&!coIdentityCheck(co,st)){candidate=st;candKey=k;break}}
   _coMismatch=null;
@@ -12757,7 +12782,7 @@ async function olRepairCompanyData(){
    <p>${esc(how)}</p>
    <p>Wrong data kept in quarantine on this PC (not deleted) + backup file downloaded.</p>
    <p><b>Verify:</b> ${S.vouchers.length.toLocaleString()} vouchers •
-   Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)} • Cash ${fmt(cash)} •
+   Trial Dr ${fmt(t.dr)} • Cr ${fmt(t.cr)} • Cash ${fmt(cash)} • Last Entry ${esc(fmtDateShort(lastEntryDate()))} •
    Pending <b>${pending.toLocaleString()}</b></p>
    <p class="muted">Check voucher count, Trial Balance and Cash. Then press Safe Check — Pending 0 means Saved Online.</p>
    <p class="row"><button class="btn" onclick="olSafeCheck()">Safe Check</button>
@@ -16195,7 +16220,7 @@ window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,
    until Afia selects a company. Page sits behind the 2s white-box
    loading screen, then Select Company is the first page. */
 try{
- if(!S){S=blankState();ensureSettings()}
+ if(!S){S=blankState();S.__sapUnloaded=true;ensureSettings()}
  companyOpen=false;loadedFor="";selBoot=true;selName=company;
  renderSelectCompany(true);
  try{if(typeof olDiscoverOnlineCompanies==="function")
