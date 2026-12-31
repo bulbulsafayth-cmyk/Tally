@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.63";
+const APP_VERSION="2.12.64";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Company password can be 4 characters",
- "Change Password option is on Select Company",
- "Same company password works on every PC and phone"];
+ "Company search box removed",
+ "All companies stay on one screen",
+ "Password, Change and Forgot stay as before"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -15970,9 +15970,6 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 .selco-tag{color:#5b7186;font-size:17px;margin-top:8px}
 .selco-create{background:#0e6b74;color:#fff;border:0;border-radius:16px;padding:15px 22px;font-size:16px;font-weight:820;box-shadow:0 10px 24px rgba(14,107,116,.22);white-space:nowrap}
 .selco-create:hover{background:#0b5961}
-.selco-search{margin-top:16px;display:flex;align-items:center;gap:12px;background:#fff8dc;border:1.5px solid #e5b83b;border-radius:18px;padding:7px 10px 7px 18px}
-.selco-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:18px;color:#07324a;padding:10px 0}
-.selco-search .type{background:#fff;border:1px solid #e5d9ae;color:#7a6414;border-radius:11px;padding:7px 14px;font-weight:750;font-size:13px}
 .selco-list{margin-top:4px;overflow:hidden;padding-right:2px;min-height:0}
 .selco-sec{display:flex;align-items:center;gap:14px;color:#0e7c86;font-size:12.5px;font-weight:880;letter-spacing:.13em;margin:13px 2px 6px}
 .selco-sec:after{content:"";height:1px;background:#cfe4e7;flex:1}
@@ -16003,7 +16000,7 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 `;
 document.head.appendChild(style);
 
-let selQuery="",selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
+let selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
 /* v2.12.62 company-wise password (min 4 + Change Password v2.12.63): PBKDF2 hash only, stored online per
    company (security:company-password) + local hash cache for offline.
    Same password on every PC/phone. No plain password, no backdoor.
@@ -16214,9 +16211,7 @@ function groupOf(name){
  if(name==="Sheba Distribution"||name==="Lohagara Office")return"MAIN OFFICE";
  if(/^Showroom:/i.test(name))return"SHOWROOMS";
  return"OTHER COMPANIES"}
-function filteredCompanies(){
- const q=selQuery.trim().toLowerCase();
- return sapCompanies().filter(c=>!q||c.name.toLowerCase().includes(q)||displayName(c.name).toLowerCase().includes(q))}
+function filteredCompanies(){return sapCompanies()}
 function ensureSelection(){
  const list=filteredCompanies();
  if(!list.some(c=>c.name===selName))selName=(list.find(c=>c.name===company)||list[0]||{}).name||"";
@@ -16229,7 +16224,7 @@ function lastText(name){
  return"…"}
 function logoSrc(){
  const img=document.querySelector(".logo img");return img?img.src:""}
-function renderSelectCompany(focusSearch){
+function renderSelectCompany(){
  view="selectcompany";ledgerOpen=false;
  document.body.classList.add("sap-select-company");
  stripTitle("Select Company","");
@@ -16261,11 +16256,7 @@ function renderSelectCompany(focusSearch){
    <div class="selco-head"><div><div class="selco-title">Select Company</div>
     <div class="selco-tag">Each company stays completely separate &nbsp;•&nbsp; No scrolling</div></div>
     <button type="button" class="selco-create" onclick="createCompany()">+&nbsp; Create Company</button></div>
-   <label class="selco-search"><span aria-hidden="true">⌕</span>
-    <input id="selCoSearch" type="search" autocomplete="off" placeholder="Search company..."
-      value="${esc(selQuery)}" oninput="__selCoSearch(this.value)">
-    <span class="type">Type</span></label>
-   <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Check the spelling or create a company.</div>'}</div>
+   <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Create a company to begin.</div>'}</div>
    <div class="selco-pw" id="selCoPwPanel">${pwPanelHtml()}</div>
    <div class="selco-foot">
     <span class="selco-key"><b>↑ ↓</b>&nbsp; Select</span>
@@ -16279,10 +16270,6 @@ function renderSelectCompany(focusSearch){
     </span>
    </div>
   </section></div></div>`;
- const input=$("selCoSearch");
- if(input&&(focusSearch||document.activeElement!==input)){
-  const pos=input.value.length;
-  setTimeout(()=>{try{input.focus();input.setSelectionRange(pos,pos)}catch(e){}},30)}
  loadLastEntries(list);pwEnsure(selName);
 }
 async function loadLastEntries(list){
@@ -16302,10 +16289,6 @@ async function loadLastEntries(list){
   await new Promise(r=>setTimeout(r,0));
  }
 }
-window.__selCoSearch=function(v){
- selQuery=v||"";const list=filteredCompanies();
- if(!list.some(c=>c.name===selName)){selName=(list[0]||{}).name||"";pwMode="enter";pwError=""}
- renderSelectCompany(true)};
 window.__selCoHover=function(name){
  if(selName===name)return;selName=name;ensureSelection();
  document.querySelectorAll(".selco-row").forEach(el=>
@@ -16421,23 +16404,23 @@ switchCompany=async function(c){
 companyModal=function(){
  selBoot=!(companyOpen&&loadedFor);
  if(!selName)selName=company;
- closeModal();renderSelectCompany(true);
+ closeModal();renderSelectCompany();
  try{if(typeof olDiscoverOnlineCompanies==="function")
   Promise.resolve(olDiscoverOnlineCompanies(false)).then(()=>{
-   if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany(false)}).catch(()=>{})}catch(e){}
+   if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany()}).catch(()=>{})}catch(e){}
 };
 shutCompany=function(){
  pwUnlocked.delete(company);
  companyOpen=false;loadedFor="";
  try{localStorage.setItem("sap-company-open","0")}catch(e){}
  vf=null;closeModal();selBoot=true;selName=company;
- renderSelectCompany(true);
+ renderSelectCompany();
  toast("Company shut. Select a company to open.")};
 document.addEventListener("keydown",function(e){
  if(view!=="selectcompany")return;
  if($("modal").innerHTML||document.getElementById("updPrompt")||
     document.getElementById("whatsNewCard")||document.getElementById("seawaveSplash"))return;
- if(e.key==="F3"){e.preventDefault();e.stopImmediatePropagation();renderSelectCompany(true);return}
+ if(e.key==="F3"){e.preventDefault();e.stopImmediatePropagation();renderSelectCompany();return}
  if(/^F([2-9]|1[0-2])$/.test(e.key)){e.preventDefault();e.stopImmediatePropagation();return}
  if(e.altKey&&/^[fFgGkKyYzZoOeEmMpP]$/.test(e.key)){
   e.preventDefault();e.stopImmediatePropagation();return}
@@ -16454,11 +16437,6 @@ document.addEventListener("keydown",function(e){
   return}
  if(e.key==="Enter"){
   const ae=document.activeElement;
-  if(ae&&ae.id==="selCoSearch"){
-   e.preventDefault();e.stopImmediatePropagation();
-   const i=document.getElementById("selCoPw");
-   if(i){i.focus();return}
-   if(selName)window.__selCoOpen(selName);return}
   if(ae&&/^(pwAdminEmail|pwAdminPass|pwNew1|pwNew2)$/.test(ae.id||""))return;
   e.preventDefault();e.stopImmediatePropagation();
   if(selName)window.__selCoOpen(selName);return}
@@ -16470,17 +16448,17 @@ document.addEventListener("keydown",function(e){
  }
 },true);
 window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,pick:window.__selCoPick,pwEnsure,pwVerify,pwMakeRecord,pwCache,pwUnlocked,
- state:()=>({view,selName,selQuery,selBoot,loadedFor,companyOpen})};
+ state:()=>({view,selName,selBoot,loadedFor,companyOpen})};
 /* Boot: blank safe state only; no previous-company hisab is loaded
    until Afia selects a company. Page sits behind the 2s white-box
    loading screen, then Select Company is the first page. */
 try{
  if(!S){S=blankState();S.__sapUnloaded=true;ensureSettings()}
  companyOpen=false;loadedFor="";selBoot=true;selName=company;
- renderSelectCompany(true);
+ renderSelectCompany();
  try{if(typeof olDiscoverOnlineCompanies==="function")
   setTimeout(()=>{Promise.resolve(olDiscoverOnlineCompanies(false)).then(()=>{
-   if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany(false)}).catch(()=>{})},1200)}catch(e){}
+   if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany()}).catch(()=>{})},1200)}catch(e){}
 }catch(e){
  /* Never leave a blank Gateway: fall back to the old safe load. */
  document.body.classList.remove("sap-select-company");
