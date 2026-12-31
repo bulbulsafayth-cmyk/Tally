@@ -94,7 +94,25 @@ main>.grid,main>.card{margin-bottom:14px}
 .gwitem.sel{background:#e8e4da;outline:1px solid #c9c2ae}
 .gwitem .hk{float:none;margin-left:10px}
 .gwnote{padding:0 34px 22px;color:#64748b;font-size:12.5px}
-@media(max-width:900px){.gwlayout{grid-template-columns:1fr}.gwpanel .gwbody{padding-left:24px}.wrap{grid-template-columns:1fr}.side{display:none}}
+.selco-pw{margin-top:12px;background:#eef7f6;border:1.5px solid #b9d9dc;border-radius:18px;padding:13px 16px}
+.selco-pw-main{display:flex;align-items:center;gap:14px}
+.selco-pw-ava{width:46px;height:46px;flex:0 0 46px;border-radius:50%;background:#0e6b74;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:880}
+.selco-pw-name{font-size:17px;font-weight:850;color:#07324a;white-space:nowrap}
+.selco-pw-sub{font-size:13px;color:#5b7186;margin-top:2px;white-space:nowrap}
+.selco-pw-box{flex:1;min-width:150px;display:flex;align-items:center;background:#fff;border:1.5px solid #0e6b74;border-radius:13px;padding:4px 6px 4px 14px}
+.selco-pw-box input{flex:1;min-width:0;border:0;outline:0;font-size:17px;padding:8px 0;color:#07324a;background:transparent}
+.selco-show{border:0;background:transparent;color:#0e6b74;font-weight:820;padding:8px 10px}
+.selco-openbtn{background:#0e6b74;color:#fff;border:0;border-radius:13px;padding:13px 20px;font-size:15.5px;font-weight:850;white-space:nowrap}
+.selco-openbtn:disabled{opacity:.55}
+.selco-forgot{border:0;background:transparent;color:#0e6b74;font-weight:820;white-space:nowrap;padding:8px 2px}
+.selco-pw-err{color:#b42318;font-weight:750;font-size:14px;margin-top:9px}
+.selco-pw-note{color:#5b7186;font-size:13px;margin-top:8px;line-height:1.4}
+.selco-pw-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:11px}
+.selco-pw-grid label{font-size:13px;font-weight:750;color:#31566b}
+.selco-pw-grid input{width:100%;box-sizing:border-box;margin-top:5px;border:1.5px solid #b9d9dc;border-radius:11px;padding:10px 12px;font-size:15px;color:#07324a;background:#fff}
+.selco-pw-actions{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+@media(max-height:760px) and (min-width:901px){.selco-welcome{margin-top:24px;font-size:32px}.selco-brand img{width:58px;height:58px}.selco-steps div{margin:9px 0}.selco-title{font-size:33px}.selco-row{padding:6px 13px;margin:4px 0}.selco-sec{margin:9px 2px 4px}.selco-pw{padding:10px 14px}.selco-foot{display:none}}
+@media(max-width:900px){.selco{height:auto;min-height:100dvh;overflow:visible}.selco-card{height:auto;max-height:none}.selco-right{overflow:visible}.selco-list{overflow:visible}.selco-pw-main{flex-wrap:wrap}.selco-pw-grid{grid-template-columns:1fr}.selco-openbtn{flex:1}.gwlayout{grid-template-columns:1fr}.gwpanel .gwbody{padding-left:24px}.wrap{grid-template-columns:1fr}.side{display:none}}
 @media print{.gwstrip{display:none!important}}
 
 /* v2.0 latest-Prime features */
@@ -4576,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.61";
+const APP_VERSION="2.12.62";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4740,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Company data repair and restore added",
- "Blank loading state can never overwrite accounts",
- "Online accounts stay safe during repair"];
+ "Select Company now fits on one screen",
+ "Each company has its own password",
+ "Same company password works on every PC and phone"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -10636,7 +10654,7 @@ function olStateFromEntities(rows){
 function olDiff(entities,baseHashes){
  const cur=new Map(entities.map(e=>[e.entity_id,e]));const changed=[],deleted=[];
  for(const e of entities)if(baseHashes[e.entity_id]!==e.hash)changed.push(e);
- for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock")deleted.push(id);
+ for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock"&&id!=="security:company-password"&&id!=="draft:entry")deleted.push(id);
  return{changed,deleted,cur}}
 async function olDiffAsync(entities,baseHashes){
  const cur=new Map();const changed=[],deleted=[];
@@ -10647,7 +10665,7 @@ async function olDiffAsync(entities,baseHashes){
   if((i&8191)===8191){olThrowIfCancelled();
    if(olBusy)olSetProgress("Comparing local records "+(i+1).toLocaleString()+" / "+entities.length.toLocaleString()+"…");
    if(_now()-sliceStart>8){await olYield();sliceStart=_now()}}}
- for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock")deleted.push(id);
+ for(const id in baseHashes)if(!cur.has(id)&&id!=="extra:upload-lock"&&id!=="security:company-password"&&id!=="draft:entry")deleted.push(id);
  return{changed,deleted,cur}}
 function olArchiveYearsFor(nowYear,yearsPresent){
  return [...new Set((yearsPresent||[]).map(y=>parseInt(y)).filter(y=>y&&y<nowYear-1))].sort((a,b)=>a-b)}
@@ -11019,7 +11037,7 @@ async function olPull(full,sweepDeleted,overlapMs){
      request, not after hashing every scoped voucher again. */
   const localMap=new Map();
   const ensureLocalMap=async rows=>{
-   const ids=rows.filter(r=>r.kind!=="lock"&&!(r.hash===olMeta.hashes[r.entity_id]&&!r.deleted))
+   const ids=rows.filter(r=>r.kind!=="lock"&&r.kind!=="security"&&r.kind!=="draft"&&!(r.hash===olMeta.hashes[r.entity_id]&&!r.deleted))
     .map(r=>r.entity_id).filter(id=>!localMap.has(id));
    if(ids.length){const found=await olLocalEntitiesForIds(ids);
     for(const id of ids)localMap.set(id,found.get(id)||null)}
@@ -11038,7 +11056,7 @@ async function olPull(full,sweepDeleted,overlapMs){
    await ensureLocalMap(rows);
    olSetProgress("Comparing online changes "+seen.toLocaleString()+" checked, "+applied.toLocaleString()+" applied…",true);
    const need=[];
-   for(const r of rows){if(r.kind==="lock")continue; /* upload lock hisab na, cursor-o egobe na */
+   for(const r of rows){if(r.kind==="lock"||r.kind==="security"||r.kind==="draft"){if(r.updated_at>maxSeen)maxSeen=r.updated_at;continue} /* lock/password/draft hisab na */
     if(r.updated_at>maxSeen)maxSeen=r.updated_at;
     const base=olMeta.hashes[r.entity_id];const local=localMap.get(r.entity_id);
     const localHash=local?local.hash:(base?"deleted":null);
@@ -15926,42 +15944,42 @@ style.textContent=`
 body.sap-select-company .top,body.sap-select-company .gwstrip,body.sap-select-company .side{display:none!important}
 body.sap-select-company .wrap{display:block;min-height:100dvh}
 body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2,#eef7f7 55%,#dceef2);min-height:100dvh}
-.selco{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:26px;box-sizing:border-box;background:radial-gradient(circle at 88% 12%,rgba(245,200,66,.20),transparent 34%),radial-gradient(circle at 8% 92%,rgba(20,184,166,.18),transparent 38%)}
-.selco-card{width:min(1240px,100%);min-height:min(760px,calc(100dvh - 52px));display:grid;grid-template-columns:360px 1fr;background:#fbfefe;border:1px solid #b9d9dc;border-radius:34px;overflow:hidden;box-shadow:0 30px 80px rgba(3,47,68,.22)}
-.selco-left{background:linear-gradient(165deg,#06384d,#052f42 58%,#06485a);color:#fff;padding:42px 38px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.selco{height:100dvh;display:flex;align-items:center;justify-content:center;padding:16px;overflow:hidden;box-sizing:border-box;background:radial-gradient(circle at 88% 12%,rgba(245,200,66,.20),transparent 34%),radial-gradient(circle at 8% 92%,rgba(20,184,166,.18),transparent 38%)}
+.selco-card{width:min(1280px,100%);height:calc(100dvh - 32px);max-height:920px;display:grid;grid-template-columns:360px 1fr;background:#fbfefe;border:1px solid #b9d9dc;border-radius:34px;overflow:hidden;box-shadow:0 30px 80px rgba(3,47,68,.22)}
+.selco-left{background:linear-gradient(165deg,#06384d,#052f42 58%,#06485a);color:#fff;padding:30px 36px;position:relative;overflow:hidden;display:flex;flex-direction:column}
 .selco-left:after{content:"";position:absolute;left:-70px;right:-70px;bottom:-72px;height:190px;background:repeating-radial-gradient(ellipse at 50% 115%,transparent 0 17px,rgba(45,212,191,.20) 18px 20px,transparent 21px 34px);pointer-events:none}
 .selco-brand{display:flex;gap:16px;align-items:center;position:relative;z-index:1}
 .selco-brand img{width:72px;height:72px;border-radius:18px;object-fit:contain;background:rgba(255,255,255,.06)}
 .selco-brand .n1{font-size:38px;font-weight:850;line-height:1}
 .selco-brand .n2{font-size:20px;color:#8fe3dc;margin-top:5px}
 .selco-brand .n3{font-size:15px;color:#c7dde6;margin-top:2px}
-.selco-welcome{font-size:38px;font-weight:850;line-height:1.12;margin:72px 0 12px;position:relative;z-index:1}
+.selco-welcome{font-size:37px;font-weight:850;line-height:1.12;margin:42px 0 10px;position:relative;z-index:1}
 .selco-sub{font-size:19px;line-height:1.45;color:#c7dde6;max-width:270px;position:relative;z-index:1}
 .selco-status{margin-top:34px;border:1px solid rgba(143,227,220,.45);background:rgba(255,255,255,.07);border-radius:18px;padding:16px 18px;position:relative;z-index:1}
 .selco-status b{font-size:18px}.selco-status span{display:block;color:#b9d5df;font-size:13.5px;margin-top:3px}
 .selco-dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:#34d399;margin-right:10px;box-shadow:0 0 0 5px rgba(52,211,153,.16)}
 .selco-dot.off{background:#f5c842;box-shadow:0 0 0 5px rgba(245,200,66,.16)}
-.selco-steps{margin-top:auto;padding-top:44px;position:relative;z-index:1;font-size:16px}
+.selco-steps{margin-top:auto;padding-top:24px;position:relative;z-index:1;font-size:16px}
 .selco-steps div{display:flex;align-items:center;gap:14px;margin:14px 0;color:#b9d5df}
 .selco-steps i{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.13);display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:800;color:#dbeef4}
 .selco-steps .on{color:#fff;font-weight:800}.selco-steps .on i{background:#f5c842;color:#07324a}
-.selco-credit{margin-top:30px;color:#9fc0cc;font-size:13px;position:relative;z-index:1}
-.selco-right{padding:42px 44px 34px;min-width:0;display:flex;flex-direction:column}
+.selco-credit{margin-top:18px;color:#9fc0cc;font-size:13px;position:relative;z-index:1}
+.selco-right{padding:26px 36px 16px;overflow:hidden;min-width:0;display:flex;flex-direction:column}
 .selco-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
-.selco-title{font-size:42px;line-height:1.05;font-weight:880;color:#07324a}
+.selco-title{font-size:38px;line-height:1.05;font-weight:880;color:#07324a}
 .selco-tag{color:#5b7186;font-size:17px;margin-top:8px}
 .selco-create{background:#0e6b74;color:#fff;border:0;border-radius:16px;padding:15px 22px;font-size:16px;font-weight:820;box-shadow:0 10px 24px rgba(14,107,116,.22);white-space:nowrap}
 .selco-create:hover{background:#0b5961}
-.selco-search{margin-top:28px;display:flex;align-items:center;gap:12px;background:#fff8dc;border:1.5px solid #e5b83b;border-radius:18px;padding:7px 10px 7px 18px}
+.selco-search{margin-top:16px;display:flex;align-items:center;gap:12px;background:#fff8dc;border:1.5px solid #e5b83b;border-radius:18px;padding:7px 10px 7px 18px}
 .selco-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:18px;color:#07324a;padding:10px 0}
 .selco-search .type{background:#fff;border:1px solid #e5d9ae;color:#7a6414;border-radius:11px;padding:7px 14px;font-weight:750;font-size:13px}
-.selco-list{margin-top:10px;overflow:auto;padding-right:4px;min-height:0}
-.selco-sec{display:flex;align-items:center;gap:14px;color:#0e7c86;font-size:12.5px;font-weight:880;letter-spacing:.13em;margin:22px 2px 10px}
+.selco-list{margin-top:4px;overflow:hidden;padding-right:2px;min-height:0}
+.selco-sec{display:flex;align-items:center;gap:14px;color:#0e7c86;font-size:12.5px;font-weight:880;letter-spacing:.13em;margin:13px 2px 6px}
 .selco-sec:after{content:"";height:1px;background:#cfe4e7;flex:1}
-.selco-row{width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto auto 22px;align-items:center;gap:14px;text-align:left;background:#f2f8f8;border:1px solid #d5e6e8;color:#12324f;border-radius:16px;padding:12px 16px;margin:8px 0;font-size:16.5px;cursor:pointer;box-sizing:border-box}
+.selco-row{width:100%;display:grid;grid-template-columns:44px minmax(0,1fr) auto auto 22px;align-items:center;gap:14px;text-align:left;background:#f2f8f8;border:1px solid #d5e6e8;color:#12324f;border-radius:14px;padding:8px 15px;margin:5px 0;font-size:16px;cursor:pointer;box-sizing:border-box}
 .selco-row:hover{border-color:#8fc9cf;background:#eaf5f5}
 .selco-row.sel{background:linear-gradient(90deg,#ffc93c,#ffd65c);border-color:#e5b83b;box-shadow:inset 7px 0 0 #0e6b74,0 8px 20px rgba(229,184,59,.20);font-weight:800}
-.selco-ava{width:38px;height:38px;border-radius:50%;background:#d7eeee;color:#0e6b74;display:flex;align-items:center;justify-content:center;font-weight:880}
+.selco-ava{width:33px;height:33px;flex:0 0 33px;border-radius:50%;background:#d7eeee;color:#0e6b74;display:flex;align-items:center;justify-content:center;font-weight:880}
 .selco-row.sel .selco-ava{background:#0e6b74;color:#fff}
 .selco-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .selco-open{font-size:11px;background:#0e6b74;color:#fff;border-radius:99px;padding:3px 8px;margin-left:9px;vertical-align:2px;letter-spacing:.06em}
@@ -15970,8 +15988,8 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 .selco-last{font-weight:800;min-width:76px;text-align:right}
 .selco-arrow{font-size:24px;color:#0e6b74;text-align:right}
 .selco-empty{padding:34px;text-align:center;color:#5b7186;background:#f2f8f8;border:1px dashed #b9d9dc;border-radius:16px;margin-top:18px}
-.selco-foot{display:flex;gap:10px;flex-wrap:wrap;margin-top:auto;padding-top:24px}
-.selco-key{border:1px solid #cfe0e4;background:#f7fbfb;color:#31566b;border-radius:12px;padding:9px 14px;font-size:13.5px}
+.selco-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:2px}
+.selco-key{border:1px solid #cfe0e4;background:#f7fbfb;color:#31566b;border-radius:11px;padding:6px 11px;font-size:12.5px}
 .selco-key b{color:#07324a}
 .selco-actions{margin-left:auto;display:flex;gap:8px}
 .selco-actions button{border:0;background:transparent;color:#0e6b74;font-weight:800;padding:9px 6px}
@@ -15986,6 +16004,207 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 document.head.appendChild(style);
 
 let selQuery="",selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
+/* v2.12.62 company-wise password: PBKDF2 hash only, stored online per
+   company (security:company-password) + local hash cache for offline.
+   Same password on every PC/phone. No plain password, no backdoor.
+   Set/Reset only after fresh Admin login verification. */
+const pwCache={},pwUnlocked=new Set();
+let pwMode="enter",pwError="",pwBusy=false,pwShow=false;
+const PW_ENTITY="security:company-password";
+function pwLocalKey(n){return "sap-company-password::"+n}
+function pwCached(n){try{const r=JSON.parse(localStorage.getItem(pwLocalKey(n))||"null");
+ return r&&r.hash&&r.salt?r:null}catch(e){return null}}
+function pwStoreCache(n,rec){try{if(rec)localStorage.setItem(pwLocalKey(n),JSON.stringify(rec));
+ else localStorage.removeItem(pwLocalKey(n))}catch(e){}}
+function pwSession(){try{return JSON.parse(localStorage.getItem("sap-online-session")||"null")}catch(e){return null}}
+function pwToken(){try{return sessionStorage.getItem("sap-online-token")||(pwSession()||{}).access_token||""}catch(e){return""}}
+async function pwRefresh(){
+ const ses=pwSession();if(!ses||!ses.refresh_token)return false;
+ try{const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
+  headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},
+  body:JSON.stringify({refresh_token:ses.refresh_token})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||!j.access_token)return false;
+  pwSaveSession(j,ses.email);return true}catch(e){return false}}
+function pwSaveSession(j,email){
+ const ses={access_token:j.access_token,refresh_token:j.refresh_token||(pwSession()||{}).refresh_token||"",
+  expires_at:j.expires_at||(Date.now()/1000+(j.expires_in||3600)),email:email||(pwSession()||{}).email||""};
+ try{localStorage.setItem("sap-online-session",JSON.stringify(ses));
+  sessionStorage.setItem("sap-online-token",ses.access_token);
+  if(ses.email)localStorage.setItem("sap-online-email",ses.email)}catch(e){}}
+async function pwApi(path,opts){
+ opts=opts||{};
+ const run=()=>fetch(SYNC_URL+"/rest/v1/"+path,{method:opts.method||"GET",
+  headers:{apikey:SYNC_KEY,Authorization:"Bearer "+pwToken(),"Content-Type":"application/json"},
+  body:opts.body?JSON.stringify(opts.body):undefined});
+ let r=await run();
+ if(r.status===401&&await pwRefresh())r=await run();
+ const t=await r.text();let j=null;try{j=t?JSON.parse(t):null}catch(e){}
+ if(!r.ok)throw new Error((j&&(j.message||j.hint))||t||("HTTP "+r.status));
+ return j}
+async function pwFetchOnline(name){
+ if(!isOnlineCompany(name))return{known:true,row:null};
+ if(!pwToken()&&!(await pwRefresh()))return{known:false,row:null};
+ const rows=await pwApi("apex_online_entities?company=eq."+encodeURIComponent(name)
+  +"&entity_id=eq."+encodeURIComponent(PW_ENTITY)+"&select=data,hash,deleted,version");
+ const row=rows&&rows[0];
+ return{known:true,row:row&&!row.deleted&&row.data&&row.data.hash?row:null}}
+async function pwEnsure(name,force){
+ if(!name)return null;
+ const cur=pwCache[name];
+ if(cur&&cur.checked&&!force)return cur;
+ const cached=pwCached(name);
+ if(!cur)pwCache[name]={status:cached?"set":"loading",record:cached,entityHash:"",checked:false};
+ try{
+  const f=await pwFetchOnline(name);
+  if(f.known){
+   if(f.row){pwCache[name]={status:"set",record:f.row.data,entityHash:f.row.hash,checked:true};
+    pwStoreCache(name,f.row.data)}
+   else{pwCache[name]={status:"none",record:null,entityHash:"",checked:true};
+    if(isOnlineCompany(name))pwStoreCache(name,null)}
+  }else if(cached){pwCache[name]={status:"set",record:cached,entityHash:"",checked:true}}
+  else pwCache[name]={status:"none",record:null,entityHash:"",checked:true};
+ }catch(e){
+  pwCache[name]={status:cached?"set":"none",record:cached,entityHash:"",checked:true,offline:true}}
+ if(view==="selectcompany"&&selName===name)updatePwPanel();
+ return pwCache[name]}
+function pwB64(buf){let x="";const b=new Uint8Array(buf);
+ for(let i=0;i<b.length;i++)x+=String.fromCharCode(b[i]);return btoa(x)}
+function pwUnb64(x){const b=atob(x),out=new Uint8Array(b.length);
+ for(let i=0;i<b.length;i++)out[i]=b.charCodeAt(i);return out}
+async function pwDerive(password,saltB64,iter){
+ if(!window.crypto||!crypto.subtle)throw new Error("Password security is not available in this browser. Please open SeaWave Accounting from the installed app or HTTPS link.");
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);
+ const bits=await crypto.subtle.deriveBits(
+  {name:"PBKDF2",salt:pwUnb64(saltB64),iterations:iter||210000,hash:"SHA-256"},key,256);
+ return pwB64(bits)}
+async function pwMakeRecord(password,email){
+ const salt=new Uint8Array(16);crypto.getRandomValues(salt);
+ const saltB64=pwB64(salt.buffer);
+ return{v:1,algo:"PBKDF2-SHA256",iter:210000,salt:saltB64,
+  hash:await pwDerive(password,saltB64,210000),
+  updatedAt:new Date().toISOString(),updatedBy:email||""}}
+async function pwVerify(password,rec){
+ if(!rec||!password)return false;
+ const h=await pwDerive(password,rec.salt,rec.iter);
+ let diff=h.length^rec.hash.length;
+ for(let i=0;i<Math.min(h.length,rec.hash.length);i++)diff|=h.charCodeAt(i)^rec.hash.charCodeAt(i);
+ return diff===0}
+async function pwAdminVerify(email,pass){
+ if(!email||!pass)throw new Error("Please type Admin email and Admin password.");
+ const r=await fetch(SYNC_URL+"/auth/v1/token?grant_type=password",{method:"POST",
+  headers:{apikey:SYNC_KEY,"Content-Type":"application/json"},
+  body:JSON.stringify({email:email.trim(),password:pass})});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok||!j.access_token)throw new Error("Admin login verification failed. Check Admin email and password.");
+ pwSaveSession(j,email.trim());return email.trim()}
+function pwEntityHash(data){
+ try{if(window.__ol&&__ol.olHash&&__ol.olStable)return __ol.olHash(__ol.olStable(data))}catch(e){}
+ return "pw-"+Date.now()}
+async function pwPushOnline(name,rec,baseHash,email){
+ if(!isOnlineCompany(name))return true;
+ const row={entity_id:PW_ENTITY,kind:"security",entity_key:"company-password",year:null,
+  data:rec,hash:pwEntityHash(rec),base_hash:baseHash||"",deleted:false,updated_by:email||""};
+ let pc="pc";try{pc=localStorage.getItem("sap-pc-id")||pc}catch(e){}
+ const res=await pwApi("rpc/apex_online_push",{method:"POST",
+  body:{p_company:name,p_pc:pc,p_rows:[row]}});
+ if(res&&res.blocked)throw new Error("Another PC is uploading now. Please wait a moment and try again.");
+ const r=res&&res.results&&res.results[0];
+ if(!r||(r.status!=="applied"&&r.status!=="same"))
+  throw new Error("Company password was changed on another PC just now. Please try again.");
+ return row.hash}
+function pwAdminEmail(){try{return (pwSession()||{}).email||localStorage.getItem("sap-online-email")||""}catch(e){return""}}
+function pwPanelHtml(){
+ const name=selName;if(!name)return"";
+ const st=pwCache[name]||{status:pwCached(name)?"set":"loading",record:pwCached(name)};
+ const ava=esc(displayName(name).trim().charAt(0).toUpperCase()||"S");
+ const head=`<div class="selco-pw-ava">${ava}</div>
+  <div><div class="selco-pw-name">${esc(displayName(name))}</div>
+  <div class="selco-pw-sub">${pwMode==="setup"?"Set Company Password":pwMode==="forgot"?"Admin Reset Password":"Company Password"}</div></div>`;
+ const err=pwError?`<div class="selco-pw-err">${esc(pwError)}</div>`:"";
+ if(pwUnlocked.has(name)&&pwMode==="enter"){
+  return `<div class="selco-pw-main">${head}
+   <div class="selco-pw-note" style="flex:1;margin:0">Already unlocked in this session.</div>
+   <button type="button" class="selco-openbtn" onclick="__selCoOpen()">Open Company →</button>
+   <button type="button" class="selco-forgot" onclick="__pwMode('forgot')">Forgot?</button></div>${err}`}
+ if(pwMode==="enter"){
+  if(st.status==="loading")
+   return `<div class="selco-pw-main">${head}
+    <div class="selco-pw-note" style="flex:1;margin:0">Checking company password…</div></div>${err}`;
+  if(st.status==="none")
+   return `<div class="selco-pw-main">${head}
+    <div class="selco-pw-note" style="flex:1;margin:0">No password set yet for this company.</div>
+    <button type="button" class="selco-openbtn" onclick="__pwMode('setup')">Set Password</button></div>
+    <div class="selco-pw-note">Admin will set it once. The same password will work on every PC and phone.</div>${err}`;
+  return `<div class="selco-pw-main">${head}
+   <div class="selco-pw-box"><input id="selCoPw" type="${pwShow?"text":"password"}"
+     autocomplete="current-password" placeholder="Enter company password"
+     onkeydown="if(event.key==='Enter'){event.preventDefault();__selCoOpen()}">
+    <button type="button" class="selco-show" onclick="__pwShow()">${pwShow?"Hide":"Show"}</button></div>
+   <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__selCoOpen()">${pwBusy?"Checking…":"Open Company →"}</button>
+   <button type="button" class="selco-forgot" onclick="__pwMode('forgot')">Forgot?</button></div>${err}`}
+ const setup=pwMode==="setup";
+ return `<div class="selco-pw-main">${head}
+  <div class="selco-pw-note" style="flex:1;margin:0">${setup
+   ?"First time: Admin verification, then set this company's password."
+   :"Forgot or change: Admin verification, then set a new password. No backdoor password."}</div></div>
+  <div class="selco-pw-grid">
+   <label>Admin email<input id="pwAdminEmail" type="email" autocomplete="username" value="${esc(pwAdminEmail())}"></label>
+   <label>Admin password<input id="pwAdminPass" type="password" autocomplete="current-password"></label>
+   <label>New company password<input id="pwNew1" type="password" autocomplete="new-password" placeholder="At least 6 characters"></label>
+   <label>Again same password<input id="pwNew2" type="password" autocomplete="new-password"></label>
+  </div>
+  <div class="selco-pw-note">Only a secure one-way hash is saved online — never the plain password. Same password on every PC and phone${isOnlineCompany(name)?"":". This is a local company, so its password stays on this PC"}.</div>
+  ${err}
+  <div class="selco-pw-actions">
+   <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__pwSave()">${pwBusy?"Please wait…":(setup?"Set Password & Open":"Reset Password & Open")}</button>
+   <button type="button" class="selco-forgot" onclick="__pwMode('enter')">Back</button>
+  </div>`}
+function updatePwPanel(){
+ const el=document.getElementById("selCoPwPanel");if(!el)return;
+ const keep={};["selCoPw","pwAdminEmail","pwAdminPass","pwNew1","pwNew2"].forEach(id=>{
+  const i=document.getElementById(id);if(i)keep[id]=i.value});
+ const active=document.activeElement&&document.activeElement.id;
+ el.innerHTML=pwPanelHtml();
+ Object.keys(keep).forEach(id=>{const i=document.getElementById(id);
+  if(i&&keep[id])i.value=keep[id]});
+ if(active&&keep[active]!==undefined){const i=document.getElementById(active);
+  if(i)i.focus()}}
+window.__pwShow=function(){pwShow=!pwShow;
+ const v=(document.getElementById("selCoPw")||{}).value||"";
+ updatePwPanel();const i=document.getElementById("selCoPw");
+ if(i){i.value=v;i.focus()}};
+window.__pwMode=function(m){pwMode=m;pwError="";updatePwPanel();
+ setTimeout(()=>{const i=document.getElementById(m==="enter"?"selCoPw":"pwAdminPass");
+  if(i)i.focus()},40)};
+function pwSelectChanged(){
+ pwMode="enter";pwError="";pwShow=false;
+ updatePwPanel();pwEnsure(selName)}
+window.__pwSave=async function(){
+ if(pwBusy)return;const name=selName;if(!name)return;
+ const email=(document.getElementById("pwAdminEmail")||{}).value||"";
+ const adminPass=(document.getElementById("pwAdminPass")||{}).value||"";
+ const p1=(document.getElementById("pwNew1")||{}).value||"";
+ const p2=(document.getElementById("pwNew2")||{}).value||"";
+ pwError="";
+ if(p1.length<6){pwError="Company password must be at least 6 characters.";updatePwPanel();return}
+ if(p1!==p2){pwError="Passwords do not match. Type the same password in both boxes.";updatePwPanel();return}
+ pwBusy=true;updatePwPanel();
+ try{
+  const verifiedEmail=await pwAdminVerify(email,adminPass);
+  const f=await pwFetchOnline(name);
+  if(pwMode==="setup"&&f.known&&f.row){
+   pwCache[name]={status:"set",record:f.row.data,entityHash:f.row.hash,checked:true};
+   pwStoreCache(name,f.row.data);pwMode="enter";
+   throw new Error("A password is already set for this company. Enter it, or use Forgot? to reset with Admin verification.")}
+  const rec=await pwMakeRecord(p1,verifiedEmail);
+  const hash=await pwPushOnline(name,rec,f.row?f.row.hash:"",verifiedEmail);
+  pwCache[name]={status:"set",record:rec,entityHash:hash,checked:true};
+  pwStoreCache(name,rec);pwUnlocked.add(name);pwMode="enter";pwBusy=false;
+  toast("Company password set for "+displayName(name));
+  await openCompanyNow(name,false);
+ }catch(e){pwError=e.message||String(e);pwBusy=false;updatePwPanel()}};
+
 const lastCache={};
 function displayName(name){return String(name||"").replace(/^Showroom:\s*/i,"")}
 function groupOf(name){
@@ -16000,15 +16219,6 @@ function ensureSelection(){
  if(!list.some(c=>c.name===selName))selName=(list.find(c=>c.name===company)||list[0]||{}).name||"";
  const all=sapCompanies();coSel=Math.max(0,all.findIndex(c=>c.name===selName));
  return list}
-function statusHtml(){
- let title="Saved Online",sub="All companies are safe",off=false;
- try{
-  if(navigator.onLine===false){title="Offline";sub="Companies will sync when internet returns";off=true}
-  else if(typeof olHasSession==="function"&&!olHasSession()){title="Login needed";sub="Online companies need Admin login";off=true}
-  else if(typeof olConflicts!=="undefined"&&olConflicts.length){title="Conflict — check Online";sub="Open the company to review";off=true}
-  else if(typeof olBusy!=="undefined"&&olBusy){title="Syncing…";sub="Please wait a moment";off=true}
- }catch(e){}
- return `<div class="selco-status"><b><span class="selco-dot${off?" off":""}"></span>${esc(title)}</b><span>${esc(sub)}</span></div>`}
 function lastText(name){
  if(name===company&&loadedFor===name&&S&&S.vouchers)return fmtDateShort(lastEntryDate());
  if(lastCache[name]!==undefined)return lastCache[name]?fmtDateShort(lastCache[name]):"—";
@@ -16028,7 +16238,7 @@ function renderSelectCompany(focusSearch){
   return `<div class="selco-sec">${g}</div>`+inGroup.map(c=>{
    const sel=c.name===selName;
    return `<button type="button" class="selco-row${sel?" sel":""}" data-company="${esc(c.name)}"
-     onclick="__selCoOpen('${esc(c.name).replace(/'/g,"\\'")}')"
+     onclick="__selCoPick('${esc(c.name).replace(/'/g,"\\'")}')"
      onmouseenter="__selCoHover('${esc(c.name).replace(/'/g,"\\'")}')">
     <span class="selco-ava">${esc(displayName(c.name).trim().charAt(0).toUpperCase()||"S")}</span>
     <span class="selco-name">${esc(displayName(c.name))}${companyOpen&&loadedFor===c.name?'<span class="selco-open">OPEN</span>':""}</span>
@@ -16041,19 +16251,19 @@ function renderSelectCompany(focusSearch){
     <div><div class="n1">SeaWave</div><div class="n2">Accounting</div><div class="n3">Software System</div></div></div>
    <div class="selco-welcome">Welcome back</div>
    <div class="selco-sub">Choose your company to open its Gateway.</div>
-   ${statusHtml()}
-   <div class="selco-steps"><div><i>1</i>Loading</div><div class="on"><i>2</i>Select Company</div><div><i>3</i>Gateway</div></div>
+   <div class="selco-steps"><div class="on"><i>1</i>Select Company</div><div><i>2</i>Enter Password</div><div><i>3</i>Gateway Opens</div></div>
    <div class="selco-credit">Design by Safayth Hossen Bulbul</div>
   </section>
   <section class="selco-right">
    <div class="selco-head"><div><div class="selco-title">Select Company</div>
-    <div class="selco-tag">Each company stays completely separate</div></div>
+    <div class="selco-tag">Each company stays completely separate &nbsp;•&nbsp; No scrolling</div></div>
     <button type="button" class="selco-create" onclick="createCompany()">+&nbsp; Create Company</button></div>
    <label class="selco-search"><span aria-hidden="true">⌕</span>
     <input id="selCoSearch" type="search" autocomplete="off" placeholder="Search company..."
       value="${esc(selQuery)}" oninput="__selCoSearch(this.value)">
     <span class="type">Type</span></label>
    <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Check the spelling or create a company.</div>'}</div>
+   <div class="selco-pw" id="selCoPwPanel">${pwPanelHtml()}</div>
    <div class="selco-foot">
     <span class="selco-key"><b>↑ ↓</b>&nbsp; Select</span>
     <span class="selco-key"><b>Enter</b>&nbsp; Open Company</span>
@@ -16070,7 +16280,7 @@ function renderSelectCompany(focusSearch){
  if(input&&(focusSearch||document.activeElement!==input)){
   const pos=input.value.length;
   setTimeout(()=>{try{input.focus();input.setSelectionRange(pos,pos)}catch(e){}},30)}
- loadLastEntries(list);
+ loadLastEntries(list);pwEnsure(selName);
 }
 async function loadLastEntries(list){
  for(const c of list){
@@ -16091,12 +16301,20 @@ async function loadLastEntries(list){
 }
 window.__selCoSearch=function(v){
  selQuery=v||"";const list=filteredCompanies();
- if(!list.some(c=>c.name===selName))selName=(list[0]||{}).name||"";
+ if(!list.some(c=>c.name===selName)){selName=(list[0]||{}).name||"";pwMode="enter";pwError=""}
  renderSelectCompany(true)};
 window.__selCoHover=function(name){
  if(selName===name)return;selName=name;ensureSelection();
  document.querySelectorAll(".selco-row").forEach(el=>
-  el.classList.toggle("sel",el.dataset.company===name))};
+  el.classList.toggle("sel",el.dataset.company===name));
+ pwSelectChanged()};
+window.__selCoPick=function(name){
+ selName=name;ensureSelection();
+ document.querySelectorAll(".selco-row").forEach(el=>
+  el.classList.toggle("sel",el.dataset.company===name));
+ pwSelectChanged();
+ setTimeout(()=>{const i=document.getElementById("selCoPw");
+  if(i)i.focus()},60)};
 function showOpening(name,retry){
  view="selectcompany";document.body.classList.add("sap-select-company");
  $("main").innerHTML=`<div class="selco"><div class="selco-card" style="grid-template-columns:1fr">
@@ -16105,10 +16323,35 @@ function showOpening(name,retry){
    <h2>${retry?"Loading is taking longer":"Opening "+esc(displayName(name))}</h2>
    <p>${retry?"Your accounts are safe. Please wait, or press Retry.":"Loading accounts safely…"}</p>
    <div class="selco-wave"></div>
-   ${retry?`<button type="button" class="selco-retry" onclick="__selCoOpen('${esc(name).replace(/'/g,"\\'")}',true)">Retry</button>
+   ${retry?`<button type="button" class="selco-retry" onclick="__selCoRetry('${esc(name).replace(/'/g,"\\'")}')">Retry</button>
    <p><button type="button" class="selco-actions" style="margin:0" onclick="companyModal()">Back to Select Company</button></p>`:""}
   </section></div></div>`}
 window.__selCoOpen=async function(name,retry){
+ const target=name||selName;if(!target||pwBusy)return;
+ if(!retry&&!pwUnlocked.has(target)){
+  selName=target;ensureSelection();
+  const typedFirst=(document.getElementById("selCoPw")||{}).value||"";
+  const st=await pwEnsure(target,true);
+  if(!st||st.status!=="set"){
+   pwMode="setup";pwError="";updatePwPanel();
+   setTimeout(()=>{const i=document.getElementById("pwAdminPass");if(i)i.focus()},50);
+   return}
+  const input=document.getElementById("selCoPw");
+  const typed=(input?input.value:"")||typedFirst;
+  if(!typed){pwError="Please enter the company password.";
+   updatePwPanel();const i=document.getElementById("selCoPw");if(i)i.focus();return}
+  pwBusy=true;pwError="";updatePwPanel();
+  try{
+   const ok=await pwVerify(typed,st.record);
+   pwBusy=false;
+   if(!ok){pwError="Wrong company password. Gateway will not open.";
+    updatePwPanel();const i=document.getElementById("selCoPw");
+    if(i){i.value="";i.focus()}return}
+  }catch(e){pwBusy=false;pwError=e.message||String(e);updatePwPanel();return}
+  pwUnlocked.add(target);pwError="";
+ }
+ return openCompanyNow(target,retry)};
+async function openCompanyNow(name,retry){
  if(selOpening&&!retry)return;
  const target=name||selName;if(!target)return;
  selName=target;ensureSelection();selOpening=true;explicitOpen60=target;showOpening(target,false);
@@ -16136,13 +16379,14 @@ window.__selCoOpen=async function(name,retry){
   if(view==="selectcompany")showOpening(target,true);
  }finally{selOpening=false}
 };
+window.__selCoRetry=function(name){pwUnlocked.add(name);openCompanyNow(name,true)};
 const _loadCompany60=loadCompany;
 loadCompany=async function(){
  const target=company;
  if(view==="selectcompany"&&explicitOpen60===target)allowGateway60=true;
  try{await _loadCompany60()}finally{allowGateway60=false}
  if(company===target){
-  loadedFor=target;companyOpen=true;
+  loadedFor=target;companyOpen=true;pwUnlocked.add(target);
   try{const last=lastEntryDate();lastCache[target]=last;
    if(last)localStorage.setItem("sap-last-entry::"+target,last)}catch(e){}
   document.body.classList.remove("sap-select-company");
@@ -16180,6 +16424,7 @@ companyModal=function(){
    if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany(false)}).catch(()=>{})}catch(e){}
 };
 shutCompany=function(){
+ pwUnlocked.delete(company);
  companyOpen=false;loadedFor="";
  try{localStorage.setItem("sap-company-open","0")}catch(e){}
  vf=null;closeModal();selBoot=true;selName=company;
@@ -16201,10 +16446,17 @@ document.addEventListener("keydown",function(e){
   selName=list[i].name;ensureSelection();
   document.querySelectorAll(".selco-row").forEach(el=>{
    const on=el.dataset.company===selName;
-   el.classList.toggle("sel",on);
-   if(on&&el.scrollIntoView)el.scrollIntoView({block:"nearest"})});
+   el.classList.toggle("sel",on)});
+  pwSelectChanged();
   return}
  if(e.key==="Enter"){
+  const ae=document.activeElement;
+  if(ae&&ae.id==="selCoSearch"){
+   e.preventDefault();e.stopImmediatePropagation();
+   const i=document.getElementById("selCoPw");
+   if(i){i.focus();return}
+   if(selName)window.__selCoOpen(selName);return}
+  if(ae&&/^(pwAdminEmail|pwAdminPass|pwNew1|pwNew2)$/.test(ae.id||""))return;
   e.preventDefault();e.stopImmediatePropagation();
   if(selName)window.__selCoOpen(selName);return}
  if(e.key==="Escape"){
@@ -16214,7 +16466,7 @@ document.addEventListener("keydown",function(e){
   else quitDialog();
  }
 },true);
-window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,
+window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,pick:window.__selCoPick,pwEnsure,pwVerify,pwMakeRecord,pwCache,pwUnlocked,
  state:()=>({view,selName,selQuery,selBoot,loadedFor,companyOpen})};
 /* Boot: blank safe state only; no previous-company hisab is loaded
    until Afia selects a company. Page sits behind the 2s white-box
