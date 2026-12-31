@@ -4377,7 +4377,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.53";
+const APP_VERSION="2.12.54";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4541,9 +4541,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Multi-ledger Purchase Alteration total fixed",
- "Each Purchase ledger keeps its exact name and items",
- "Party, ledger, item, quantity and rate editable"];
+ "Exact ledger name stays in Alteration",
+ "Live Demo and Accessories ledgers never auto-change",
+ "Manual ledger edit stays after party or item edit"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -15349,7 +15349,7 @@ syncAccept=async function(){
 </script>
 
 <script>
-/* ===== v2.12.53 Multi-ledger Purchase/Sales Alteration (Afia 31 Dec,
+/* ===== v2.12.53/54 Exact-ledger Purchase/Sales Alteration (Afia 31 Dec,
    demo approved): No.1624 Cr Sheba Brand Shop _vivo 12,269 with
    Dr Purchase Vivo Accessories 9,750 + Dr Purchase Live Demo
    Riro(Vivo Accessories) 2,519 opened in Alteration as
@@ -15358,8 +15358,11 @@ syncAccept=async function(){
    amount is the whole item subtotal, put the second brand ledger
    in addLines (added on top of the subtotal), and the brand auto
    logic renamed the exact ledger from the party suffix.
-   Fix: when a posted item voucher has 2+ brand ledgers on the
-   account side, keep every exact ledger (vf.accLines), assign
+   v2.12.54: No.1623 single Dr Purchase Live Demo Samsung also
+   opened as Purchase Samsung and manual edit reverted, because
+   the v2.12.53 guard only ran for 2+ ledgers. Fix: when a posted
+   item voucher has 1+ brand ledgers on the account side, keep
+   every exact ledger (vf.accLines), assign
    each item to its ledger, derive each ledger amount from its
    own items, and never let brand auto logic rename them.
    Party/ledger/item/qty/rate stay editable; total is the item
@@ -15408,7 +15411,7 @@ function assignItems53(){
   if(ix>=0)sums[ix]+=itemAmt53(i)}}
 function setupMulti53(v){
  const acc=accEntries53(v);
- if(acc.length<2)return false;
+ if(acc.length<1)return false;
  vf.multiAcc=true;
  vf.accLines=acc.map(e=>({ledger:e.ledger,amount:Math.abs(e.amount)}));
  vf.accountLedger=vf.accLines[0].ledger;
@@ -15496,6 +15499,18 @@ vfBuildEntries=function(){
 /* Brand auto logic must never rename exact multi ledgers */
 const _setPick53=vfSetPick;
 vfSetPick=function(target,value){
+ /* typed-but-uncommitted manual ledger names must survive a
+    party/item pick (auto logic would overwrite them) */
+ if(isInv53()&&vf.multiAcc&&vf.accLines&&vf.accLines.length
+    &&target!=="accountLedger"){
+  const el0=document.querySelector('[data-target="accountLedger"]');
+  if(el0&&el0.value.trim())vf.accLines[0].ledger=el0.value.trim();
+  (vf.addLines||[]).forEach((a,ix)=>{
+   if(!a._acc)return;
+   const ae=document.querySelector(`[data-target="add-${ix}"]`);
+   const j=(vf.addLines||[]).filter(x=>x._acc).indexOf(a);
+   if(ae&&ae.value.trim()&&vf.accLines[j+1])
+    vf.accLines[j+1].ledger=ae.value.trim()})}
  const out=_setPick53(target,value);
  if(isInv53()&&vf.multiAcc&&vf.accLines&&vf.accLines.length){
   if(target==="accountLedger"&&(value||"").trim())
@@ -15562,14 +15577,39 @@ function fixDom53(){
  otherAddRows.forEach(tr=>{if(tr&&!used.has(tr)){ordered.push(tr);used.add(tr)}});
  [...tbody.children].forEach(tr=>{if(!used.has(tr))ordered.push(tr)});
  ordered.forEach(tr=>tbody.appendChild(tr))}
+function autoWant53(){
+ const brands=["vivo accessories","honor accessories","one plus","e money",
+  "oppo","vivo","nokia","samsung","sam","zte","xtra","realme","honor","htc",
+  "accessories","infinix","xiaomi","tecno","techno","nothing","asus",
+  "iphone","apple","huawei","lenovo","motorola","tcl","coolpad","dizo",
+  "softalogy"];
+ const find=text=>{
+  const t=" "+String(text||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
+  for(const b of brands)if(t.includes(" "+b+" "))
+   return b==="e money"?"E-Money":b;
+  return ""};
+ let b=find(vf.party);
+ if(!b)for(const i of vf.items||[])if(i.item){b=find(i.item);if(b)break}
+ if(!b||typeof brandLedgerName!=="function")return "";
+ return brandLedgerName(b,saleSide53()?"Sales":"Purchase")}
 const _render53=renderVoucherForm;
 renderVoucherForm=function(){
  /* old wrong draft Continue: repair from posted entries, keep the
-    draft's party/items/narration; posted hisab untouched */
+    draft's party/items/narration; posted hisab untouched. A draft
+    ledger that is not the auto-brand name was a deliberate manual
+    edit, so keep it; the auto-renamed name repairs to posted. */
  if(vf&&vf.id&&isInv53()&&!vf.multiAcc
     &&typeof findVoucher==="function"){
   const v=findVoucher(vf.id);
-  if(v&&accEntries53(v).length>=2)setupMulti53(v)}
+  if(v&&accEntries53(v).length>=1){
+   const draftLedger=(vf.accountLedger||"").trim();
+   const want=autoWant53();
+   setupMulti53(v);
+   if(draftLedger&&draftLedger!==want&&S.ledgers[draftLedger]
+      &&isBrand53(draftLedger)){
+    vf.accLines[0].ledger=draftLedger;
+    vf.accountLedger=draftLedger;
+    assignItems53()}}}
  _render53();
  try{fixDom53()}catch(e){}};
 const _form53=voucherForm;
