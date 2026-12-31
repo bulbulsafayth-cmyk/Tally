@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.66";
+const APP_VERSION="2.12.67";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "New browser asks Admin Login before password check",
- "Existing company password is never overwritten",
- "Offline password check shows Retry, not Set Password"];
+ "Mobile screens now fit the full phone width",
+ "Large touch buttons and bottom navigation added",
+ "Amounts stay visible without side scrolling"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16578,3 +16578,90 @@ try{
 })();
 </script>
 
+<script>
+/* v2.12.67 mobile fit (Afia approved premium demo): phone-only layout,
+   desktop/hisab/sync/password unchanged. */
+(function(){
+ const st=document.createElement("style");st.id="sapMobileFit67";st.textContent=`
+ #sapMobileNav{display:none}
+ @media(max-width:900px){
+  html,body{width:100%;max-width:100%;overflow-x:hidden!important}
+  body{font-size:15px;padding-bottom:78px}
+  *,*::before,*::after{box-sizing:border-box}
+  .top{padding:8px 10px!important;gap:8px!important}
+  .logo .l1{font-size:19px!important}.logo .l2{font-size:14px!important}
+  .findbar{width:100%!important;max-width:100%!important}
+  .findbar input,.inp,input,select,textarea{font-size:16px!important;min-height:44px;max-width:100%}
+  .topmenu{display:flex;flex-wrap:wrap!important;gap:6px!important;font-size:14px!important}
+  .topmenu button,.btn,.btn2,button{min-height:44px}
+  .gwstrip{display:flex;flex-wrap:wrap;gap:6px;padding:7px 10px!important}
+  .gwstrip .stripco{display:none!important}
+  .wrap{display:block!important;min-height:0!important}
+  main{width:100%;max-width:100%;padding:10px 10px 24px!important;overflow-x:hidden}
+  .side,.vch-side,.dbprime-rail,.prime-side{display:none!important}
+  .gwlayout{display:block!important;min-height:0!important;padding:0!important}
+  .gwleft{padding:16px 14px!important;border-right:0!important}
+  .gwpanel{width:calc(100% - 20px)!important;max-width:none!important;margin:12px auto!important;border-radius:18px;overflow:hidden}
+  .gwpanel .gwbody{padding:14px!important}
+  .gwitem{min-height:48px;display:flex;align-items:center;font-size:16px!important;padding:10px 12px!important}
+  .card{width:100%;max-width:100%;padding:13px!important;border-radius:16px;margin-bottom:12px}
+  .row,.filterbar,.dbprime-tools{display:flex;flex-wrap:wrap!important;gap:8px!important}
+  .row>* ,.filterbar>*{min-width:0!important}
+  .tblwrap{width:100%;max-width:100%;overflow-x:hidden!important;overflow-y:auto;border-radius:14px}
+  table{width:100%!important;max-width:100%;table-layout:fixed;font-size:13px!important}
+  th,td{padding:8px 5px!important;overflow-wrap:anywhere;vertical-align:top}
+  th.r,td.r{text-align:right;white-space:nowrap;font-size:12.5px!important;overflow-wrap:normal}
+  .dbprime{display:block!important;margin:8px 0 0!important;width:100%;border-radius:16px}
+  .vch-wrap{display:block!important;min-height:0!important}
+  .vch-main,.vch-body{width:100%;max-width:100%;overflow-x:hidden}
+  .vch-body{padding:10px!important}
+  .demo-tbl .vf-pick,.demo-amt,.demo-derived{width:auto!important;max-width:100%!important}
+  .vch-total{width:100%!important}
+  .selpanel{left:8px!important;right:8px!important;width:auto!important;max-width:calc(100vw - 16px)}
+  .modal,.modalbox,[role="dialog"]{max-width:calc(100vw - 20px)!important}
+  .bottombar{display:none!important}
+  #sapMobileNav{display:grid;position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:9990;
+   grid-template-columns:repeat(5,1fr);gap:4px;padding:6px;background:rgba(10,47,79,.97);border:1px solid rgba(255,255,255,.22);
+   border-radius:20px;box-shadow:0 12px 34px rgba(10,46,68,.35)}
+  #sapMobileNav button{border:0;border-radius:14px;background:transparent;color:#dceef8;font-size:12px;font-weight:700;
+   min-height:52px;padding:5px 2px;line-height:1.15}
+  #sapMobileNav button b{display:block;font-size:19px;line-height:1.1}
+  #sapMobileNav button.on{background:#f6c453;color:#0a2e4f}
+  body.sap-select-company{padding-bottom:0}
+  body.sap-select-company #sapMobileNav{display:none!important}
+ }
+ @media print{#sapMobileNav{display:none!important}body{padding-bottom:0!important}}`;
+ document.head.appendChild(st);
+ const nav=document.createElement("nav");nav.id="sapMobileNav";nav.className="noprint";
+ nav.setAttribute("aria-label","Mobile navigation");
+ nav.innerHTML=
+  '<button type="button" data-mnav="back"><b>&larr;</b>Back</button>'+
+  '<button type="button" data-mnav="gateway"><b>&#8962;</b>Home</button>'+
+  '<button type="button" data-mnav="daybook"><b>&#9776;</b>Day Book</button>'+
+  '<button type="button" data-mnav="voucher"><b>+</b>Voucher</button>'+
+  '<button type="button" data-mnav="trial"><b>&#8801;</b>Reports</button>';
+ document.body.appendChild(nav);
+ function sync(){
+  const hide=document.body.classList.contains("sap-select-company")||
+   !!document.getElementById("seawaveSplash")||!!document.getElementById("updPrompt");
+  nav.style.visibility=hide?"hidden":"visible";
+  nav.querySelectorAll("button").forEach(b=>{
+   const k=b.dataset.mnav;
+   b.classList.toggle("on",k===view||(k==="trial"&&["trial","pl","bs","stock","report"].includes(view)));
+  });
+ }
+ nav.addEventListener("click",e=>{
+  const b=e.target.closest("button[data-mnav]");if(!b)return;
+  const k=b.dataset.mnav;
+  if(k==="back"){
+   if(document.getElementById("modal")&&document.getElementById("modal").innerHTML)closeModal();
+   else if(view==="voucher"&&typeof vfQuit==="function")vfQuit();
+   else go("gateway");
+  }else if(k==="voucher"){if(typeof openVoucherDirect==="function")openVoucherDirect()}
+  else go(k);
+  setTimeout(sync,60);
+ });
+ setInterval(sync,600);sync();
+ window.__sapMobileFit={nav,sync};
+})();
+</script>
