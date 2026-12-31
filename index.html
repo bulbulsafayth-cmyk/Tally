@@ -4377,7 +4377,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.51";
+const APP_VERSION="2.12.52";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4541,9 +4541,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Exact Tally ledger names in Day-End Fetch",
- "Nokia item names matched to Masters",
- "Brothers & Mobile Shop Oppo ledger on Accept"];
+ "Alt+C Stock and Ledger Creation typing fixed",
+ "Accept returns to the same voucher entry",
+ "Voucher shortcut and date text bigger"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -6099,8 +6099,8 @@ vfQuit=function(){if(cbReturn){
    No extra buttons or shortcut hints on the entry screen. */
 (function(){
 const st=document.createElement('style');st.textContent=`
-.vch-wrap{grid-template-columns:minmax(0,1fr) 190px;min-height:calc(100vh - 96px)}
-.vch-wrap:has(.selpanel.open){grid-template-columns:minmax(0,1fr) 290px 190px}
+.vch-wrap{grid-template-columns:minmax(0,1fr) 215px;min-height:calc(100vh - 96px)}
+.vch-wrap:has(.selpanel.open){grid-template-columns:minmax(0,1fr) 290px 215px}
 .vch-main{display:flex;flex-direction:column;position:relative}
 .vch-typeline{display:flex;align-items:flex-start;gap:8px;padding:4px 10px 0}
 .vch-typebar{width:230px;margin-left:-10px;padding:2px 0;text-align:center}
@@ -7824,11 +7824,18 @@ const _render20=renderVoucherForm;
 renderVoucherForm=function(){_render20();if(!vf)return;
  document.querySelectorAll(".vch-nono input,.vch-datebox input")
   .forEach(el=>{el.tabIndex=-1})};
+/* v2.12.52 Alt+C cursor fix (Afia 31 Dec): a creation modal (Stock
+   Item / Ledger) sits over the voucher; never steal its cursor back
+   to the voucher Party field while typing in the modal. */
+function modalOpen20(){const m=document.getElementById("modal");
+ return !!(m&&m.innerHTML)||!!document.getElementById("whatsNewCard")
+  ||!!document.getElementById("updPrompt")}
 const _form20=voucherForm;
 voucherForm=function(type,id){_form20(type,id);if(!vf)return;
  const mine=vf;
  [0,60,180,450].forEach(ms=>setTimeout(()=>{
   if(vf!==mine||view!=="voucher")return;
+  if(modalOpen20())return; /* creation modal owns the cursor */
   const a=document.activeElement;
   const inBody=a&&a.closest&&a.closest(".vch-body,.vch-datebox");
   if(inBody)return; /* user already in an entry field, do not steal */
@@ -7838,9 +7845,11 @@ voucherForm=function(type,id){_form20(type,id);if(!vf)return;
 document.addEventListener("keydown",e=>{
  if(view!=="voucher"||!vf||e.ctrlKey||e.metaKey||e.altKey)return;
  if(!e.key||e.key.length!==1)return;
+ if(modalOpen20())return; /* Alt+C creation modal: typing stays there */
  const a=document.activeElement;
- if(a&&a.closest&&a.closest(".vch-body,.vch-datebox"))return;
- if(a&&(a.tagName==="TEXTAREA"||a.tagName==="SELECT"))return;
+ if(a&&a.closest&&a.closest(".vch-body,.vch-datebox,#modal"))return;
+ if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"
+   ||a.isContentEditable))return;
  focusFirst()},true);
 })();
 </script>
@@ -8949,7 +8958,7 @@ const st=document.createElement('style');st.textContent=`
 .gwstrip .x{flex:none}
 @media(max-width:1150px){.gwstrip{font-size:12.5px;gap:9px}.gwstrip .stripco{letter-spacing:0}}
 @media(max-width:900px){.gwstrip .stripco{display:none}}
-.vch-wrap{grid-template-columns:minmax(0,1fr) 190px!important;min-height:calc(100vh - 112px)!important}
+.vch-wrap{grid-template-columns:minmax(0,1fr) 215px!important;min-height:calc(100vh - 112px)!important}
 .vch-main[class*="bg-"]{background:#e8f1f8!important}
 .vch-typeline{padding:6px 12px 2px!important;align-items:center}
 .vch-typebar{width:132px!important;margin-left:0!important;background:#2f6fb2!important;color:#fff!important;font-weight:700;padding:3px 0!important}
@@ -13297,7 +13306,8 @@ const st=document.createElement("style");st.textContent=`
 .vch-body .inp{padding:1px 5px!important;font-size:12px;min-height:0!important}
 .vch-typeline{padding:3px 12px 1px!important;gap:8px!important;font-size:12px}
 .vch-typebar{width:190px!important;padding:1px 0!important;font-size:11.5px!important}
-.vch-datebox{font-size:11.5px!important;line-height:1.2!important}
+.vch-datebox{font-size:13.5px!important;line-height:1.25!important}
+.vch-datebox input{font-size:13.5px!important;width:108px!important}
 .curbal{font-size:11px!important}
 .vch-tbl,.demo-tbl{margin-top:5px!important;font-size:12px}
 .vch-tbl th,.demo-tbl th{padding:2px 6px!important;font-size:11.5px!important}
@@ -13309,7 +13319,7 @@ const st=document.createElement("style");st.textContent=`
 .vch-narr{font-size:12px}
 .vch-narr textarea{height:24px!important;font-size:12px;padding:1px 5px}
 .vch-total{font-size:12.5px!important;padding:2px 8px!important}
-.vch-side .fbtn{padding:4px 8px!important;font-size:11.5px!important}
+.vch-side .fbtn{padding:5px 9px!important;font-size:13.5px!important;line-height:1.35!important}
 .bottombar{font-size:11.5px!important;padding:1px 8px!important}
 .bottombar .cell{padding:2px 4px!important}
 @media print{.vch-side,.bottombar,.selpanel{display:none!important}.vch-wrap{height:auto}.vch-main{overflow:visible}}
