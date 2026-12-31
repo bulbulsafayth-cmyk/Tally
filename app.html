@@ -3397,7 +3397,7 @@ let bankStage=null,bankStageMsg="";
    choose one bank + From-To; only that range is shown/matched and old
    pending stays hidden. Accept only adds Cleared ticks. */
 let bankRecBank="",bankRecFrom="",bankRecTo="";
-function bankRecRange(){if(!bankRecFrom)bankRecFrom=(period.from<="2026-12-28"&&period.to>="2026-12-28")?"2026-12-28":period.from;
+function bankRecRange(){if(!bankRecFrom)bankRecFrom=(period.from<="2026-12-30"&&period.to>="2026-12-30")?"2026-12-30":period.from;
  if(!bankRecTo){const t=today();bankRecTo=(t>=period.from&&t<=period.to)?t:period.to}
  if(bankRecTo<bankRecFrom)bankRecTo=bankRecFrom;
  return{from:bankRecFrom,to:bankRecTo}}
@@ -3408,7 +3408,7 @@ function bankRecSetDate(which,v){if(!v)return;if(which==="from")bankRecFrom=v;el
  else bankStageMsg="";
  bankStage=null;go("bankrec")}
 function bankRecVoucherAmount(v,bank){return v.entries.filter(e=>e.ledger===bank).reduce((sum,e)=>sum-e.amount,0)}
-function bankRecOldPending(bank){return S.vouchers.filter(v=>v.date<="2026-12-27"&&!v.cleared&&
+function bankRecOldPending(bank){return S.vouchers.filter(v=>v.date<="2026-12-29"&&!v.cleared&&
  v.entries.some(e=>e.ledger===bank))}
 function bankRecHiddenPending(bank){const r=bankRecRange();return S.vouchers.filter(v=>v.date<r.from&&!v.cleared&&
  v.entries.some(e=>e.ledger===bank)).length}
@@ -3661,8 +3661,8 @@ function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBala
   <span class="row"><button class="btn2" onclick="cancelBankStage()">Cancel&nbsp; Esc</button>
   <button class="btn" style="background:#159947" ${bankStage.duplicateFile||!stageLines.length?"disabled":""} onclick="acceptBankStage()">✓ Accept&nbsp; Enter</button></span></div>`:""}
  <div class="card mt" style="display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;background:#eef6ff">
-  <div><h2 style="margin:0;color:#073763">Old entries up to 27-Dec-2026</h2>
-  <p class="muted" style="margin:6px 0 0">Already reconciled in Tally? Mark ${oldPending.length} ${esc(selectedBank)} entr${oldPending.length===1?"y":"ies"} Cleared once, with backup + confirm. Then start fresh from 28 Dec. Voucher amounts will not change.</p></div>
+  <div><h2 style="margin:0;color:#073763">Old entries up to 29-Dec-2026</h2>
+  <p class="muted" style="margin:6px 0 0">Already reconciled in Tally? Mark ${oldPending.length} ${esc(selectedBank)} entr${oldPending.length===1?"y":"ies"} Cleared once, with backup + confirm. Then start fresh from 30 Dec. Voucher amounts will not change.</p></div>
   <button class="btn2" ${oldPending.length?"":"disabled"} onclick="confirmMarkOldBankCleared()">Mark Cleared</button>
  </div>
  <div class="card mt"><h2>Unmatched Book Entries (${unmatchedV.length})</h2>
@@ -3769,7 +3769,7 @@ function confirmMarkOldBankCleared(){if(onlineViewBlock())return;const bank=bank
  if(!bank||!old.length)return;
  pendingOldBankClear57={bank,ids:old.map(v=>v.id)};
  openModal(`<div data-old-bank-clear57="1"><h2>Mark old entries Cleared?</h2>
- <p><b>${esc(bank)}</b><br>${old.length} entr${old.length===1?"y":"ies"} up to 27-Dec-2026 will get a Cleared tick.</p>
+ <p><b>${esc(bank)}</b><br>${old.length} entr${old.length===1?"y":"ies"} up to 29-Dec-2026 will get a Cleared tick.</p>
  <p>A backup will download first. Voucher amounts and hisab will not change.</p>
  <p class="row mt"><button id="oldBankClearNo" class="btn2" onclick="pendingOldBankClear57=null;closeModal()">No</button>
  <button class="btn" onclick="markOldBankCleared()">Yes, Mark Cleared</button></p></div>`);
@@ -3777,9 +3777,9 @@ function confirmMarkOldBankCleared(){if(onlineViewBlock())return;const bank=bank
 function markOldBankCleared(){if(onlineViewBlock()||!pendingOldBankClear57)return;
  const p=pendingOldBankClear57;pendingOldBankClear57=null;closeModal();
  backupJSON();
- let n=0;for(const v of S.vouchers){if(p.ids.includes(v.id)&&v.date<="2026-12-27"&&!v.cleared&&
+ let n=0;for(const v of S.vouchers){if(p.ids.includes(v.id)&&v.date<="2026-12-29"&&!v.cleared&&
   v.entries.some(e=>e.ledger===p.bank)){v.cleared=true;n++}}
- audit("Bank Old Entries Mark Cleared",p.bank+" • up to 27-Dec-2026 • "+n+" entries • backup downloaded first");
+ audit("Bank Old Entries Mark Cleared",p.bank+" • up to 29-Dec-2026 • "+n+" entries • backup downloaded first");
  bankStageMsg=n+" old "+p.bank+" entries marked Cleared. Amounts unchanged.";
  save();go("bankrec");setTimeout(()=>toast(n+" old entries marked Cleared."),100)}
 document.addEventListener("keydown",function(e){if(e.key!=="Escape"||!pendingOldBankClear57)return;
@@ -4566,7 +4566,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.57";
+const APP_VERSION="2.12.58";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
