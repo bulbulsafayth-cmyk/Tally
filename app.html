@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.67";
+const APP_VERSION="2.12.68";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Mobile screens now fit the full phone width",
- "Large touch buttons and bottom navigation added",
- "Amounts stay visible without side scrolling"];
+ "Trial Balance Debit and Credit now fit on mobile",
+ "Grand Total amounts stay fully visible",
+ "Day Book and reports fit without side scrolling"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16663,5 +16663,62 @@ try{
  });
  setInterval(sync,600);sync();
  window.__sapMobileFit={nav,sync};
+})();
+</script>
+
+<script>
+/* v2.12.68 mobile Trial Balance fit: phone-only. The desktop ERP
+   header (320px box) and 180px amount cells pushed Credit off-screen;
+   force the three report columns into the phone width. Desktop,
+   hisab, sync and password are unchanged. */
+(function(){
+ const st=document.createElement("style");st.id="sapMobileTrial68";st.textContent=`
+ @media(max-width:900px){
+  main{padding:8px 8px 24px!important}
+  .prime-wrap{display:block!important;width:100%;max-width:100%;overflow:hidden}
+  .prime-main{width:100%!important;max-width:100%;min-width:0!important}
+  .erp{width:100%;max-width:100%;min-height:0!important;overflow:hidden;border-radius:12px}
+  .erp-strip{font-size:12px!important;gap:6px}
+  .erp-strip .co{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .erp-strip .ctrl{display:none!important}
+  .erp-head{display:grid!important;grid-template-columns:34% 66%;min-height:0!important;width:100%}
+  .erp-part{padding:12px 6px!important;font-size:12px!important;letter-spacing:1px!important;overflow-wrap:anywhere}
+  .erp-box{min-width:0!important;width:100%;max-width:100%}
+  .erp-box .bn{font-size:12px;overflow-wrap:anywhere}
+  .erp-box .bp{font-size:11px;overflow-wrap:anywhere}
+  .erp-box .bc,.erp-box .bd{font-size:12px!important}
+  .prime-tbl,.cb-tbl{width:100%!important;max-width:100%;table-layout:fixed!important}
+  .prime-tbl td,.cb-tbl td{padding:7px 4px!important;font-size:12px!important;overflow-wrap:anywhere}
+  .prime-tbl td:nth-child(1),.cb-tbl td:nth-child(1){width:34%!important}
+  .prime-tbl td:nth-child(2),.prime-tbl td:nth-child(3),
+  .cb-tbl td:nth-child(2),.cb-tbl td:nth-child(3){width:33%!important}
+  .cb-tbl tr:has(>td:nth-child(4)) td:nth-child(1){width:28%!important}
+  .cb-tbl tr:has(>td:nth-child(4)) td:nth-child(n+2){width:24%!important}
+  .prime-tbl td.r,.cb-tbl td.r{font-size:11.5px!important;letter-spacing:-.2px;white-space:nowrap}
+  .erp-grand{display:grid!important;grid-template-columns:34% 33% 33%;width:100%;padding:6px 4px!important;font-size:11.5px!important}
+  .erp-grand:has(>.ga:nth-child(4)){grid-template-columns:28% 24% 24% 24%}
+  .erp-grand .gl{letter-spacing:0!important;min-width:0}
+  .erp-grand .ga{width:auto!important;min-width:0;letter-spacing:-.2px;white-space:nowrap}
+  .prime-bottom{flex-wrap:wrap;gap:6px 10px!important;font-size:11px!important}
+  .dbprime,.dbprime-main,.dbprime-scroll{width:100%;max-width:100%;min-width:0;overflow-x:hidden!important}
+  .dbprime table{table-layout:fixed!important;width:100%!important}
+  .dbprime th,.dbprime td{padding:7px 3px!important;font-size:10.5px!important;overflow-wrap:anywhere}
+  .dbprime th:nth-child(1),.dbprime td:nth-child(1){width:17%!important}
+  .dbprime th:nth-child(2),.dbprime td:nth-child(2){width:25%!important}
+  .dbprime th:nth-child(3),.dbprime td:nth-child(3){width:15%!important}
+  .dbprime th:nth-child(4),.dbprime td:nth-child(4){width:11%!important}
+  .dbprime th:nth-child(5),.dbprime td:nth-child(5),
+  .dbprime th:nth-child(6),.dbprime td:nth-child(6){width:16%!important}
+  .dbprime td.r,.dbprime th.r{font-size:10.5px!important;letter-spacing:-.3px}
+  .dbprime th.r{white-space:normal!important;line-height:1.1}
+  .dbprime-title,.dbprime-sub{padding-left:10px!important;padding-right:10px!important}
+  .dbprime-tools{width:100%;margin-left:0!important}
+  .dbprime-tools #dbQ{width:100%!important}
+  .gwleft,.gwpanel,.card,.vch-main,.vch-body{max-width:100%;min-width:0}
+  table td,table th{max-width:100%}
+  img,svg{max-width:100%}
+ }`;
+ document.head.appendChild(st);
+ window.__sapMobileTrial68=true;
 })();
 </script>
