@@ -3393,6 +3393,25 @@ function splitCSVLine(line){const out=[];let cur="",q=false;
   else if(c==='"')q=true;else if(c===","||c===";"||c==="\t"){out.push(cur.trim());cur=""}else cur+=c}
  out.push(cur.trim());return out}
 let bankStage=null,bankStageMsg="";
+/* v2.12.57 date-wise bank reconciliation (Afia approved demo 31 Dec):
+   choose one bank + From-To; only that range is shown/matched and old
+   pending stays hidden. Accept only adds Cleared ticks. */
+let bankRecBank="",bankRecFrom="",bankRecTo="";
+function bankRecRange(){if(!bankRecFrom)bankRecFrom=(period.from<="2026-12-28"&&period.to>="2026-12-28")?"2026-12-28":period.from;
+ if(!bankRecTo){const t=today();bankRecTo=(t>=period.from&&t<=period.to)?t:period.to}
+ if(bankRecTo<bankRecFrom)bankRecTo=bankRecFrom;
+ return{from:bankRecFrom,to:bankRecTo}}
+function bankRecInRange(date){const r=bankRecRange();return date>=r.from&&date<=r.to}
+function bankRecSetBank(v){bankRecBank=v;bankStage=null;bankStageMsg="";go("bankrec")}
+function bankRecSetDate(which,v){if(!v)return;if(which==="from")bankRecFrom=v;else bankRecTo=v;
+ const r=bankRecRange();if(r.from>r.to){bankStageMsg="From date must be before To date.";if(which==="from")bankRecTo=bankRecFrom;else bankRecFrom=bankRecTo}
+ else bankStageMsg="";
+ bankStage=null;go("bankrec")}
+function bankRecVoucherAmount(v,bank){return v.entries.filter(e=>e.ledger===bank).reduce((sum,e)=>sum-e.amount,0)}
+function bankRecOldPending(bank){return S.vouchers.filter(v=>v.date<="2026-12-27"&&!v.cleared&&
+ v.entries.some(e=>e.ledger===bank))}
+function bankRecHiddenPending(bank){const r=bankRecRange();return S.vouchers.filter(v=>v.date<r.from&&!v.cleared&&
+ v.entries.some(e=>e.ledger===bank)).length}
 function bankNum(v){if(typeof v==="number")return v;let t=String(v??"").trim();if(!t||t==="-")return 0;
  const neg=/^\(.*\)$/.test(t)||/\bdr\.?$/i.test(t)||/^-/.test(t);t=t.replace(/[(),]/g,"").replace(/\b(dr|cr)\.?$/i,"");
  const m=t.match(/\d+(?:\.\d+)?/);return m?(neg?-1:1)*parseFloat(m[0]):0}
@@ -3540,7 +3559,7 @@ async function parseBankPDF(buffer,bankLedger){const u=new Uint8Array(buffer);
 function bankMatchCandidates(line,reserved){const out=[];
  const used=new Set((S.bankLines||[]).filter(l=>l.status==="matched"&&l.matchedVoucherId&&l.id!==line.id).map(l=>l.matchedVoucherId));
  if(reserved)for(const id of reserved)used.add(id);
- for(const v of S.vouchers){if(v.cleared||used.has(v.id))continue;
+ for(const v of S.vouchers){if(v.cleared||used.has(v.id)||!bankRecInRange(v.date))continue;
   for(const e of v.entries){if(e.ledger!==line.bankLedger)continue;
    const vAmt=-e.amount;
    const diff=line.signKnown===false?Math.abs(Math.abs(vAmt)-Math.abs(line.amount)):Math.abs(vAmt-line.amount);
@@ -3558,16 +3577,20 @@ function bankStageAutoMatch(){if(!bankStage)return 0;const reserved=new Set();le
  return n}
 function bankDateLabel(d){const x=new Date(d+"T00:00:00");return isNaN(x)?d:x.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}
 function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBalances("0000-01-01",period.to);
- const lines=S.bankLines||[],existingMatched=lines.filter(l=>l.status==="matched"),existingUn=lines.filter(l=>l.status!=="matched");
+ const range=bankRecRange();if(!banks.includes(bankRecBank))bankRecBank=(bankStage&&banks.includes(bankStage.bank))?bankStage.bank:(banks[0]||"");
+ const selectedBank=bankRecBank;
+ const lines=(S.bankLines||[]).filter(l=>l.bankLedger===selectedBank&&bankRecInRange(l.date));
+ const existingMatched=lines.filter(l=>l.status==="matched"),existingUn=lines.filter(l=>l.status!=="matched");
+ const oldPending=bankRecOldPending(selectedBank),hiddenPending=bankRecHiddenPending(selectedBank);
  const stageLines=bankStage?bankStage.lines:[];
  const matchedStage=stageLines.filter(l=>l.matchedVoucherId&&l.includeMatch!==false);
  const reviewStage=stageLines.filter(l=>!l.matchedVoucherId||l.includeMatch===false);
  const dupStage=stageLines.filter(l=>l.duplicate);
  const shownMatched=bankStage?matchedStage:existingMatched.slice(-100).reverse();
  const shownUn=bankStage?reviewStage:existingUn;
- const unmatchedV=S.vouchers.filter(v=>v.date>=period.from&&v.date<=period.to&&!v.cleared&&
-  v.entries.some(e=>banks.includes(e.ledger))).sort((a,b)=>a.date<b.date?-1:1);
- const periodLabel=bankStage&&stageLines.length?bankDateLabel(stageLines.map(l=>l.date).sort()[0])+" – "+bankDateLabel(stageLines.map(l=>l.date).sort().slice(-1)[0]):bankDateLabel(period.from)+" – "+bankDateLabel(period.to);
+ const unmatchedV=S.vouchers.filter(v=>bankRecInRange(v.date)&&!v.cleared&&
+  v.entries.some(e=>e.ledger===selectedBank)).sort((a,b)=>a.date<b.date?-1:1);
+ const periodLabel=bankDateLabel(range.from)+" – "+bankDateLabel(range.to);
  const step=(n,t,sub,green)=>`<div style="flex:1;min-width:150px;background:#fff;border:1px solid #d7e2ec;border-radius:14px;padding:14px 16px;display:flex;gap:12px;align-items:center">
   <span style="width:38px;height:38px;border-radius:50%;background:${green?"#159947":"#075b9a"};color:#fff;display:grid;place-items:center;font-weight:800;font-size:18px">${n}</span>
   <span><b style="color:#073763;font-size:17px">${t}</b><br><span class="muted">${sub}</span></span></div>`;
@@ -3590,19 +3613,21 @@ function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBala
  <div style="display:flex;justify-content:space-between;gap:16px;align-items:start;flex-wrap:wrap">
   <div><div class="muted">Gateway of SeaWave Accounting</div>
   <h1 style="color:#073763;margin:4px 0">Bank Statement Auto Reconciliation</h1>
-  <p class="muted" style="margin-top:-6px">Upload the bank statement — matching entries are ticked Cleared automatically.</p></div>
-  <span style="border:2px solid #f2b705;background:#fff8df;color:#8a6100;border-radius:999px;padding:10px 28px;font-weight:800">SMART MATCH</span></div>
+  <p class="muted" style="margin-top:-6px">Choose bank and date, upload the statement, review matches, then Accept.</p></div>
+  <span style="border:2px solid #f2b705;background:#fff8df;color:#8a6100;border-radius:999px;padding:10px 28px;font-weight:800">DATE-WISE MATCH</span></div>
  <div style="display:flex;gap:14px;flex-wrap:wrap;margin:14px 0 18px">${step(1,"Upload Statement","Excel, PDF or CSV")}${step(2,"Auto Match","Date + Amount")}${step(3,"Review","Cleared ticks")}${step(4,"Accept","Save safely",true)}</div>
  ${bankStageMsg?`<div style="background:#fff3cd;border:1px solid #f2c94c;border-radius:12px;padding:12px 16px;margin-bottom:14px"><b>${esc(bankStageMsg)}</b></div>`:""}
  <div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(320px,1fr);gap:18px;align-items:start" class="bankrec-grid">
  <section class="card" style="border-radius:18px">
-  <h2 style="color:#073763">1&nbsp; Upload bank statement</h2>
-  <div style="display:grid;grid-template-columns:1.2fr 1fr auto;gap:14px;align-items:end" class="bankrec-upload">
-   <label>Bank account<select id="bankSel" class="inp">${banks.map(n=>`<option ${bankStage&&bankStage.bank===n?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
-   <label>Statement period<input class="inp" readonly value="${esc(periodLabel)}"></label>
-   <label style="background:#075b9a;color:#fff;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;text-align:center">⇪ Upload Excel / PDF
+  <h2 style="color:#073763">1&nbsp; Choose bank and date</h2>
+  <div style="display:grid;grid-template-columns:1.2fr .8fr .8fr auto;gap:14px;align-items:end" class="bankrec-upload">
+   <label>Bank account<select id="bankSel" class="inp" onchange="bankRecSetBank(this.value)">${banks.map(n=>`<option value="${esc(n)}" ${selectedBank===n?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
+   <label>From<input id="bankFrom" type="date" class="inp" value="${range.from}" onchange="bankRecSetDate('from',this.value)"></label>
+   <label>To<input id="bankTo" type="date" class="inp" value="${range.to}" onchange="bankRecSetDate('to',this.value)"></label>
+   <label style="background:#075b9a;color:#fff;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;text-align:center">Upload Statement
     <input type="file" id="bankFile" accept=".xlsx,.xls,.pdf,.csv,.txt" style="display:none" onchange="importBankStatement()"></label>
   </div>
+  <p class="muted" style="margin:8px 0 0">Only ${esc(periodLabel)} deposit / withdrawal will be checked. Old pending stays hidden. Excel, PDF or CSV.</p>
   <div class="row mt"><button class="btn2" onclick="autoMatchBank()">Auto Match</button>
    <button class="btn2" onclick="viewModule('cheques')">Cheque Register</button>
    <button class="btn2" onclick="depositSlip()">Deposit Slip</button>
@@ -3614,13 +3639,13 @@ function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBala
    <b>${bankStage.duplicateFile?"✕":"✓"} ${esc(bankStage.fileName)}</b><span>${stageLines.length} lines read${dupStage.length?" • "+dupStage.length+" duplicate blocked":""}</span></div>`:
    `<div class="muted" style="margin:16px 0">Bank balances: ${banks.map(n=>esc(n)+" ৳ "+fmt(-(bal[n]||0))).join(" &nbsp;•&nbsp; ")||"No bank ledger yet"}</div>`}
   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px" class="bankrec-stats">
-   ${[["Statement lines",bankStage?stageLines.length:lines.length,"#075b9a"],["Auto matched",bankStage?matchedStage.length:existingMatched.length,"#159947"],["Cleared ready",bankStage?matchedStage.length:existingMatched.length,"#159947"],["Need review",bankStage?reviewStage.length:existingUn.length,"#d32f2f"]]
+   ${[["Statement lines",bankStage?stageLines.length:lines.length,"#075b9a"],["Auto matched",bankStage?matchedStage.length:existingMatched.length,"#159947"],["Need review",bankStage?reviewStage.length:existingUn.length,"#d32f2f"],["Old pending (hidden)",hiddenPending,"#687786"]]
     .map(x=>`<div style="border:1px solid #d7e2ec;border-left:6px solid ${x[2]};border-radius:12px;padding:12px"><div class="muted">${x[0]}</div><div style="font-size:28px;font-weight:800;color:${x[2]}">${x[1]}</div></div>`).join("")}
   </div>
-  <h2 style="color:#073763;margin-top:24px">2&nbsp; Matched entries — Cleared ticked automatically</h2>
+  <h2 style="color:#073763;margin-top:24px">2&nbsp; Matched — Cleared tick ready</h2>
   ${shownMatched.length?`<div class="tblwrap"><table><tr><th>Cleared</th><th>Date</th><th>Type</th><th>Party</th><th class="r">Amount</th><th>Status</th></tr>${matchedRows}</table></div>
    <p class="muted">Showing ${Math.min(100,shownMatched.length)} of ${shownMatched.length} matched entries</p>`
-   :'<p class="muted">Upload a statement to see matched entries here.</p>'}
+   :'<p class="muted">Upload a statement to see matched entries here. Nothing is saved until you press Accept.</p>'}
  </section>
  <aside style="background:#fffaf0;border:1px solid #f0d48a;border-radius:18px;padding:18px">
   <h2 style="color:#073763;margin:0">⚠ ${shownUn.length} Unmatched — review only</h2>
@@ -3635,11 +3660,17 @@ function viewBankRec(){ensureSettings();const banks=bankLedgers(),bal=ledgerBala
   <span class="muted">Review the unmatched list, then accept. Matched entries become Cleared in one click.</span>
   <span class="row"><button class="btn2" onclick="cancelBankStage()">Cancel&nbsp; Esc</button>
   <button class="btn" style="background:#159947" ${bankStage.duplicateFile||!stageLines.length?"disabled":""} onclick="acceptBankStage()">✓ Accept&nbsp; Enter</button></span></div>`:""}
+ <div class="card mt" style="display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;background:#eef6ff">
+  <div><h2 style="margin:0;color:#073763">Old entries up to 27-Dec-2026</h2>
+  <p class="muted" style="margin:6px 0 0">Already reconciled in Tally? Mark ${oldPending.length} ${esc(selectedBank)} entr${oldPending.length===1?"y":"ies"} Cleared once, with backup + confirm. Then start fresh from 28 Dec. Voucher amounts will not change.</p></div>
+  <button class="btn2" ${oldPending.length?"":"disabled"} onclick="confirmMarkOldBankCleared()">Mark Cleared</button>
+ </div>
  <div class="card mt"><h2>Unmatched Book Entries (${unmatchedV.length})</h2>
+ <p class="muted">${esc(selectedBank)} • ${esc(periodLabel)} only. Old pending is hidden.</p>
  ${unmatchedV.length?`<div class="tblwrap"><table><tr><th>Cleared</th><th>Date</th><th>Type</th><th>Party</th><th class="r">Amount</th></tr>
  ${unmatchedV.slice(0,300).map(v=>`<tr><td><input type="checkbox" onchange="toggleCleared('${v.id}',this.checked)"></td>
  <td>${v.date}</td><td>${esc(v.type)}</td><td>${esc(v.party||"")}</td>
- <td class="r">${fmt(v.entries.filter(e=>banks.includes(e.ledger)).reduce((s,e)=>s-e.amount,0))}</td></tr>`).join("")}</table></div>`
+ <td class="r">${fmt(bankRecVoucherAmount(v,selectedBank))}</td></tr>`).join("")}</table></div>`
  :'<p class="muted">All bank entries in period are cleared.</p>'}</div>
  <style>@media(max-width:1000px){.bankrec-grid{grid-template-columns:1fr!important}.bankrec-upload{grid-template-columns:1fr!important}.bankrec-stats{grid-template-columns:repeat(2,1fr)!important}}</style>
  </div>`}
@@ -3654,6 +3685,8 @@ async function bankFileHash(buffer){try{const h=await crypto.subtle.digest("SHA-
  for(const x of u){a=Math.imul(a^x,16777619);b=Math.imul(b+x,2654435761)}
  return "fallback-"+u.length+"-"+(a>>>0).toString(16)+"-"+(b>>>0).toString(16)}}
 async function importBankStatement(){if(onlineViewBlock())return;markUsed("bankimport");const bank=$("bankSel").value;
+ bankRecBank=bank;bankRecFrom=$("bankFrom").value||bankRecFrom;bankRecTo=$("bankTo").value||bankRecTo;
+ if(bankRecFrom>bankRecTo)return alert("From date must be before To date.");
  if(!bank)return alert("Create/select a bank ledger first.");
  const f=$("bankFile").files[0],paste=$("bankPaste")?$("bankPaste").value.trim():"";
  try{let lines=[],fileName="Pasted statement rows",hash="";
@@ -3667,15 +3700,19 @@ async function importBankStatement(){if(onlineViewBlock())return;markUsed("banki
   else if(paste){lines=parseBankCSV(paste,bank);hash=await bankFileHash(new TextEncoder().encode(paste).buffer)}
   else return alert("Select an Excel, PDF or CSV statement file.");
   if(!lines.length)throw new Error("No statement lines found. Please check the Date, Debit/Credit or Amount columns.");
+  const allLineCount=lines.length;lines=lines.filter(l=>bankRecInRange(l.date));
+  const outsideLineCount=allLineCount-lines.length;
+  if(!lines.length)throw new Error("No statement lines found between "+bankDateLabel(bankRecFrom)+" and "+bankDateLabel(bankRecTo)+". Please check the From-To date.");
   const existingCounts={};for(const l of S.bankLines||[])existingCounts[bankLineKey(l)]=(existingCounts[bankLineKey(l)]||0)+1;
   const stagedCounts={};
   for(const l of lines){const k=bankLineKey(l);stagedCounts[k]=(stagedCounts[k]||0)+1;
    l.duplicate=stagedCounts[k]<=(existingCounts[k]||0)}
-  const duplicateFile=!!hash&&(S.bankImports||[]).some(x=>x.hash===hash&&x.bankLedger===bank);
-  bankStage={fileName,bank,lines,hash,duplicateFile};
+  const duplicateFile=!!hash&&(S.bankImports||[]).some(x=>x.hash===hash&&x.bankLedger===bank&&
+   (!x.from||!x.to||(x.from===bankRecFrom&&x.to===bankRecTo)));
+  bankStage={fileName,bank,from:bankRecFrom,to:bankRecTo,lines,hash,duplicateFile,outsideLineCount};
   const n=bankStageAutoMatch();
   bankStageMsg=duplicateFile?"Duplicate statement blocked — this exact file was already accepted for "+bank+".":
-   lines.length+" lines read. "+n+" auto matched. Review, then press Accept.";
+   lines.length+" lines in date range read. "+n+" auto matched."+(outsideLineCount?" "+outsideLineCount+" outside-date lines hidden.":"")+" Review, then press Accept.";
   go("bankrec")}
  catch(e){bankStage=null;bankStageMsg=e.message||String(e);go("bankrec")}}
 function acceptBankStage(){if(!bankStage||bankStage.duplicateFile)return;if(onlineViewBlock())return;
@@ -3687,13 +3724,13 @@ function acceptBankStage(){if(!bankStage||bankStage.duplicateFile)return;if(onli
   S.bankLines.push(saved);added++;
   if(isMatched){const v=findVoucher(l.matchedVoucherId);if(v)v.cleared=true;matched++}}
  S.bankImports=S.bankImports||[];
- if(bankStage.hash)S.bankImports.push({hash:bankStage.hash,fileName:bankStage.fileName,bankLedger:bankStage.bank,at:new Date().toISOString(),lines:added});
+ if(bankStage.hash)S.bankImports.push({hash:bankStage.hash,fileName:bankStage.fileName,bankLedger:bankStage.bank,from:bankStage.from,to:bankStage.to,at:new Date().toISOString(),lines:added});
  audit("Bank Statement Accept",bankStage.fileName+" • "+added+" lines • "+matched+" matched • "+duplicates+" duplicates blocked");
  bankStage=null;bankStageMsg="Accepted: "+matched+" entries Cleared. "+(added-matched)+" lines need review.";
  save();go("bankrec");setTimeout(()=>toast(matched+" entries Cleared."),100)}
 function autoMatchBank(){if(bankStage){const n=bankStageAutoMatch();bankStageMsg=n+" exact matches ready. Review, then press Accept.";go("bankrec");return}
  let n=0;const reserved=new Set();
- for(const l of S.bankLines){if(l.status==="matched")continue;
+ for(const l of S.bankLines){if(l.status==="matched"||l.bankLedger!==bankRecBank||!bankRecInRange(l.date))continue;
   const c=bankMatchCandidates(l,reserved).find(x=>x.kind==="exact");
   if(c){l.status="matched";l.matchedVoucherId=c.v.id;l.amount=c.amount;l.signKnown=true;c.v.cleared=true;reserved.add(c.v.id);n++}}
  audit("Bank Auto-Match",n+" exact matches");save();go("bankrec");setTimeout(()=>toast(n+" exact matches done."),100)}
@@ -3701,10 +3738,25 @@ function acceptBankMatch(lineId,voucherId){const l=S.bankLines.find(x=>x.id===li
  if(l&&v){l.status="matched";l.matchedVoucherId=voucherId;v.cleared=true;audit("Bank Match",l.date+" "+fmt(l.amount));save();go("bankrec")}}
 function createVoucherFromBank(lineId){const l=S.bankLines.find(x=>x.id===lineId);if(!l)return;
  openModal(`<h2>Create Voucher from Bank Line</h2><p>${l.date} • ${esc(l.desc)} • <b>৳ ${fmt(Math.abs(l.amount))}</b> ${l.amount>0?"(deposit)":"(withdrawal)"}</p>
- <label>Counter Ledger<select id="bankCounter" class="inp">${ledgerOptions("")}</select></label>
- <p class="row mt"><button class="btn" onclick="saveVoucherFromBank('${l.id}')">Create ${l.amount>0?"Receipt":"Payment"}</button>
+ <label>Counter Ledger<select id="bankCounter" class="inp"><option value="">Select ledger</option>${Object.keys(S.ledgers).filter(n=>n!==l.bankLedger).sort((a,b)=>a.localeCompare(b)).map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
+ <p class="muted">Bank charge / interest entry will be created only after confirm.</p>
+ <p class="row mt"><button class="btn" onclick="confirmVoucherFromBank('${l.id}')">Create ${l.amount>0?"Receipt":"Payment"}</button>
  <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-function saveVoucherFromBank(lineId){if(onlineViewBlock())return;const l=S.bankLines.find(x=>x.id===lineId),counter=$("bankCounter").value;
+let pendingBankCreate57=null;
+function confirmVoucherFromBank(lineId){const l=S.bankLines.find(x=>x.id===lineId),counter=$("bankCounter").value;
+ if(!l)return;if(!counter)return alert("Select counter ledger.");
+ pendingBankCreate57={lineId,counter};
+ openModal(`<div data-bank-create-confirm57="1"><h2>Create this ${l.amount>0?"Receipt":"Payment"}?</h2>
+ <p><b>${esc(counter)}</b><br>${bankDateLabel(l.date)} • ${esc(l.desc)}<br>Amount <b>${fmt(Math.abs(l.amount))}</b></p>
+ <p class="row mt"><button id="bankCreateNo" class="btn2" onclick="pendingBankCreate57=null;closeModal()">No</button>
+ <button class="btn" onclick="saveVoucherFromBank('${l.id}')">Yes, Create</button></p></div>`);
+ setTimeout(()=>{const no=document.getElementById("bankCreateNo");if(no)no.focus()},30)}
+document.addEventListener("keydown",function(e){if(e.key!=="Escape"||!pendingBankCreate57)return;
+ if(!document.querySelector("[data-bank-create-confirm57]"))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();pendingBankCreate57=null;closeModal()},true);
+function saveVoucherFromBank(lineId){if(onlineViewBlock())return;const l=S.bankLines.find(x=>x.id===lineId),
+ counter=(pendingBankCreate57&&pendingBankCreate57.lineId===lineId)?pendingBankCreate57.counter:($("bankCounter")?$("bankCounter").value:"");
+ pendingBankCreate57=null;
  if(!counter)return alert("Select counter ledger.");const amt=Math.abs(l.amount);
  const entries=l.amount>0?[{ledger:l.bankLedger,amount:-amt,bills:[]},{ledger:counter,amount:amt,bills:[]}]
   :[{ledger:counter,amount:-amt,bills:[]},{ledger:l.bankLedger,amount:amt,bills:[]}];
@@ -3712,6 +3764,27 @@ function saveVoucherFromBank(lineId){if(onlineViewBlock())return;const l=S.bankL
   party:counter,narration:l.desc,entries,inventory:[],cleared:true};
  S.vouchers.push(v);l.status="matched";l.matchedVoucherId=v.id;
  audit("Create Voucher from Bank",v.type+" "+fmt(amt));save();closeModal();go("bankrec");toast("Voucher created and matched.")}
+let pendingOldBankClear57=null;
+function confirmMarkOldBankCleared(){if(onlineViewBlock())return;const bank=bankRecBank,old=bankRecOldPending(bank);
+ if(!bank||!old.length)return;
+ pendingOldBankClear57={bank,ids:old.map(v=>v.id)};
+ openModal(`<div data-old-bank-clear57="1"><h2>Mark old entries Cleared?</h2>
+ <p><b>${esc(bank)}</b><br>${old.length} entr${old.length===1?"y":"ies"} up to 27-Dec-2026 will get a Cleared tick.</p>
+ <p>A backup will download first. Voucher amounts and hisab will not change.</p>
+ <p class="row mt"><button id="oldBankClearNo" class="btn2" onclick="pendingOldBankClear57=null;closeModal()">No</button>
+ <button class="btn" onclick="markOldBankCleared()">Yes, Mark Cleared</button></p></div>`);
+ setTimeout(()=>{const no=document.getElementById("oldBankClearNo");if(no)no.focus()},30)}
+function markOldBankCleared(){if(onlineViewBlock()||!pendingOldBankClear57)return;
+ const p=pendingOldBankClear57;pendingOldBankClear57=null;closeModal();
+ backupJSON();
+ let n=0;for(const v of S.vouchers){if(p.ids.includes(v.id)&&v.date<="2026-12-27"&&!v.cleared&&
+  v.entries.some(e=>e.ledger===p.bank)){v.cleared=true;n++}}
+ audit("Bank Old Entries Mark Cleared",p.bank+" • up to 27-Dec-2026 • "+n+" entries • backup downloaded first");
+ bankStageMsg=n+" old "+p.bank+" entries marked Cleared. Amounts unchanged.";
+ save();go("bankrec");setTimeout(()=>toast(n+" old entries marked Cleared."),100)}
+document.addEventListener("keydown",function(e){if(e.key!=="Escape"||!pendingOldBankClear57)return;
+ if(!document.querySelector("[data-old-bank-clear57]"))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();pendingOldBankClear57=null;closeModal()},true);
 function depositSlip(){const banks=bankLedgers();
  openModal(`<h2>Deposit Slip</h2><label>Bank<select id="dsBank" class="inp">${banks.map(n=>`<option>${esc(n)}</option>`).join("")}</select></label>
  <label class="mt" style="display:block">Amount<input id="dsAmt" type="number" class="inp"></label>
@@ -4493,7 +4566,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.56";
+const APP_VERSION="2.12.57";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4657,9 +4730,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Ledger Creation is now a beautiful premium screen",
- "Alt+C follows the cursor: Item, Ledger or Expense",
- "Ledger Alteration uses the same premium screen"];
+ "Bank Reconciliation now works date-wise",
+ "Old bank pending stays hidden",
+ "Mark old entries Cleared with backup + confirm"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
