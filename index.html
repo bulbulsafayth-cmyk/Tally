@@ -4377,7 +4377,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.54";
+const APP_VERSION="2.12.55";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4541,9 +4541,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Exact ledger name stays in Alteration",
- "Live Demo and Accessories ledgers never auto-change",
- "Manual ledger edit stays after party or item edit"];
+ "Day Book: plain D no longer opens Delete",
+ "Delete only with Alt+D and confirmation",
+ "No is selected first, so Esc keeps the voucher safe"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -5032,7 +5032,7 @@ function vfSidebar(){const cur=vf.type;
 function vfBottomBar(){const cell=(k,l,fn,grey)=>`<div class="cell${grey?" grey":""}" ${grey?"":`onclick="${fn}"`}><b>${k}</b>: ${l}</div>`;
  return `<div class="bottombar">${cell("Q","Quit","vfQuit()")}<div class="cell"></div><div class="cell"></div>
  ${cell("A","Accept","vfAccept()")}<div class="cell"></div><div class="cell"></div>
- ${cell("D","Delete","vfDelete()",!vf.id)}${cell("X",["Sales","Receipt","Payment","Contra","Journal","Purchase"].includes(vf.type)?"Cancel":"Cancel Vch","vfCancelVoucher()",!vf.id)}
+ ${cell("Alt+D","Delete","vfDelete()",!vf.id)}${cell("X",["Sales","Receipt","Payment","Contra","Journal","Purchase"].includes(vf.type)?"Cancel":"Cancel Vch","vfCancelVoucher()",!vf.id)}
  <div class="cell"></div><div class="cell"></div></div>`}
 function vfAutofill(){const last=[...S.vouchers].filter(v=>v.type===vf.type&&v.id!==vf.id)
   .sort((a,b)=>a.date<b.date?-1:1).pop();
@@ -6204,7 +6204,7 @@ vfSidebar=function(){const cur=vf.type;
 vfBottomBar=function(){const cell=(k,l,fn,grey)=>`<div class="cell${grey?" grey":""}" ${grey?"":`onclick="${fn}"`}><b>${k}</b>: ${l}</div>`;
  return `<div class="bottombar">${cell("Q","Quit","vfQuit()")}<div class="cell"></div><div class="cell"></div>
  ${cell("A","Accept","vfAccept()")}<div class="cell"></div><div class="cell"></div>
- ${cell("D","Delete","vfDelete()",!vf.id)}${cell("X","Cancel Vch","vfCancelVoucher()",!vf.id)}
+ ${cell("Alt+D","Delete","vfDelete()",!vf.id)}${cell("X","Cancel Vch","vfCancelVoucher()",!vf.id)}
  <div class="cell"></div><div class="cell"></div></div>`};
 
 renderVoucherForm=function(){if(!vf)return;
@@ -6798,7 +6798,7 @@ const RAIL=[["F2: Date","dbDatePicker()"],["F3: Company","companyModal()"],
  ["E: Filter Details","dbPrimeAction('details')"]];
 const BAR=[["Q","Quit","quit"],["Enter","Alter","alter"],["Space","Select","pick"],
  ["A","Add Vch","add"],["2","Duplicate Vch","duplicate"],["I","Insert Vch","insert"],
- ["D","Delete","delete"],["X","Cancel Vch","cancel"],["R","Remove Line","remove"],
+ ["Alt+D","Delete","delete"],["X","Cancel Vch","cancel"],["R","Remove Line","remove"],
  ["U","Restore Line","restore"],["F12","Configure","configure"]];
 viewDayBook=function(){
  const list=dbList();
@@ -6891,6 +6891,10 @@ document.addEventListener("keydown",function(e){
  if(e.key==="F12"){e.preventDefault();e.stopPropagation();
   dbPrimeAction("configure");return}
  if(typing)return;
+ /* v2.12.55: plain D in Day Book does nothing (Afia); Delete is
+    Alt+D only, then the safe confirm (No first) decides. */
+ if(e.altKey&&!e.ctrlKey&&!e.metaKey&&(e.key||"").toLowerCase()==="d"){
+  e.preventDefault();e.stopPropagation();dbPrimeAction("delete");return}
  const rows=[...document.querySelectorAll(".dbprime tr.dbrow")];
  const cur=rows.findIndex(r=>r.dataset.vid===dbSelId);
  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
@@ -6903,7 +6907,7 @@ document.addEventListener("keydown",function(e){
  if(e.key===" "){e.preventDefault();e.stopPropagation();
   dbPrimeAction("pick");return}
  const k=(e.key||"").toLowerCase();
- const map={q:"quit",a:"add","2":"duplicate",i:"insert",d:"delete",
+ const map={q:"quit",a:"add","2":"duplicate",i:"insert",
   x:"cancel",r:"remove",u:"restore",b:"basis",h:"view",j:"except",
   l:"saveview",f:"filter",e:"details"};
  if(map[k]&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
@@ -15624,5 +15628,68 @@ document.addEventListener("input",e=>{
   setTimeout(()=>{try{fixDom53()}catch(err){}},0)},true);
 window.__sapMultiAcc53={setup:setupMulti53,accEntries:accEntries53,
  sums:accSums53,fixDom:fixDom53};
+})();
+</script>
+<script>
+/* ===== v2.12.55 Day Book Delete safety (Afia 31 Dec) =====
+   Plain D inside Day Book does nothing. Delete is Alt+D (or the
+   Alt+D bottom-bar button / voucher Delete button), then a confirm
+   showing type, number, party, date and amount. No is focused
+   first; Esc/No keeps the voucher. Only Yes, Delete deletes. */
+(function(){
+let pendingDelete55=null;
+function focusBack55(fromAlteration){
+ setTimeout(()=>{
+  const el=fromAlteration
+   ?document.querySelector(".vch-body input,.vch-body textarea")
+   :document.querySelector(".dbprime tr.dbrow.sel,.dbprime tr.dbrow");
+  if(el)el.focus({preventScroll:true});
+ },40)}
+function closeDelete55(){
+ const p=pendingDelete55;pendingDelete55=null;closeModal();
+ if(p)focusBack55(p.fromAlteration)}
+window.__deleteNo55=closeDelete55;
+window.__deleteYes55=function(){
+ const p=pendingDelete55;if(!p)return;
+ pendingDelete55=null;closeModal();
+ const v=findVoucher(p.id);if(!v)return;
+ S.vouchers=S.vouchers.filter(x=>x.id!==p.id);
+ if(v.syncId){
+  S.syncPosted=(S.syncPosted||[]).filter(x=>x!==v.syncId&&x!==v.syncRowId);
+  if(typeof syncRemoteReset==="function")syncRemoteReset([v.syncRowId||v.syncId])}
+ audit("Delete Voucher",v.type+" "+(v.number||"")+" "+v.date+
+  (v.syncId?" (synced, can re-fetch)":""));
+ save();toast(v.type+" voucher deleted");
+ const hadReturn=typeof window.__dbReturnState==="function"&&window.__dbReturnState();
+ if(vf&&vf.id===p.id){vf=null;vfPickState=null}
+ if(hadReturn&&typeof window.dbBackToDayBook==="function")window.dbBackToDayBook();
+ else if(p.fromAlteration)go("gateway");
+ else go("daybook")};
+function confirmDelete55(id,fromAlteration){
+ if(!canDo("delete"))return alert("Your role does not allow deleting vouchers.");
+ const v=findVoucher(id);if(!v)return;
+ const row=typeof dayBookRow==="function"?dayBookRow(v):{particulars:v.party||"",total:0};
+ const party=v.party||row.particulars||"—";
+ const date=typeof dbDate==="function"?dbDate(v.date):v.date;
+ pendingDelete55={id,fromAlteration:!!fromAlteration};
+ openModal("<div data-delete-confirm55=\"1\">"
+  +"<h3>Delete this "+esc(v.type)+" voucher?</h3>"
+  +"<p><b>"+esc(v.type)+" No. "+esc(v.number||"—")+"</b><br>"
+  +esc(party)+"<br>"+esc(date)+" • Amount "+fmt(row.total)+"</p>"
+  +"<p>This cannot be undone.</p>"
+  +"<p><button id=\"deleteNo\" class=\"btn2\" onclick=\"__deleteNo55()\">No</button> "
+  +"<button id=\"deleteYes\" class=\"btn\" onclick=\"__deleteYes55()\">Yes, Delete</button></p></div>");
+ const no=document.getElementById("deleteNo");
+ if(no)setTimeout(()=>no.focus(),30)}
+deleteVoucher=function(id){confirmDelete55(id,false)};
+vfDelete=function(){
+ if(!vf||!vf.id)return;
+ confirmDelete55(vf.id,true)};
+document.addEventListener("keydown",function(e){
+ if(e.key!=="Escape"||!pendingDelete55)return;
+ if(!document.querySelector("[data-delete-confirm55]"))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ closeDelete55()},true);
+window.__sapDeleteSafety55={confirm:confirmDelete55};
 })();
 </script>
