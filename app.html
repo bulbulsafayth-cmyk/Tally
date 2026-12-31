@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.64";
+const APP_VERSION="2.12.65";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Company search box removed",
- "All companies stay on one screen",
- "Password, Change and Forgot stay as before"];
+ "Only opened companies show in Gateway",
+ "Press F3 to add a company after password login",
+ "Exit resets the opened-company list"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -4879,9 +4879,15 @@ function viewGateway(){view="gateway";renderSide();
   <div style="text-align:right"><div class="lbl2">CURRENT DATE</div>
    <div class="big">${days[d.getDay()]}, ${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}</div></div></div>
   <table><tr><th>NAME OF COMPANY</th><th style="text-align:right">DATE OF LAST ENTRY</th></tr>
-  ${sapCompanies().map((co,i)=>`<tr class="click" onclick="selectCompanyRow(${i})" title="Open ${esc(co.name)}"><td>${esc(co.name)}${companyOpen&&co.name===company?' <span class="badge">OPEN</span>':""}</td><td style="text-align:center;font-weight:400">${companyOpen&&co.name===company?"(Schedule Backup)":""}</td>
-   <td style="text-align:right">${companyOpen&&co.name===company?(last?fmtDateShort(last):"No Vouchers Entered"):""}</td></tr>`).join("")}
-  </table></div>
+  ${(window.__sapOpenCompanyNames?window.__sapOpenCompanyNames():(companyOpen?[company]:[])).map(name=>{
+   const co=sapCompanies().find(c=>c.name===name);if(!co)return"";
+   const cur=companyOpen&&name===company;
+   let otherLast="—";try{const v=localStorage.getItem("sap-last-entry::"+name);
+    if(v)otherLast=fmtDateShort(v)}catch(e){}
+   return `<tr class="click gw-open-company${cur?" gw-current-company":""}" data-open-company="${esc(name)}" tabindex="0" onclick="__sapSwitchOpenCompany('${esc(name).replace(/'/g,"\\'")}')" onkeydown="__sapOpenCompanyKey(event,'${esc(name).replace(/'/g,"\\'")}')" title="Switch to ${esc(name)}" style="${cur?"background:#f5c842":""}"><td>${esc(name)} <span class="badge">OPEN</span></td><td style="text-align:center;font-weight:400">${cur?"(Schedule Backup)":""}</td>
+   <td style="text-align:right">${cur?(last?fmtDateShort(last):"No Vouchers Entered"):otherLast}</td></tr>`}).join("")}
+  </table>
+  <p class="muted" style="margin-top:14px">Only companies you open with password appear here.<br>Press <b>F3</b> to open another company. Click an open company, or press <b>Alt+↑↓</b>, to switch.</p></div>
  <div class="gwcenter"><div class="gwpanel"><div class="gwh">Gateway of SeaWave Accounting</div>
  <div class="gwbody">${GW_ITEMS.map((it,i)=>it.sec?`<div class="sec">${it.sec}</div>`
   :`<div class="gwitem${i===gwSel?" sel":""}" data-i="${i}" onmouseenter="gwSel=${i};renderGwSel()" onclick="gwActivate(${i})">${it.label}</div>`).join("")}
@@ -16001,6 +16007,40 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 document.head.appendChild(style);
 
 let selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
+/* v2.12.65 session-only open companies (Afia demo approved): Gateway
+   left list adds each company only after password login/open, in login
+   order. Not saved to localStorage/online hisab. Exit clears the list
+   and password unlocks, so a new session starts from its first login. */
+const openCompanies65=[];
+function markOpenCompany65(name){if(name&&!openCompanies65.includes(name))openCompanies65.push(name)}
+function openCompanyNames65(){
+ if(companyOpen&&loadedFor)markOpenCompany65(loadedFor);
+ const all=sapCompanies();
+ for(let i=openCompanies65.length-1;i>=0;i--)
+  if(!all.some(c=>c.name===openCompanies65[i]))openCompanies65.splice(i,1);
+ return openCompanies65.slice()}
+function rememberLast65(name){
+ if(!name||name!==company||loadedFor!==name)return;
+ try{const last=lastEntryDate();lastCache[name]=last;
+  if(last)localStorage.setItem("sap-last-entry::"+name,last)}catch(e){}}
+window.__sapOpenCompanyNames=openCompanyNames65;
+window.__sapSwitchOpenCompany=async function(name){
+ if(!openCompanyNames65().includes(name)){
+  toast("Open this company with password first (F3).");companyModal();return}
+ if(name===company&&loadedFor===name){allowGateway60=true;
+  try{go("gateway")}finally{allowGateway60=false}return}
+ rememberLast65(company);
+ /* Already password-unlocked in this session; switchCompany keeps the
+    existing safe-switch/company-safety/blank-guard path unchanged. */
+ await switchCompany(name)};
+window.__sapOpenCompanyKey=function(e,name){
+ if(e.key==="Enter"||e.key===" "){e.preventDefault();window.__sapSwitchOpenCompany(name);return}
+ if(e.key!=="ArrowDown"&&e.key!=="ArrowUp")return;
+ e.preventDefault();e.stopPropagation();
+ const rows=[...document.querySelectorAll(".gw-open-company")];
+ const i=rows.findIndex(el=>el.dataset.openCompany===name);
+ const n=rows[(i+(e.key==="ArrowDown"?1:-1)+rows.length)%rows.length];
+ if(n)n.focus()};
 /* v2.12.62 company-wise password (min 4 + Change Password v2.12.63): PBKDF2 hash only, stored online per
    company (security:company-password) + local hash cache for offline.
    Same password on every PC/phone. No plain password, no backdoor.
@@ -16239,7 +16279,7 @@ function renderSelectCompany(){
      onclick="__selCoPick('${esc(c.name).replace(/'/g,"\\'")}')"
      onmouseenter="__selCoHover('${esc(c.name).replace(/'/g,"\\'")}')">
     <span class="selco-ava">${esc(displayName(c.name).trim().charAt(0).toUpperCase()||"S")}</span>
-    <span class="selco-name">${esc(displayName(c.name))}${companyOpen&&loadedFor===c.name?'<span class="selco-open">OPEN</span>':""}</span>
+    <span class="selco-name">${esc(displayName(c.name))}${openCompanyNames65().includes(c.name)?'<span class="selco-open">OPEN</span>':""}</span>
     <span class="selco-period">${fmtDateShort(period.from)} → ${fmtDateShort(period.to)}</span>
     <span class="selco-last" data-last="${esc(c.name)}">${esc(lastText(c.name))}</span>
     <span class="selco-arrow">›</span></button>`}).join("")}).join("");
@@ -16340,6 +16380,7 @@ window.__selCoOpen=async function(name,retry){
 async function openCompanyNow(name,retry){
  if(selOpening&&!retry)return;
  const target=name||selName;if(!target)return;
+ if(target!==company)rememberLast65(company);
  selName=target;ensureSelection();selOpening=true;explicitOpen60=target;showOpening(target,false);
  let timer=null;
  const slow=new Promise(res=>{timer=setTimeout(()=>res("slow"),5000)});
@@ -16347,7 +16388,7 @@ async function openCompanyNow(name,retry){
   companyOpen=true;try{localStorage.setItem("sap-company-open","1")}catch(e){}
   let work;
   if(target===company&&loadedFor===target&&S&&S.vouchers){
-   work=(async()=>{allowGateway60=true;try{go("gateway")}finally{allowGateway60=false}})()
+   work=(async()=>{markOpenCompany65(target);allowGateway60=true;try{go("gateway")}finally{allowGateway60=false}})()
   }else if(target===company){
    work=(async()=>{await loadCompany()})()
   }else{
@@ -16369,10 +16410,13 @@ window.__selCoRetry=function(name){pwUnlocked.add(name);openCompanyNow(name,true
 const _loadCompany60=loadCompany;
 loadCompany=async function(){
  const target=company;
+ /* Mark before loadCompany renders Gateway, otherwise the company
+    just opened by password login is missing from that first render. */
+ markOpenCompany65(target);
  if(view==="selectcompany"&&explicitOpen60===target)allowGateway60=true;
  try{await _loadCompany60()}finally{allowGateway60=false}
  if(company===target){
-  loadedFor=target;companyOpen=true;pwUnlocked.add(target);
+  loadedFor=target;companyOpen=true;pwUnlocked.add(target);markOpenCompany65(target);
   try{const last=lastEntryDate();lastCache[target]=last;
    if(last)localStorage.setItem("sap-last-entry::"+target,last)}catch(e){}
   document.body.classList.remove("sap-select-company");
@@ -16411,12 +16455,21 @@ companyModal=function(){
 };
 shutCompany=function(){
  pwUnlocked.delete(company);
+ const _oi=openCompanies65.indexOf(company);if(_oi>=0)openCompanies65.splice(_oi,1);
  companyOpen=false;loadedFor="";
  try{localStorage.setItem("sap-company-open","0")}catch(e){}
  vf=null;closeModal();selBoot=true;selName=company;
  renderSelectCompany();
  toast("Company shut. Select a company to open.")};
 document.addEventListener("keydown",function(e){
+ if(view==="gateway"&&e.altKey&&(e.key==="ArrowDown"||e.key==="ArrowUp")
+    &&!$("modal").innerHTML&&!document.getElementById("updPrompt")
+    &&!document.getElementById("whatsNewCard")){
+  const list=openCompanyNames65();if(list.length<2)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  let i=list.indexOf(company);if(i<0)i=0;
+  const next=list[(i+(e.key==="ArrowDown"?1:-1)+list.length)%list.length];
+  window.__sapSwitchOpenCompany(next);return}
  if(view!=="selectcompany")return;
  if($("modal").innerHTML||document.getElementById("updPrompt")||
     document.getElementById("whatsNewCard")||document.getElementById("seawaveSplash"))return;
@@ -16447,8 +16500,20 @@ document.addEventListener("keydown",function(e){
   else quitDialog();
  }
 },true);
+/* Exit/Quit ends this session: every open company and password unlock
+   is forgotten. If the browser/Electron window cannot close itself,
+   stay on Select Company so the next login starts a fresh list. */
+const _quitYes65=quitYes;
+quitYes=function(){
+ rememberLast65(company);
+ openCompanies65.length=0;pwUnlocked.clear();
+ companyOpen=false;loadedFor="";selBoot=true;selName=company;vf=null;
+ try{localStorage.setItem("sap-company-open","0")}catch(e){}
+ closeModal();renderSelectCompany();
+ _quitYes65()};
 window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,pick:window.__selCoPick,pwEnsure,pwVerify,pwMakeRecord,pwCache,pwUnlocked,
- state:()=>({view,selName,selBoot,loadedFor,companyOpen})};
+ openCompanies:openCompanyNames65,
+ state:()=>({view,selName,selBoot,loadedFor,companyOpen,openCompanies:openCompanyNames65()})};
 /* Boot: blank safe state only; no previous-company hisab is loaded
    until Afia selects a company. Page sits behind the 2s white-box
    loading screen, then Select Company is the first page. */
