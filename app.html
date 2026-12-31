@@ -4377,7 +4377,7 @@ loadCompany();
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.52";
+const APP_VERSION="2.12.53";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4541,9 +4541,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Alt+C Stock and Ledger Creation typing fixed",
- "Accept returns to the same voucher entry",
- "Voucher shortcut and date text bigger"];
+ "Multi-ledger Purchase Alteration total fixed",
+ "Each Purchase ledger keeps its exact name and items",
+ "Party, ledger, item, quantity and rate editable"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -15345,5 +15345,244 @@ syncAccept=async function(){
   return}
  _syncAcceptBusy=true;
  try{await accept43()}finally{_syncAcceptBusy=false}};
+})();
+</script>
+
+<script>
+/* ===== v2.12.53 Multi-ledger Purchase/Sales Alteration (Afia 31 Dec,
+   demo approved): No.1624 Cr Sheba Brand Shop _vivo 12,269 with
+   Dr Purchase Vivo Accessories 9,750 + Dr Purchase Live Demo
+   Riro(Vivo Accessories) 2,519 opened in Alteration as
+   "Purchase Vivo 12,269" + second Dr 2,519 = 14,788 and could not
+   be edited. Cause: the edit model kept ONE account ledger whose
+   amount is the whole item subtotal, put the second brand ledger
+   in addLines (added on top of the subtotal), and the brand auto
+   logic renamed the exact ledger from the party suffix.
+   Fix: when a posted item voucher has 2+ brand ledgers on the
+   account side, keep every exact ledger (vf.accLines), assign
+   each item to its ledger, derive each ledger amount from its
+   own items, and never let brand auto logic rename them.
+   Party/ledger/item/qty/rate stay editable; total is the item
+   subtotal (+ real additional ledgers) exactly once. An old
+   wrong draft of such a voucher is repaired from the posted
+   entries on Continue; posted hisab is never touched by a draft. */
+(function(){
+const INV53=["Sales","Purchase","Credit Note","Debit Note"];
+function isInv53(){return vf&&INV53.includes(vf.type)&&vf.mode==="item"}
+function saleSide53(){return ["Sales","Debit Note"].includes(vf.type)}
+function isBrand53(name){
+ if(!name)return false;
+ const parent=((S.ledgers[name]||{}).parent)||"";
+ if(typeof grpEq==="function"&&(grpEq(parent,"Sales Accounts")
+    ||grpEq(parent,"Purchase Accounts")))return true;
+ return /^sales? /i.test(name)||/^purchase /i.test(name)}
+function accEntries53(v){
+ if(!v||!INV53.includes(v.type))return[];
+ const partyE=v.entries.find(e=>e.ledger===v.party);
+ const sale=["Sales","Debit Note"].includes(v.type);
+ return v.entries.filter(e=>e!==partyE&&(sale?e.amount>0:e.amount<0)
+   &&isBrand53(e.ledger))}
+function itemAmt53(i){return (+i.qty||0)*(+i.rate||0)-(+i.disc||0)}
+function norm53(s){return String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"")}
+function brandKey53(ledger){
+ return norm53(String(ledger).replace(/^(sales?|purchase)\s+/i,""))}
+const ALIAS53={samsung:["samsung","sam"],livedemosamsung:["livedemosam","livedemosamsung"],
+ vivoaccessories:["riro","vivoaccessories"],
+ livedemorirovivoaccessories:["livedemoriro"],
+ accessories:["riro","accessories"]};
+function assignItems53(){
+ const lines=vf.accLines||[];if(!lines.length)return;
+ const sums=lines.map(()=>0);
+ const order=lines.map((l,ix)=>ix)
+   .sort((a,b)=>brandKey53(lines[b].ledger).length-brandKey53(lines[a].ledger).length);
+ for(const i of vf.items||[]){
+  let ix=lines.findIndex(l=>l.ledger===i.ledger);
+  if(ix<0&&i.item){
+   const ni=norm53(i.item);
+   ix=order.find(j=>{const k=brandKey53(lines[j].ledger);
+     return (ALIAS53[k]||[k]).some(t=>t&&ni.includes(t))});
+   if(ix===undefined||ix<0)
+    ix=lines.findIndex((l,j)=>sums[j]+itemAmt53(i)<=Math.abs(l.amount||0)+0.51);
+   if(ix<0)ix=0;
+   i.ledger=lines[ix].ledger}
+  if(ix>=0)sums[ix]+=itemAmt53(i)}}
+function setupMulti53(v){
+ const acc=accEntries53(v);
+ if(acc.length<2)return false;
+ vf.multiAcc=true;
+ vf.accLines=acc.map(e=>({ledger:e.ledger,amount:Math.abs(e.amount)}));
+ vf.accountLedger=vf.accLines[0].ledger;
+ const partyE=v.entries.find(e=>e.ledger===v.party);
+ const sale=["Sales","Debit Note"].includes(v.type);
+ const others=v.entries.filter(e=>e!==partyE);
+ /* second+ brand ledgers ride in addLines for rendering, marked
+    _acc so they are never added on top of the item subtotal;
+    real additional ledgers (freight/discount) stay normal. */
+ const extra=others.filter(e=>(sale?e.amount>0:e.amount<0)
+   &&!acc.includes(e));
+ vf.addLines=[...vf.accLines.slice(1).map(l=>({ledger:l.ledger,
+    amount:l.amount,percent:"",_acc:true})),
+   ...extra.map(e=>({ledger:e.ledger,amount:Math.abs(e.amount),percent:""}))];
+ if(!vf.splitLines)vf.splitLines=[];
+ vf.splitLines=others.filter(e=>sale?e.amount<0:e.amount>0)
+   .map(e=>({ledger:e.ledger,amount:Math.abs(e.amount)}));
+ assignItems53();
+ return true}
+function accSums53(){
+ const lines=vf.accLines||[];
+ return lines.map(l=>(vf.items||[])
+   .filter(i=>i.item&&(i.ledger===l.ledger
+     ||(!i.ledger&&l===lines[0])))
+   .reduce((s,i)=>s+itemAmt53(i),0))}
+/* vfCalc: _acc addLines are part of the subtotal, not on top */
+const _calc53=vfCalc;
+vfCalc=function(){
+ if(!isInv53()||!vf.multiAcc)return _calc53();
+ const cfg=vfCfg();let subtotal=0;
+ for(const i of vf.items)subtotal+=itemAmt53(i);
+ let addTotal=0;
+ for(const a of vf.addLines){
+  const amt=a.percent!==""&&a.percent!=null&&+a.percent
+    ?subtotal*(+a.percent)/100:(+a.amount||0);
+  a._amt=amt;if(!a._acc)addTotal+=amt}
+ let total=subtotal+addTotal,roundOff=0;
+ if(cfg.roundOff){const r=Math.round(total);roundOff=r-total;total=r}
+ const partsTotal=(vf.parts||[]).reduce((s,p)=>s+(+p.amount||0),0);
+ const dr=(vf.lines||[]).reduce((s,l)=>s+(+l.dr||0),0);
+ const cr=(vf.lines||[]).reduce((s,l)=>s+(+l.cr||0),0);
+ return{subtotal,addTotal,total,roundOff,partsTotal,dr,cr}};
+/* Build: one entry per exact ledger, amount from its own items */
+const _build53=vfBuildEntries;
+vfBuildEntries=function(){
+ if(!isInv53()||!vf.multiAcc)return _build53();
+ if(window.vfSyncDom)window.vfSyncDom();
+ /* syncDom party/item picks may auto-rename vf.accountLedger;
+    the DOM box holds the exact/user-edited name */
+ const accEl=document.querySelector('[data-target="accountLedger"]');
+ if(accEl&&accEl.value.trim())vf.accLines[0].ledger=accEl.value.trim();
+ vf.accountLedger=vf.accLines[0].ledger;
+ (vf.addLines||[]).filter(a=>a._acc).forEach((a,ix)=>{
+  if(a.ledger&&vf.accLines[ix+1])vf.accLines[ix+1].ledger=a.ledger});
+ assignItems53();
+ const c=vfCalc(),entries=[],sums=accSums53();
+ const split=(vf.splitLines||[]).reduce((s,x)=>s+(x.ledger?(+x.amount||0):0),0);
+ const partyAmt=Math.max(0,c.total-split);
+ const bills=(vf.bills||[]).filter(b=>b.name||+b.amount)
+   .map(b=>({name:b.name||"Bill",type:b.type||"New Ref",due:b.due||"",
+     amount:Math.abs(+b.amount||0)}));
+ entries.push({ledger:vf.party,
+   amount:saleSide53()?-partyAmt:partyAmt,
+   bills:bills.map(b=>({...b,amount:(saleSide53()?-1:1)*b.amount}))});
+ for(const x of vf.splitLines||[])if(x.ledger&&+x.amount)
+  entries.push({ledger:x.ledger,
+    amount:saleSide53()?-(+x.amount):+(+x.amount),bills:[]});
+ vf.accLines.forEach((l,ix)=>{
+  const amt=sums[ix]||0;
+  if(l.ledger&&Math.abs(amt)>0.0005)
+   entries.push({ledger:l.ledger,
+     amount:saleSide53()?amt:-amt,bills:[]})});
+ for(const a of vf.addLines)if(!a._acc&&a.ledger&&a._amt)
+  entries.push({ledger:a.ledger,
+    amount:saleSide53()?a._amt:-a._amt,bills:[]});
+ if(c.roundOff)entries.push({ledger:"Round Off",
+   amount:saleSide53()?c.roundOff:-c.roundOff,bills:[]});
+ const inventory=(vf.items||[]).filter(i=>i.item&&(+i.qty||0)>0).map(i=>{
+  const amt=itemAmt53(i);
+  return{item:i.item,qty:+i.qty,rate:+i.rate,disc:+i.disc||0,
+   ledger:i.ledger||vf.accLines[0].ledger,
+   amount:(vf.type==="Purchase"||vf.type==="Credit Note")?-amt:amt}});
+ return{entries:entries.filter(e=>e.ledger&&Math.abs(e.amount)>0.0005),
+   inventory}};
+/* Brand auto logic must never rename exact multi ledgers */
+const _setPick53=vfSetPick;
+vfSetPick=function(target,value){
+ const out=_setPick53(target,value);
+ if(isInv53()&&vf.multiAcc&&vf.accLines&&vf.accLines.length){
+  if(target==="accountLedger"&&(value||"").trim())
+   vf.accLines[0].ledger=(value||"").trim();
+  else if(/^add-\d+$/.test(target)){
+   const a=(vf.addLines||[])[+target.slice(4)];
+   if(a&&a._acc&&(value||"").trim()){
+    const ix=(vf.addLines||[]).filter(x=>x._acc).indexOf(a);
+    if(vf.accLines[ix+1])vf.accLines[ix+1].ledger=(value||"").trim()}}
+  else vf.accountLedger=vf.accLines[0].ledger;
+  const el=document.querySelector('[data-target="accountLedger"]');
+  if(el&&el.value!==vf.accLines[0].ledger)
+   el.value=vf.accLines[0].ledger}
+ return out};
+/* Render: each ledger row, then its own items under it; derived
+   amounts per ledger; party/total from the corrected calc. */
+function fixDom53(){
+ if(!isInv53()||!vf.multiAcc)return;
+ assignItems53();
+ const body=document.querySelector(".vch-body");if(!body)return;
+ const tbody=body.querySelector(".demo-tbl tbody")
+   ||body.querySelector(".vch-tbl tbody");
+ if(!tbody)return;
+ const rowOf=sel=>{const el=body.querySelector(sel);
+   return el?el.closest("tr"):null};
+ const partyRow=rowOf('[data-target="party"]');
+ const splitRows=(vf.splitLines||[]).map((x,ix)=>rowOf(`[data-target="split-${ix}"]`)).filter(Boolean);
+ const accRow=rowOf('[data-target="accountLedger"]');
+ const itemRows=(vf.items||[]).map((i,ix)=>rowOf(`[data-target="item-${ix}"]`));
+ const addRows=(vf.addLines||[]).map((a,ix)=>rowOf(`[data-target="add-${ix}"]`));
+ const accAddRows=(vf.addLines||[]).map((a,ix)=>a._acc?addRows[ix]:null).filter(Boolean);
+ const otherAddRows=(vf.addLines||[]).map((a,ix)=>a._acc?null:addRows[ix]).filter(Boolean);
+ const sums=accSums53(),c=vfCalc();
+ const split=(vf.splitLines||[]).reduce((s,x)=>s+(x.ledger?(+x.amount||0):0),0);
+ const fmtN=n=>typeof fmt==="function"?fmt(n):String(n);
+ const partyDerived=body.querySelector('[data-derived="party"]');
+ if(partyDerived)partyDerived.value=fmtN(Math.max(0,c.total-split));
+ const accDerived=body.querySelector('[data-derived="account"]');
+ if(accDerived)accDerived.value=fmtN(sums[0]||0);
+ accAddRows.forEach((tr,ix)=>{
+  const amtEl=tr.querySelector("[data-amt]");
+  if(amtEl){amtEl.value=fmtN(sums[ix+1]||0);amtEl.readOnly=true;
+   amtEl.tabIndex=-1;amtEl.classList.add("demo-derived")}});
+ const td=body.querySelector("[data-total-debit]");
+ const tc=body.querySelector("[data-total-credit]");
+ if(td)td.textContent=fmtN(c.total);
+ if(tc)tc.textContent=fmtN(c.total);
+ /* reorder: party, splits, ledger0+its items, ledger1+its items,
+    ..., blank item, other additional ledgers */
+ const ordered=[];
+ if(partyRow)ordered.push(partyRow);
+ splitRows.forEach(r=>ordered.push(r));
+ const used=new Set(ordered);
+ const ledgerRows=[accRow,...accAddRows];
+ vf.accLines.forEach((l,ix)=>{
+  const lr=ledgerRows[ix];
+  if(lr&&!used.has(lr)){ordered.push(lr);used.add(lr)}
+  (vf.items||[]).forEach((i,iix)=>{
+   if(!i.item)return;
+   const mine=i.ledger===l.ledger||(!i.ledger&&ix===0);
+   const tr=itemRows[iix];
+   if(mine&&tr&&!used.has(tr)){ordered.push(tr);used.add(tr)}})});
+ itemRows.forEach(tr=>{if(tr&&!used.has(tr)){ordered.push(tr);used.add(tr)}});
+ otherAddRows.forEach(tr=>{if(tr&&!used.has(tr)){ordered.push(tr);used.add(tr)}});
+ [...tbody.children].forEach(tr=>{if(!used.has(tr))ordered.push(tr)});
+ ordered.forEach(tr=>tbody.appendChild(tr))}
+const _render53=renderVoucherForm;
+renderVoucherForm=function(){
+ /* old wrong draft Continue: repair from posted entries, keep the
+    draft's party/items/narration; posted hisab untouched */
+ if(vf&&vf.id&&isInv53()&&!vf.multiAcc
+    &&typeof findVoucher==="function"){
+  const v=findVoucher(vf.id);
+  if(v&&accEntries53(v).length>=2)setupMulti53(v)}
+ _render53();
+ try{fixDom53()}catch(e){}};
+const _form53=voucherForm;
+voucherForm=function(type,id){
+ _form53(type,id);
+ if(!vf||!id)return;
+ const v=typeof findVoucher==="function"?findVoucher(id):null;
+ if(v&&setupMulti53(v))renderVoucherForm()};
+document.addEventListener("input",e=>{
+ if(view==="voucher"&&vf&&vf.multiAcc
+    &&e.target.matches&&e.target.matches("[data-amt],[data-narr]"))
+  setTimeout(()=>{try{fixDom53()}catch(err){}},0)},true);
+window.__sapMultiAcc53={setup:setupMulti53,accEntries:accEntries53,
+ sums:accSums53,fixDom:fixDom53};
 })();
 </script>
