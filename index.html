@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.62";
+const APP_VERSION="2.12.63";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,8 +4758,8 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Select Company now fits on one screen",
- "Each company has its own password",
+ "Company password can be 4 characters",
+ "Change Password option is on Select Company",
  "Same company password works on every PC and phone"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
@@ -16004,7 +16004,7 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 document.head.appendChild(style);
 
 let selQuery="",selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
-/* v2.12.62 company-wise password: PBKDF2 hash only, stored online per
+/* v2.12.62 company-wise password (min 4 + Change Password v2.12.63): PBKDF2 hash only, stored online per
    company (security:company-password) + local hash cache for offline.
    Same password on every PC/phone. No plain password, no backdoor.
    Set/Reset only after fresh Admin login verification. */
@@ -16120,12 +16120,13 @@ function pwPanelHtml(){
  const ava=esc(displayName(name).trim().charAt(0).toUpperCase()||"S");
  const head=`<div class="selco-pw-ava">${ava}</div>
   <div><div class="selco-pw-name">${esc(displayName(name))}</div>
-  <div class="selco-pw-sub">${pwMode==="setup"?"Set Company Password":pwMode==="forgot"?"Admin Reset Password":"Company Password"}</div></div>`;
+  <div class="selco-pw-sub">${pwMode==="setup"?"Set Company Password":pwMode==="change"?"Change Company Password":pwMode==="forgot"?"Admin Reset Password":"Company Password"}</div></div>`;
  const err=pwError?`<div class="selco-pw-err">${esc(pwError)}</div>`:"";
  if(pwUnlocked.has(name)&&pwMode==="enter"){
   return `<div class="selco-pw-main">${head}
    <div class="selco-pw-note" style="flex:1;margin:0">Already unlocked in this session.</div>
    <button type="button" class="selco-openbtn" onclick="__selCoOpen()">Open Company →</button>
+   <button type="button" class="selco-forgot" onclick="__pwMode('change')">Change Password</button>
    <button type="button" class="selco-forgot" onclick="__pwMode('forgot')">Forgot?</button></div>${err}`}
  if(pwMode==="enter"){
   if(st.status==="loading")
@@ -16142,22 +16143,24 @@ function pwPanelHtml(){
      onkeydown="if(event.key==='Enter'){event.preventDefault();__selCoOpen()}">
     <button type="button" class="selco-show" onclick="__pwShow()">${pwShow?"Hide":"Show"}</button></div>
    <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__selCoOpen()">${pwBusy?"Checking…":"Open Company →"}</button>
+   <button type="button" class="selco-forgot" onclick="__pwMode('change')">Change Password</button>
    <button type="button" class="selco-forgot" onclick="__pwMode('forgot')">Forgot?</button></div>${err}`}
  const setup=pwMode==="setup";
  return `<div class="selco-pw-main">${head}
   <div class="selco-pw-note" style="flex:1;margin:0">${setup
    ?"First time: Admin verification, then set this company's password."
-   :"Forgot or change: Admin verification, then set a new password. No backdoor password."}</div></div>
+   :pwMode==="change"?"Change password: Admin verification, then set a new password (minimum 4 characters)."
+   :"Forgot password: Admin verification, then set a new password. No backdoor password."}</div></div>
   <div class="selco-pw-grid">
    <label>Admin email<input id="pwAdminEmail" type="email" autocomplete="username" value="${esc(pwAdminEmail())}"></label>
    <label>Admin password<input id="pwAdminPass" type="password" autocomplete="current-password"></label>
-   <label>New company password<input id="pwNew1" type="password" autocomplete="new-password" placeholder="At least 6 characters"></label>
+   <label>New company password<input id="pwNew1" type="password" autocomplete="new-password" placeholder="Minimum 4 characters"></label>
    <label>Again same password<input id="pwNew2" type="password" autocomplete="new-password"></label>
   </div>
   <div class="selco-pw-note">Only a secure one-way hash is saved online — never the plain password. Same password on every PC and phone${isOnlineCompany(name)?"":". This is a local company, so its password stays on this PC"}.</div>
   ${err}
   <div class="selco-pw-actions">
-   <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__pwSave()">${pwBusy?"Please wait…":(setup?"Set Password & Open":"Reset Password & Open")}</button>
+   <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__pwSave()">${pwBusy?"Please wait…":(setup?"Set Password & Open":pwMode==="change"?"Change Password & Open":"Reset Password & Open")}</button>
    <button type="button" class="selco-forgot" onclick="__pwMode('enter')">Back</button>
   </div>`}
 function updatePwPanel(){
@@ -16187,7 +16190,7 @@ window.__pwSave=async function(){
  const p1=(document.getElementById("pwNew1")||{}).value||"";
  const p2=(document.getElementById("pwNew2")||{}).value||"";
  pwError="";
- if(p1.length<6){pwError="Company password must be at least 6 characters.";updatePwPanel();return}
+ if(p1.length<4){pwError="Company password must be at least 4 characters.";updatePwPanel();return}
  if(p1!==p2){pwError="Passwords do not match. Type the same password in both boxes.";updatePwPanel();return}
  pwBusy=true;updatePwPanel();
  try{
@@ -16196,7 +16199,7 @@ window.__pwSave=async function(){
   if(pwMode==="setup"&&f.known&&f.row){
    pwCache[name]={status:"set",record:f.row.data,entityHash:f.row.hash,checked:true};
    pwStoreCache(name,f.row.data);pwMode="enter";
-   throw new Error("A password is already set for this company. Enter it, or use Forgot? to reset with Admin verification.")}
+   throw new Error("A password is already set for this company. Enter it, or use Change Password or Forgot? with Admin verification.")}
   const rec=await pwMakeRecord(p1,verifiedEmail);
   const hash=await pwPushOnline(name,rec,f.row?f.row.hash:"",verifiedEmail);
   pwCache[name]={status:"set",record:rec,entityHash:hash,checked:true};
