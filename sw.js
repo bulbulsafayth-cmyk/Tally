@@ -1,6 +1,6 @@
 /* SeaWave Accounting service worker: network-first so force update always wins.
    Cache is only an offline fallback; version.json/app.html are never served stale online. */
-const CACHE = "seawave-accounting-v2.12.59";
+const CACHE = "seawave-accounting-v2.12.60";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   e.waitUntil((async () => {
