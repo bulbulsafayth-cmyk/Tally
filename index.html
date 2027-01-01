@@ -111,6 +111,32 @@ main>.grid,main>.card{margin-bottom:14px}
 .selco-pw-grid label{font-size:13px;font-weight:750;color:#31566b}
 .selco-pw-grid input{width:100%;box-sizing:border-box;margin-top:5px;border:1.5px solid #b9d9dc;border-radius:11px;padding:10px 12px;font-size:15px;color:#07324a;background:#fff}
 .selco-pw-actions{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+/* v2.12.71 company password popup (Afia approved demo): click/Enter a
+   company -> centred popup on PC, bottom sheet on phone. The old
+   password panel below the list is gone. */
+.selco-pw-overlay{position:fixed;inset:0;z-index:99970;background:rgba(3,47,68,.52);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;animation:selcoPwFade .18s ease-out}
+@keyframes selcoPwFade{from{opacity:0}to{opacity:1}}
+@keyframes selcoPwRise{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+.selco-pw-sheet{width:min(620px,100%);max-height:calc(100dvh - 36px);overflow:auto;background:#fbfefe;border:1.5px solid #b9d9dc;border-radius:28px;box-shadow:0 34px 90px rgba(3,47,68,.38);padding:22px 24px 24px;box-sizing:border-box;animation:selcoPwRise .22s ease-out}
+.selco-pw-top{display:flex;align-items:center;gap:13px;margin-bottom:16px}
+.selco-pw-top img{width:52px;height:52px;border-radius:15px;object-fit:contain;background:#eef7f6}
+.selco-pw-brand{flex:1;min-width:0;color:#07324a;font-size:21px;font-weight:880;line-height:1.1}
+.selco-pw-brand span{display:block;color:#5b7186;font-size:13.5px;font-weight:700;margin-top:3px}
+.selco-pw-close{width:42px;height:42px;flex:0 0 42px;border:1px solid #cfe0e4;background:#f2f8f8;color:#31566b;border-radius:50%;font-size:22px;line-height:1;cursor:pointer}
+.selco-pw-close:hover{background:#e2f0f0;color:#07324a}
+.selco-pw-close:disabled{opacity:.45;cursor:default}
+.selco-pw-sheet .selco-pw{margin-top:0;padding:16px}
+.selco-pw-sheet .selco-pw-main{flex-wrap:wrap}
+.selco-pw-sheet .selco-pw-name{white-space:normal;font-size:20px}
+.selco-pw-sheet .selco-pw-sub{white-space:normal}
+.selco-pw-sheet .selco-pw-note{flex:1 1 100%}
+.selco-pw-sheet .selco-pw-box{flex:1 1 100%;order:3;padding:7px 8px 7px 16px;border-radius:15px}
+.selco-pw-sheet .selco-pw-box input{font-size:19px;padding:10px 0}
+.selco-pw-sheet .selco-openbtn{flex:1 1 100%;order:4;padding:16px 20px;font-size:17px;border-radius:15px}
+.selco-pw-sheet .selco-forgot{order:5;flex:1;padding:10px 4px;font-size:15px}
+.selco-pw-sheet .selco-pw-actions .selco-openbtn{flex:1 1 auto}
+.selco-pw-sheet .selco-pw-actions .selco-forgot{flex:0 0 auto;padding:10px 14px}
+@media(max-width:900px){.selco-pw-overlay{align-items:flex-end;padding:0}.selco-pw-sheet{width:100%;max-height:94dvh;border-radius:28px 28px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom))}.selco-pw-sheet .selco-pw-grid{grid-template-columns:1fr}}
 @media(max-height:760px) and (min-width:901px){.selco-welcome{margin-top:24px;font-size:32px}.selco-brand img{width:58px;height:58px}.selco-steps div{margin:9px 0}.selco-title{font-size:33px}.selco-row{padding:6px 13px;margin:4px 0}.selco-sec{margin:9px 2px 4px}.selco-pw{padding:10px 14px}.selco-foot{display:none}}
 @media(max-width:900px){.selco{height:auto;min-height:100dvh;overflow:visible}.selco-card{height:auto;max-height:none}.selco-right{overflow:visible}.selco-list{overflow:visible}.selco-pw-main{flex-wrap:wrap}.selco-pw-grid{grid-template-columns:1fr}.selco-openbtn{flex:1}.gwlayout{grid-template-columns:1fr}.gwpanel .gwbody{padding-left:24px}.wrap{grid-template-columns:1fr}.side{display:none}}
 @media print{.gwstrip{display:none!important}}
@@ -4599,7 +4625,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.70";
+const APP_VERSION="2.12.71";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4763,9 +4789,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Employee-wise Payroll added",
- "Fixed Salary auto-fill, monthly edit",
- "Payslip, report and Tally XML ready"];
+ "Company password popup added",
+ "Click a company, password opens there",
+ "Mobile bottom sheet, Esc to close"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16100,7 +16126,7 @@ window.__sapOpenCompanyKey=function(e,name){
    Same password on every PC/phone. No plain password, no backdoor.
    Set/Reset only after fresh Admin login verification. */
 const pwCache={},pwUnlocked=new Set();
-let pwMode="enter",pwError="",pwBusy=false,pwShow=false;
+let pwMode="enter",pwError="",pwBusy=false,pwShow=false,pwPopupOpen=false;
 const PW_ENTITY="security:company-password";
 function pwLocalKey(n){return "sap-company-password::"+n}
 function pwCached(n){try{const r=JSON.parse(localStorage.getItem(pwLocalKey(n))||"null");
@@ -16278,14 +16304,49 @@ function pwPanelHtml(){
    <button type="button" class="selco-openbtn" ${pwBusy?"disabled":""} onclick="__pwSave()">${pwBusy?"Please wait…":(setup?"Set Password & Open":pwMode==="change"?"Change Password & Open":"Reset Password & Open")}</button>
    <button type="button" class="selco-forgot" onclick="__pwMode('enter')">Back</button>
   </div>`}
+function pwPopupHtml(){
+ return `<div class="selco-pw-overlay" id="selCoPwOverlay" onclick="if(event.target===this)__pwClosePopup()">
+  <section class="selco-pw-sheet" role="dialog" aria-modal="true" aria-label="Company Password">
+   <div class="selco-pw-top"><img src="${logoSrc()}" alt="SeaWave Accounting logo">
+    <div class="selco-pw-brand">SeaWave Accounting<span>Software System</span></div>
+    <button type="button" class="selco-pw-close" aria-label="Close" ${pwBusy?"disabled":""} onclick="__pwClosePopup()">×</button></div>
+   <div class="selco-pw" id="selCoPwPanel">${pwPanelHtml()}</div>
+  </section></div>`}
+function focusPwPopup(){
+ setTimeout(()=>{if(!pwPopupOpen)return;
+  const i=document.getElementById(pwMode==="enter"?"selCoPw":"pwAdminPass")
+   ||document.querySelector("#selCoPwOverlay .selco-openbtn")
+   ||document.querySelector("#selCoPwOverlay .selco-pw-close");
+  if(i)i.focus()},50)}
+function openPwPopup(name){
+ if(name){selName=name;ensureSelection()}
+ if(!selName)return;
+ pwMode="enter";pwError="";pwShow=false;pwPopupOpen=true;
+ document.querySelectorAll(".selco-row").forEach(el=>
+  el.classList.toggle("sel",el.dataset.company===selName));
+ updatePwPanel();pwEnsure(selName);focusPwPopup()}
+window.__pwClosePopup=function(){
+ if(pwBusy||!pwPopupOpen)return;
+ pwPopupOpen=false;pwError="";pwShow=false;
+ const ov=document.getElementById("selCoPwOverlay");if(ov)ov.remove();
+ const row=document.querySelector('.selco-row[data-company="'+CSS.escape(selName)+'"]');
+ if(row)row.focus()};
 function updatePwPanel(){
- const el=document.getElementById("selCoPwPanel");if(!el)return;
+ if(!pwPopupOpen)return;
+ let el=document.getElementById("selCoPwPanel");
+ if(!el){
+  const host=document.querySelector(".selco")||document.body;
+  host.insertAdjacentHTML("beforeend",pwPopupHtml());
+  el=document.getElementById("selCoPwPanel");if(!el)return;
+  focusPwPopup();return}
  const keep={};["selCoPw","pwAdminEmail","pwAdminPass","pwNew1","pwNew2"].forEach(id=>{
   const i=document.getElementById(id);if(i)keep[id]=i.value});
  const active=document.activeElement&&document.activeElement.id;
  el.innerHTML=pwPanelHtml();
  Object.keys(keep).forEach(id=>{const i=document.getElementById(id);
   if(i&&keep[id])i.value=keep[id]});
+ const closeBtn=document.querySelector("#selCoPwOverlay .selco-pw-close");
+ if(closeBtn)closeBtn.disabled=pwBusy;
  if(active&&keep[active]!==undefined){const i=document.getElementById(active);
   if(i)i.focus()}}
 window.__pwShow=function(){pwShow=!pwShow;
@@ -16317,7 +16378,7 @@ window.__pwAdminCheck=async function(){
  }catch(e){pwBusy=false;pwError=e.message||String(e);updatePwPanel()}};
 function pwSelectChanged(){
  pwMode="enter";pwError="";pwShow=false;
- updatePwPanel();pwEnsure(selName)}
+ if(pwPopupOpen)updatePwPanel();pwEnsure(selName)}
 window.__pwSave=async function(){
  if(pwBusy)return;const name=selName;if(!name)return;
  const email=(document.getElementById("pwAdminEmail")||{}).value||"";
@@ -16340,7 +16401,7 @@ window.__pwSave=async function(){
   const rec=await pwMakeRecord(p1,verifiedEmail);
   const hash=await pwPushOnline(name,rec,f.row?f.row.hash:"",verifiedEmail);
   pwCache[name]={status:"set",record:rec,entityHash:hash,checked:true};
-  pwStoreCache(name,rec);pwUnlocked.add(name);pwMode="enter";pwBusy=false;
+  pwStoreCache(name,rec);pwUnlocked.add(name);pwMode="enter";pwBusy=false;pwPopupOpen=false;
   toast("Company password set for "+displayName(name));
   await openCompanyNow(name,false);
  }catch(e){pwError=e.message||String(e);pwBusy=false;updatePwPanel()}};
@@ -16397,11 +16458,11 @@ function renderSelectCompany(){
     <div class="selco-tag">Each company stays completely separate &nbsp;•&nbsp; No scrolling</div></div>
     <button type="button" class="selco-create" onclick="createCompany()">+&nbsp; Create Company</button></div>
    <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Create a company to begin.</div>'}</div>
-   <div class="selco-pw" id="selCoPwPanel">${pwPanelHtml()}</div>
+   ${pwPopupOpen?pwPopupHtml():""}
    <div class="selco-foot">
     <span class="selco-key"><b>↑ ↓</b>&nbsp; Select</span>
-    <span class="selco-key"><b>Enter</b>&nbsp; Open Company</span>
-    <span class="selco-key"><b>Click</b>&nbsp; Open</span>
+    <span class="selco-key"><b>Enter</b>&nbsp; Password</span>
+    <span class="selco-key"><b>Click</b>&nbsp; Password</span>
     <span class="selco-key"><b>Esc</b>&nbsp; ${selBoot?"Quit":"Back"}</span>
     <span class="selco-actions">
      <button type="button" onclick="alterCompany()">Alter Company</button>
@@ -16434,14 +16495,9 @@ window.__selCoHover=function(name){
  document.querySelectorAll(".selco-row").forEach(el=>
   el.classList.toggle("sel",el.dataset.company===name));
  pwSelectChanged()};
-window.__selCoPick=function(name){
- selName=name;ensureSelection();
- document.querySelectorAll(".selco-row").forEach(el=>
-  el.classList.toggle("sel",el.dataset.company===name));
- pwSelectChanged();
- setTimeout(()=>{const i=document.getElementById("selCoPw");
-  if(i)i.focus()},60)};
+window.__selCoPick=function(name){openPwPopup(name)};
 function showOpening(name,retry){
+ pwPopupOpen=false;
  view="selectcompany";document.body.classList.add("sap-select-company");
  $("main").innerHTML=`<div class="selco"><div class="selco-card" style="grid-template-columns:1fr">
   <section class="selco-right selco-loading">
@@ -16455,12 +16511,11 @@ function showOpening(name,retry){
 window.__selCoOpen=async function(name,retry){
  const target=name||selName;if(!target||pwBusy)return;
  if(!retry&&!pwUnlocked.has(target)){
-  selName=target;ensureSelection();
+  selName=target;ensureSelection();pwPopupOpen=true;updatePwPanel();
   const typedFirst=(document.getElementById("selCoPw")||{}).value||"";
   const st=await pwEnsure(target,true);
   if(!st||st.status!=="set"){
-   pwMode=st&&st.status==="none"?"setup":"admincheck";pwError="";updatePwPanel();
-   setTimeout(()=>{const i=document.getElementById("pwAdminPass");if(i)i.focus()},50);
+   pwMode=st&&st.status==="none"?"setup":"admincheck";pwError="";updatePwPanel();focusPwPopup();
    return}
   const input=document.getElementById("selCoPw");
   const typed=(input?input.value:"")||typedFirst;
@@ -16546,6 +16601,7 @@ switchCompany=async function(c){
  try{return await _switchCompany60(c)}
  finally{if(explicitOpen60===c)explicitOpen60=""}};
 companyModal=function(){
+ pwPopupOpen=false;
  selBoot=!(companyOpen&&loadedFor);
  if(!selName)selName=company;
  closeModal();renderSelectCompany();
@@ -16554,6 +16610,7 @@ companyModal=function(){
    if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany()}).catch(()=>{})}catch(e){}
 };
 shutCompany=function(){
+ pwPopupOpen=false;
  pwUnlocked.delete(company);
  const _oi=openCompanies65.indexOf(company);if(_oi>=0)openCompanies65.splice(_oi,1);
  companyOpen=false;loadedFor="";
@@ -16577,6 +16634,24 @@ document.addEventListener("keydown",function(e){
  if(/^F([2-9]|1[0-2])$/.test(e.key)){e.preventDefault();e.stopImmediatePropagation();return}
  if(e.altKey&&/^[fFgGkKyYzZoOeEmMpP]$/.test(e.key)){
   e.preventDefault();e.stopImmediatePropagation();return}
+ if(pwPopupOpen){
+  if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();
+   window.__pwClosePopup();return}
+  if(e.key==="Tab"){
+   const items=[...document.querySelectorAll("#selCoPwOverlay button:not(:disabled),#selCoPwOverlay input")];
+   if(items.length){const i=items.indexOf(document.activeElement);
+    e.preventDefault();e.stopImmediatePropagation();
+    items[(i+(e.shiftKey?-1:1)+items.length)%items.length].focus()}
+   return}
+  if(e.key==="ArrowDown"||e.key==="ArrowUp")return;
+  if(e.key==="Enter"){
+   const ae=document.activeElement;
+   if(ae&&ae.id==="selCoPw"){e.preventDefault();e.stopImmediatePropagation();
+    window.__selCoOpen(selName)}
+   else if(ae&&/^(pwNew1|pwNew2)$/.test(ae.id||"")){
+    e.preventDefault();e.stopImmediatePropagation();window.__pwSave()}
+   return}
+  return}
  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
   e.preventDefault();e.stopImmediatePropagation();
   const list=filteredCompanies();if(!list.length)return;
@@ -16589,10 +16664,8 @@ document.addEventListener("keydown",function(e){
   pwSelectChanged();
   return}
  if(e.key==="Enter"){
-  const ae=document.activeElement;
-  if(ae&&/^(pwAdminEmail|pwAdminPass|pwNew1|pwNew2)$/.test(ae.id||""))return;
   e.preventDefault();e.stopImmediatePropagation();
-  if(selName)window.__selCoOpen(selName);return}
+  if(selName)openPwPopup(selName);return}
  if(e.key==="Escape"){
   e.preventDefault();e.stopImmediatePropagation();
   if(!selBoot&&companyOpen&&loadedFor){
@@ -16605,15 +16678,16 @@ document.addEventListener("keydown",function(e){
    stay on Select Company so the next login starts a fresh list. */
 const _quitYes65=quitYes;
 quitYes=function(){
+ pwPopupOpen=false;
  rememberLast65(company);
  openCompanies65.length=0;pwUnlocked.clear();
  companyOpen=false;loadedFor="";selBoot=true;selName=company;vf=null;
  try{localStorage.setItem("sap-company-open","0")}catch(e){}
  closeModal();renderSelectCompany();
  _quitYes65()};
-window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,pick:window.__selCoPick,pwEnsure,pwVerify,pwMakeRecord,pwCache,pwUnlocked,
+window.__sapSelectCompany={render:renderSelectCompany,open:window.__selCoOpen,pick:window.__selCoPick,openPopup:openPwPopup,closePopup:window.__pwClosePopup,pwEnsure,pwVerify,pwMakeRecord,pwCache,pwUnlocked,
  openCompanies:openCompanyNames65,
- state:()=>({view,selName,selBoot,loadedFor,companyOpen,openCompanies:openCompanyNames65()})};
+ state:()=>({view,selName,selBoot,loadedFor,companyOpen,pwPopupOpen,openCompanies:openCompanyNames65()})};
 /* Boot: blank safe state only; no previous-company hisab is loaded
    until Afia selects a company. Page sits behind the 2s white-box
    loading screen, then Select Company is the first page. */
