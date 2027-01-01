@@ -4594,7 +4594,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.68";
+const APP_VERSION="2.12.69";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4758,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Trial Balance Debit and Credit now fit on mobile",
- "Grand Total amounts stay fully visible",
- "Day Book and reports fit without side scrolling"];
+ "2026 and 2027 stay live together",
+ "False Deleted Pending fixed",
+ "Only real changes stay Pending"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -10409,21 +10409,55 @@ async function olPrepareAsync(state){const vs=state.vouchers||[];olThrowIfCancel
 function olCurrentYear(){try{return parseInt(dhakaNow().date.slice(0,4))}catch(e){return new Date().getFullYear()}}
 function olDefaultYears(){const y=olCurrentYear();return[y-1,y]}
 function olNormYears(years){return[...new Set((years||[]).map(y=>parseInt(y)).filter(y=>y>1900&&y<2200))].sort((a,b)=>a-b)}
-function olUploadedYears(){const a=olMeta?olNormYears(olMeta.uploadedYears):[];
+function olOnlineScopeYears(){
  /* Audit 8: stale online-info from another company / a failed refresh
     must never define this company's online scope. */
- const b=(olOnlineInfo&&!olOnlineInfo.unknown&&
+ return (olOnlineInfo&&!olOnlineInfo.unknown&&
   (!olOnlineInfo.company||olOnlineInfo.company===company))
-  ?olNormYears(olOnlineInfo.years):[];
+  ?olNormYears(olOnlineInfo.years):[]}
+function olUploadedYears(){const a=olMeta?olNormYears(olMeta.uploadedYears):[];
  const legacy=olMeta&&olMeta.enabled?olNormYears(olMeta.selectedYears):[];
- return olNormYears([...a,...b,...legacy])}
-function olSyncYears(){const y=olMeta?olNormYears(olMeta.uploadedYears):[];
- const legacy=olMeta&&olMeta.enabled?olNormYears(olMeta.selectedYears):[];
- const base=y.length?y:(legacy.length?legacy:[]);
- if(!base.length)return[olCurrentYear()];
+ return olNormYears([...a,...olOnlineScopeYears(),...legacy])}
+/* v2.12.69 year rollover permanent fix (Afia 1 Jan 2027 screenshot:
+   Pending 37,858, Deleted 37,359): this PC's uploadedYears record can
+   be empty while 2026 is already online. Sync scope ignored the online
+   scope, fell back to [2027] only, so every 2026 voucher looked
+   Deleted and every opening-carry ledger looked Changed. Scope now
+   unions local uploaded years + online scope + legacy selection, and
+   prior sync evidence keeps previous+current live until the online
+   scope is refreshed. A genuinely new company stays current-year. */
+function olSyncYears(){
+ const base=olUploadedYears();
+ if(!base.length){
+  const evidence=!!(olMeta&&(olMeta.enabled||olMeta.lastSync||olMeta.lastPull||
+   Object.keys(olMeta.hashes||{}).length));
+  return evidence?olDefaultYears():[olCurrentYear()]}
  /* One Accounts rolling year: 2026 online thakle 2027 entry-o live
     sync hobe, alada upload lagbe na. Purono bochor Drive-ei thakbe. */
  return olNormYears([...base,olCurrentYear()].filter(yy=>yy>=Math.min(...base)))}
+async function olHealOnlineYears(scopeYears){
+ const scope=olNormYears(scopeYears);
+ if(!scope.length||!olMeta)return false;
+ if(olMeta.__company&&olMeta.__company!==company)return false;
+ const before=olNormYears(olMeta.uploadedYears);
+ const merged=olNormYears([...before,...scope]);
+ const added=merged.filter(y=>!before.includes(y));
+ let dirty=false;
+ if(added.length){olMeta.uploadedYears=merged;dirty=true}
+ const selMerged=olNormYears([...olNormYears(olMeta.selectedYears),...scope]);
+ if(selMerged.join(",")!==olNormYears(olMeta.selectedYears).join(",")){
+  olMeta.selectedYears=selMerged;dirty=true}
+ if(!olMeta.enabled){olMeta.enabled=true;dirty=true}
+ if(added.length){
+  /* Stale false Large Change review from the wrong scope must not
+     keep showing; the next scan recomputes real Pending only. */
+  const review=olMeta.largeReview||_olLargeReview;
+  if(review&&added.some(y=>!olNormYears(review.years).includes(y))){
+   olMeta.largeReview=null;_olLargeReview=null;_olSafeResult=null;dirty=true}
+  try{_olScanVer=-1;_olScanCompany=""}catch(e){}
+ }
+ if(dirty)await olSaveMeta();
+ return added.length>0}
 function olSelectedYears(){return olSyncYears()} /* sync scope, UI tick na */
 function olCutoffYear(){return Math.min(...olSelectedYears())} /* earliest ticked year */
 function olOnlineYears(){return olSelectedYears()}
@@ -10777,7 +10811,7 @@ function olRenderChip(){try{let el=document.getElementById("olChip");const strip
   +(_metaMine&&olMeta.lastSync&&!q?" • "+olFmtSyncTime(olMeta.lastSync):"");
  el.title="Online SeaWave (Supabase) — click for status"}catch(e){}}
 /* ---- scan local changes into queue ---- */
-let _olScanVer=-1,_olScanCompany="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
+let _olScanVer=-1,_olScanCompany="",_olScanScope="";const _olVer=()=>typeof _dataVer!=="undefined"?_dataVer:0;
 /* False pending clear: changed record online-e canonical hash-e mile gele
    re-upload na kore base hash migrate. Genuine change mile na, queue-te thake. */
 async function olHeadBatch(ids,want,onDone){const same=new Set(),verify=[];let idx=0,checked=0;
@@ -10820,7 +10854,8 @@ async function olReconcile(changed){
  if(same.size)await olSaveMeta();
  return changed.filter(e=>!same.has(e.entity_id))}
 async function olScan(force){if(!olMeta||olSuppress||!S||sapStateUnloaded(S)||sapDamagedEmpty(S,olMeta))return{changed:[],deleted:[]};
- if(!force&&!olMeta._forceExtra&&_olScanCompany===company&&_olScanVer===_olVer()&&olMeta._entities)
+ if(!force&&!olMeta._forceExtra&&_olScanCompany===company&&_olScanVer===_olVer()&&
+  _olScanScope===olSelectedYears().join(",")&&olMeta._entities)
   return{changed:olMeta._entities.filter(e=>olMeta.queue.includes(e.entity_id)),
    deleted:olMeta.queue.filter(id=>!olMeta._entities.some(e=>e.entity_id===id))};
  if(olBusy)olSetProgress("Checking local changes…",true);
@@ -10845,7 +10880,7 @@ async function olScan(force){if(!olMeta||olSuppress||!S||sapStateUnloaded(S)||sa
  const newQueue=[...d.changed.map(e=>e.entity_id),...d.deleted];
  const queueChanged=newQueue.length!==olMeta.queue.length||newQueue.some((id,i)=>id!==olMeta.queue[i]);
  olMeta.queue=newQueue;olMeta._entities=entities;
- _olScanVer=_olVer();_olScanCompany=company;
+ _olScanVer=_olVer();_olScanCompany=company;_olScanScope=olSelectedYears().join(",");
  if(queueChanged)await olSaveMeta();
  olRenderChip();return d}
 /* v2.9.9 One Accounts auto-sync (Afia approved): save-er por debounce
@@ -11391,6 +11426,7 @@ async function olRefreshOnlineYears(){
    olOnlineInfo={years:olNormYears(scope.onlineYears),yearCounts:scope.yearCounts||{},
     archivedYears:scope.archivedYears||[],onlineVouchers:scope.onlineVouchers||0,
     company:forCompany,source:"extra",at:olNow()};
+   if(company===forCompany)await olHealOnlineYears(olOnlineInfo.years);
    return olOnlineInfo}
   /* extra missing/stale: probe online voucher years directly */
   const anyV=await olApi("apex_online_entities?company=eq."+encodeURIComponent(forCompany)+
@@ -11413,6 +11449,7 @@ async function olRefreshOnlineYears(){
    onlineVouchers:0,unknown:true,company};return olOnlineInfo}
   olOnlineInfo={years:olNormYears(years),yearCounts:{},archivedYears:[],
    onlineVouchers:0,company:forCompany,source:"voucher-years",at:olNow()};
+  if(company===forCompany)await olHealOnlineYears(olOnlineInfo.years);
  }catch(e){
   olOnlineInfo={years:[],yearCounts:{},archivedYears:[],onlineVouchers:0,
    unknown:true,company:forCompany,at:olNow()}}
@@ -11777,10 +11814,10 @@ async function olSafeCheck(){
   await olRefreshOnlineYears();
   if(olOnlineInfo&&olOnlineInfo.unknown)throw new Error("Online years could not be checked. Nothing was changed — check internet/login, then press Safe Check again.");
   const onlineYears=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
-  const localYears=olNormYears(olMeta.uploadedYears);
   if(!onlineYears.length)throw new Error("No online year found for "+company+". Nothing was changed.");
-  if(localYears.join(",")!==onlineYears.join(","))
-   throw new Error("Online year mismatch for "+company+": this PC shows "+(localYears.join(" + ")||"none")+", online shows "+onlineYears.join(" + ")+". Nothing was changed.");
+  /* v2.12.69: empty/stale local uploadedYears heals from online scope
+     instead of blocking Safe Check forever at year rollover. */
+  await olHealOnlineYears(onlineYears);
   const d=await olScan(true);
   const changed=d.changed||[],deleted=d.deleted||[];
   const ids=[...changed.map(e=>e.entity_id),...deleted];
@@ -11901,7 +11938,7 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  /* Held queue/conflicts also stay pull-only on auto-sync: re-scanning
     and re-pushing them every 90s was part of the loop. They wait for
     manual Sync Now / conflict choice, chip still shows Pending. */
- if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending&&!olDayEndUnchecked().length&&!olDirtyVoucherIds().length){
+ if(quiet&&!_olLocalDirty&&Date.now()-_olLastFullSyncAt<1800000&&olMeta.enabled&&!olBaselineNeeded()&&!olMeta.baselinePullPending&&!olMeta.largeReview&&(olMeta.queue||[]).length<=2000&&!olDayEndUnchecked().length&&!olDirtyVoucherIds().length){
   try{const _appliedFast=await olPull(false,false,6*3600000);
    await olRpAutoSync(false,false);
    olSetStatus(olConflicts.length?"Conflict — check Online SeaWave":"Saved Online");
@@ -11912,6 +11949,11 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
   return}
  const _dirtyAtStart=_olLocalDirty;_olLocalDirty=false;
  try{await olAcquireUploadLock("Sync Now");_syncLocked=true;
+  /* v2.12.69: refresh + heal online years BEFORE pull/scan so a
+     rollover PC never scans with current-year-only scope. */
+  await olRefreshOnlineYears();
+  if(olOnlineInfo&&olOnlineInfo.unknown&&olMetaOnlineEvidence())
+   throw new Error("Online years could not be checked. Nothing was uploaded or deleted — check internet/login, then press Sync Now again.");
   const _baselineMade=await olEstablishBaselineIfNeeded();
   if(olBaselineNeeded()){
    /* Old local data, company not online yet: Sync Now must not upload
@@ -12018,7 +12060,7 @@ async function olPartScopeYears(){
  if(olOnlineInfo&&olOnlineInfo.unknown)
   throw new Error("Online years could not be checked. Nothing was uploaded — check internet/login, then try again.");
  const online=olOnlineInfo?olNormYears(olOnlineInfo.years):[];
- if(online.length)return online;
+ if(online.length)return olNormYears([...online,olCurrentYear()]);
  const ticked=olReadTicks("ol-year-check")||[];
  return ticked.length?ticked:olSyncYears()}
 
@@ -12817,7 +12859,14 @@ async function olRepairCompanyData(){
  }finally{_coRepairing=false;olRenderChip()}}
 window.olRepairCompanyData=olRepairCompanyData;
 async function olModal(){if(!olMeta)await olLoadMeta();
- if(await olEnsureToken()&&!olBusy){try{await olRefreshStorage();await olResetStaleUploadFlags()}catch(e){}}
+ if(await olEnsureToken()&&!olBusy){try{await olRefreshStorage();await olResetStaleUploadFlags();
+  /* v2.12.69: stale false review from wrong rollover scope clears on
+     open by rescanning with healed 2026+2027 scope (no upload). */
+  if(olMeta.largeReview&&olOnlineScopeYears().length){
+   const _d=await olScan(true);
+   if(_d.changed.length<=2000&&_d.deleted.length<=50){
+    olMeta.largeReview=null;_olLargeReview=null;_olSafeResult=null;await olSaveMeta()}}
+ }catch(e){}}
  const t=olTrial(S);const uploaded=olUploadedYears(),uploadedSet=new Set(uploaded);
  const stats=olYearStats(S);
  const total=olStorage?olStorage.totalBytes:0;const pct=Math.min(100,olMB(total)/OL_LIMIT_MB*100);
@@ -12949,7 +12998,7 @@ window.deleteVouchersByDateModal=deleteVouchersByDateModal;window.deleteVouchers
 window.deleteVouchersByDateConfirm=deleteVouchersByDateConfirm;window.__olClearDeletedVch=olClearDeletedVch;
 window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYearsFor,olShouldArchive,
  olCurrentYear,olCutoffYear,olOnlineYears,olScopedState,olPreSums,olCleanupOnlineOldYears,olEnsureDriveFullArchive,
- olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
+ olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olHealOnlineYears,olOnlineScopeYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olDayEndRescue,olDayEndUnchecked,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
  olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,olIdleStatus,olHealEnabled,olMetaOnlineEvidence,setStorage:s=>{olStorage=s}};
