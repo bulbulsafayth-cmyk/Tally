@@ -3040,7 +3040,9 @@ function importChunk(c,total,existing){
    const ledger=brandShopLedgerAlias(tag(b,"LEDGERNAME"))||tag(b,"LEDGERNAME");if(!ledger)continue;
    const bills=blocks(b,"BILLALLOCATIONS.LIST").map(x=>({name:tag(x,"NAME"),amount:num(tag(x,"AMOUNT")),
     due:(()=>{const bd=tag(x,"BILLDATE");return bd.length===8?bd.slice(0,4)+"-"+bd.slice(4,6)+"-"+bd.slice(6,8):""})()}));
-   entries.push({ledger,amount:num(tag(b,"AMOUNT")),bills});
+   const allocations=[];for(const ca of blocks(b,"CATEGORYALLOCATIONS.LIST")){const category=tag(ca,"CATEGORY")||"Salary";
+    for(const cc of blocks(ca,"COSTCENTREALLOCATIONS.LIST")){const nm=tag(cc,"NAME");if(nm)allocations.push({category,name:nm,amount:num(tag(cc,"AMOUNT"))})}}
+   entries.push({ledger,amount:num(tag(b,"AMOUNT")),bills,...(allocations.length?{allocations}:{})});
    if(!S.ledgers[ledger])S.ledgers[ledger]={name:ledger,parent:"Suspense A/c",opening:0}}
   /* Invoice-mode vouchers keep the sales/purchase ledger inside
     ALLINVENTORYENTRIES > ACCOUNTINGALLOCATIONS (e.g. Sales Accessories).
@@ -3243,6 +3245,9 @@ ${entries.map(e=>`<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(xmlAscii(e.ledger)
 <AMOUNT>${(+e.amount).toFixed(2)}</AMOUNT>
 ${(e.bills||[]).map(b=>`<BILLALLOCATIONS.LIST><NAME>${xmlEsc(xmlAscii(b.name))}</NAME><BILLTYPE>${b.amount<0?'New Ref':'Agst Ref'}</BILLTYPE><AMOUNT>${(+b.amount).toFixed(2)}</AMOUNT></BILLALLOCATIONS.LIST>`).join("\n")}
 ${allocFor(e)}
+${(e.allocations||[]).length?`<CATEGORYALLOCATIONS.LIST><CATEGORY>${xmlEsc(xmlAscii((e.allocations[0]||{}).category||"Salary"))}</CATEGORY>
+${e.allocations.map(a=>`<COSTCENTREALLOCATIONS.LIST><NAME>${xmlEsc(xmlAscii(a.name))}</NAME><AMOUNT>${(+a.amount).toFixed(2)}</AMOUNT></COSTCENTREALLOCATIONS.LIST>`).join("\n")}
+</CATEGORYALLOCATIONS.LIST>`:""}
 </ALLLEDGERENTRIES.LIST>`).join("\n")}
 </VOUCHER></TALLYMESSAGE>`}
 function exportXML(){const list=S.vouchers.filter(v=>v.date>=period.from&&v.date<=period.to);
@@ -4594,7 +4599,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.69";
+const APP_VERSION="2.12.70";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4758,9 +4763,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "2026 and 2027 stay live together",
- "False Deleted Pending fixed",
- "Only real changes stay Pending"];
+ "Employee-wise Payroll added",
+ "Fixed Salary auto-fill, monthly edit",
+ "Payslip, report and Tally XML ready"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16769,5 +16774,576 @@ try{
  }`;
  document.head.appendChild(st);
  window.__sapMobileTrial68=true;
+})();
+</script>
+
+<script>
+/* v2.12.70 Employee-wise Payroll (Afia approved premium demo 1 Jan 2027).
+   Additive only: existing vouchers/hisab are never changed by opening or
+   setting up Payroll. A salary voucher posts only when Afia presses
+   Accept Payroll. Setup, drafts and posted runs live in
+   S.modules.payroll inside the open company state, so they follow the
+   existing company-wise backup and extra:company online sync. */
+(function(){
+"use strict";
+const st=document.createElement("style");st.id="sapPayroll70";st.textContent=`
+.pay-wrap{max-width:1240px;margin:0 auto}
+.pay-head{background:linear-gradient(135deg,#0a2e4f,#0b5b78);color:#fff;border-radius:20px;padding:22px 24px;margin-bottom:14px}
+.pay-head h1{margin:0;font-size:32px;line-height:1.15}.pay-head p{margin:6px 0 0;color:#cdeaf2}
+.pay-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:14px 0}
+.pay-tools label{font-weight:700;color:#36566d}.pay-tools .inp{margin-top:5px}
+.pay-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0}
+.pay-card{background:#f2f8fb;border:1px solid #c9dde8;border-radius:16px;padding:15px}
+.pay-card .l{color:#5b7186;font-weight:700}.pay-card .v{font-size:29px;font-weight:900;color:#0a2e4f;margin-top:4px}
+.pay-card.inc .v{color:#008b8b}.pay-card.pen .v{color:#d97706}.pay-card.net{background:#e9f9ef;border-color:#a7dfba}.pay-card.net .v{color:#07934f}
+.pay-table{width:100%;border-collapse:separate;border-spacing:0 7px}
+.pay-table th{background:#cfe6f2;color:#0a2e4f;padding:11px;text-align:left}.pay-table th.r,.pay-table td.r{text-align:right}
+.pay-table td{background:#f7fbfd;padding:9px 11px;vertical-align:middle}
+.pay-table tr td:first-child{border-radius:12px 0 0 12px}.pay-table tr td:last-child{border-radius:0 12px 12px 0}
+.pay-name{font-weight:850;color:#12324f;font-size:17px}.pay-sub{color:#6b8296;font-size:13px}
+.pay-pill{display:inline-block;border-radius:99px;padding:4px 12px;font-weight:800;font-size:13px;background:#dff5f2;color:#087f7a}
+.pay-pill.office{background:#fff0d6;color:#b45309}
+.pay-edit{background:#fff8dc!important;border:1px solid #f0c75e!important;border-radius:10px;text-align:right;font-weight:800;min-width:105px}
+.pay-pen{display:grid;grid-template-columns:1fr 1fr;gap:6px;min-width:205px}.pay-pen small{display:block;color:#7a6a35;text-align:right}
+.pay-net{font-weight:900;color:#07934f;font-size:18px;white-space:nowrap}
+.pay-total td{background:#fff0bd!important;font-weight:900;color:#12324f}
+.pay-post{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.pay-box{border:1px solid #c9dde8;background:#f2f8fb;border-radius:16px;padding:16px}
+.pay-box.warnbox{background:#fffaf0;border-color:#f0c75e}
+.pay-line{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.pay-toggle{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.pay-toggle button{border:2px solid #9db8c9;background:#fff;border-radius:99px;padding:12px;font-weight:900;color:#5b7186}
+.pay-toggle button.on{background:#0a2e4f;color:#fff;border-color:#0a2e4f}
+.pay-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.pay-accept{background:#07934f!important;border-color:#07934f!important;font-size:18px;padding:13px 24px}
+.pay-empty{text-align:center;padding:34px 18px}.pay-empty h2{color:#0a2e4f}
+.pay-slip{max-width:620px;margin:0 auto;background:#fff;border:1px solid #c9dde8;border-radius:18px;padding:26px}
+.pay-slip h2{margin:0;color:#0a2e4f}.pay-slip .pay-line{border-bottom:1px solid #e5eef4;padding:11px 0}
+@media(max-width:900px){
+ .pay-wrap{width:100%;max-width:100%}.pay-head{padding:18px 16px;border-radius:16px}.pay-head h1{font-size:25px}
+ .pay-cards{grid-template-columns:1fr 1fr}.pay-card .v{font-size:22px;overflow-wrap:anywhere}
+ .pay-post{grid-template-columns:1fr}.pay-tools>*{flex:1 1 150px}.pay-tools button{flex:1 1 140px}
+ .pay-table,.pay-table tbody,.pay-table tr,.pay-table td{display:block;width:100%}
+ .pay-table thead{display:none}.pay-table tr{background:#f7fbfd;border:1px solid #d7e5ee;border-radius:16px;padding:12px;margin:0 0 12px}
+ .pay-table td{background:transparent;padding:6px 2px}.pay-table td.r{text-align:left}
+ .pay-table td:before{content:attr(data-l);display:block;color:#5b7186;font-size:12px;font-weight:800;text-transform:uppercase;margin-bottom:3px}
+ .pay-table td:first-child:before{display:none}.pay-edit{width:100%;min-height:48px;font-size:17px}
+ .pay-pen{grid-template-columns:1fr 1fr;min-width:0}.pay-pen small{text-align:left}
+ .pay-total{display:grid!important;grid-template-columns:1fr 1fr;gap:4px 12px;background:#fff0bd!important}
+ .pay-actions button{flex:1 1 150px;min-height:50px}
+}
+@media print{.pay-head{background:#fff!important;color:#000;border:1px solid #999}.pay-head p{color:#333}}`;
+document.head.appendChild(st);
+
+let payMonth="",payRows=null,payImportRows=null,payReportMonth="";
+const money=n=>Math.round((+n||0)*100)/100;
+const monthNames=["January","February","March","April","May","June","July","August","September","October","November","December"];
+function payData(){
+ ensureSettings();if(!S.modules)S.modules={};
+ if(!S.modules.payroll||typeof S.modules.payroll!=="object"||Array.isArray(S.modules.payroll))
+  S.modules.payroll={employees:[],runs:[],drafts:{},settings:{}};
+ const p=S.modules.payroll;
+ if(!Array.isArray(p.employees))p.employees=[];
+ if(!Array.isArray(p.runs))p.runs=[];
+ if(!p.drafts||typeof p.drafts!=="object")p.drafts={};
+ if(!p.settings)p.settings={};
+ const d={salaryLedger:"Salary",incentiveLedger:"Sale Incentive",variousPenaltyLedger:"Various Penalty",
+  attendancePenaltyLedger:"Attendence Penalty",cashLedger:"Cash",individualLedger:false};
+ for(const k in d)if(p.settings[k]===undefined)p.settings[k]=d[k];
+ return p;
+}
+function payMonthLabel(m){const a=String(m||"").split("-");return monthNames[(+a[1]||1)-1]+" "+a[0]}
+function payMonthRange(m){const a=String(m).split("-"),y=+a[0],mo=+a[1];
+ const last=new Date(y,mo,0).getDate();
+ return{from:y+"-"+String(mo).padStart(2,"0")+"-01",to:y+"-"+String(mo).padStart(2,"0")+"-"+String(last).padStart(2,"0"),
+  narration:"1-"+monthNames[mo-1].slice(0,3)+"-"+y+" to "+last+"-"+monthNames[mo-1].slice(0,3)+"-"+y}}
+function payCurrentMonth(){const t=today();return t.slice(0,7)}
+function payEmployees(activeOnly){return payData().employees.filter(e=>!activeOnly||e.active!==false)}
+function payRunFor(m){const p=payData();return p.runs.find(r=>r.month===m&&S.vouchers.some(v=>v.id===r.voucherId))||null}
+function payDraftRows(m){
+ const p=payData(),saved=(p.drafts[m]&&p.drafts[m].rows)||{};
+ return payEmployees(true).map(e=>{const r=saved[e.id]||{};
+  return{employeeId:e.id,name:e.name,type:e.type||"Office",department:e.department||"",
+   salary:money(r.salary===undefined?e.fixedSalary:r.salary),
+   incentive:money(r.incentive||0),variousPenalty:money(r.variousPenalty||0),
+   attendancePenalty:money(r.attendancePenalty||0)}});
+}
+function payTotals(rows){const t={salary:0,incentive:0,variousPenalty:0,attendancePenalty:0,penalty:0,net:0,count:rows.length};
+ for(const r of rows){t.salary+=+r.salary||0;t.incentive+=+r.incentive||0;
+  t.variousPenalty+=+r.variousPenalty||0;t.attendancePenalty+=+r.attendancePenalty||0}
+ t.penalty=t.variousPenalty+t.attendancePenalty;t.net=t.salary+t.incentive-t.penalty;
+ for(const k in t)if(k!=="count")t[k]=money(t[k]);return t}
+function paySaveDraft(){
+ if(!payMonth||!payRows)return;const p=payData(),rows={};
+ for(const r of payRows)rows[r.employeeId]={salary:r.salary,incentive:r.incentive,
+  variousPenalty:r.variousPenalty,attendancePenalty:r.attendancePenalty};
+ p.drafts[payMonth]={rows,individualLedger:!!p.settings.individualLedger,updatedAt:new Date().toISOString()};
+ save();
+}
+function payLedgerOptions(selected){
+ return Object.keys(S.ledgers||{}).sort().map(n=>`<option value="${esc(n)}" ${n===selected?"selected":""}>${esc(n)}</option>`).join("");
+}
+function paySettingsHtml(){
+ const s=payData().settings;
+ const field=(label,key)=>`<label>${label}<select class="inp" onchange="paySetLedger('${key}',this.value)">
+  <option value="">Select exact ledger</option>${payLedgerOptions(s[key])}</select></label>`;
+ return `<details class="card" style="margin-top:14px"><summary style="font-weight:900;color:#0a2e4f;cursor:pointer">Payroll Ledger Settings</summary>
+ <p class="muted">Exact ledger names only. Nothing is created or changed silently.</p>
+ <div class="pay-tools">${field("Salary Ledger","salaryLedger")}${field("Incentive Ledger","incentiveLedger")}
+ ${field("Various Penalty Ledger","variousPenaltyLedger")}${field("Attendance Penalty Ledger","attendancePenaltyLedger")}
+ ${field("Cash / Bank Ledger","cashLedger")}</div></details>`;
+}
+window.paySetLedger=function(key,val){payData().settings[key]=val;save();viewPayroll()};
+window.paySetMonth=function(m){paySaveDraft();payMonth=m;payRows=null;viewPayroll()};
+window.paySetIndividual=function(on){payData().settings.individualLedger=!!on;paySaveDraft();viewPayroll()};
+window.payEdit=function(i,field,val){
+ if(!payRows||!payRows[i])return;payRows[i][field]=money(val);
+ const r=payRows[i],net=money(r.salary+r.incentive-r.variousPenalty-r.attendancePenalty);
+ const el=document.getElementById("payNet"+i);if(el)el.textContent=fmt(net);
+ const t=payTotals(payRows);
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=fmt(v)};
+ set("payTotSalary",t.salary);set("payTotIncentive",t.incentive);set("payTotPenalty",t.penalty);set("payTotNet",t.net);
+ set("payPostSalary",t.salary);set("payPostIncentive",t.incentive);set("payPostVarious",t.variousPenalty);
+ set("payPostAttendance",t.attendancePenalty);set("payPostCash",t.net);
+ clearTimeout(window._payDraftT);window._payDraftT=setTimeout(paySaveDraft,350);
+};
+window.payCopyPrevious=function(){
+ const p=payData(),prev=[...p.runs].filter(r=>r.month<payMonth).sort((a,b)=>a.month<b.month?1:-1)[0];
+ const draftMonths=Object.keys(p.drafts).filter(m=>m<payMonth).sort().reverse();
+ let source=null;
+ if(prev)source=Object.fromEntries(prev.rows.map(r=>[r.employeeId,r]));
+ else if(draftMonths.length)source=p.drafts[draftMonths[0]].rows||{};
+ if(!source)return alert("No previous month Payroll found to copy.");
+ for(const r of payRows){const x=source[r.employeeId];if(!x)continue;
+  r.incentive=money(x.incentive||0);r.variousPenalty=money(x.variousPenalty||0);
+  r.attendancePenalty=money(x.attendancePenalty||0)}
+ paySaveDraft();viewPayroll();toast("Previous month Incentive and Penalty copied. Please check before Accept.");
+};
+
+function viewPayroll(){
+ view="payroll";ledgerOpen=false;const p=payData();
+ if(!payMonth)payMonth=payCurrentMonth();
+ if(!payRows)payRows=payDraftRows(payMonth);
+ const run=payRunFor(payMonth),t=payTotals(payRows),s=p.settings;
+ const rowsHtml=payRows.map((r,i)=>{
+  const net=money(r.salary+r.incentive-r.variousPenalty-r.attendancePenalty);
+  return `<tr><td><div class="pay-name">${esc(r.name)}</div><div class="pay-sub">${esc(r.department||"")}</div></td>
+  <td data-l="Type"><span class="pay-pill ${r.type==="Office"?"office":""}">${esc(r.type)}</span></td>
+  <td class="r" data-l="Fixed Salary"><input class="inp pay-edit" type="number" min="0" step="0.01" value="${r.salary}" onchange="payEdit(${i},'salary',this.value)"></td>
+  <td class="r" data-l="Incentive"><input class="inp pay-edit" type="number" min="0" step="0.01" value="${r.incentive}" onchange="payEdit(${i},'incentive',this.value)"></td>
+  <td class="r" data-l="Penalty"><div class="pay-pen">
+   <label><small>Various</small><input class="inp pay-edit" type="number" min="0" step="0.01" value="${r.variousPenalty}" onchange="payEdit(${i},'variousPenalty',this.value)"></label>
+   <label><small>Attendance</small><input class="inp pay-edit" type="number" min="0" step="0.01" value="${r.attendancePenalty}" onchange="payEdit(${i},'attendancePenalty',this.value)"></label></div></td>
+  <td class="r" data-l="Net Pay"><span class="pay-net" id="payNet${i}">${fmt(net)}</span></td>
+  <td class="r" data-l="Payslip"><button class="btn2" onclick="payPayslip(${i})">Payslip</button></td></tr>`}).join("");
+ $("main").innerHTML=`<div class="pay-wrap">
+ <div class="pay-head"><h1>Employee-wise Payroll</h1>
+ <p>${esc(company)} • DSO + Office together • Fixed Salary auto-fill • Monthly Incentive / Penalty edit</p></div>
+ <div class="card">
+  <div class="pay-tools">
+   <label>Payroll Month<input class="inp" type="month" value="${payMonth}" onchange="paySetMonth(this.value)"></label>
+   <button class="btn2" onclick="payCopyPrevious()">Copy Previous Month</button>
+   <button class="btn2" onclick="payEmployeeSetup()">Employee Setup</button>
+   <label class="btn2" style="display:inline-flex;align-items:center;cursor:pointer">Import Employee Masters
+    <input type="file" accept=".xml" style="display:none" onchange="payImportPreview(this)"></label>
+   <button class="btn2" onclick="viewPayrollReport()">Payroll Report</button>
+  </div>
+  ${run?`<div class="ok"><b>${esc(payMonthLabel(payMonth))} Payroll already posted.</b>
+   Voucher No. ${esc(run.voucherNumber||"")} • Net Pay ${fmt(run.totals.net)}.
+   Duplicate posting is blocked. <button class="btn2" onclick="viewPayrollReport('${payMonth}')">View Report</button></div>`:""}
+  ${!payRows.length?`<div class="pay-empty"><h2>No employee setup yet</h2>
+   <p class="muted">Import the latest Tally Masters XML for an employee preview, or add employees one by one.
+   No salary will post during setup.</p>
+   <p class="row" style="justify-content:center"><label class="btn" style="cursor:pointer">Import Employee Masters
+   <input type="file" accept=".xml" style="display:none" onchange="payImportPreview(this)"></label>
+   <button class="btn2" onclick="payEmployeeForm()">+ Add Employee</button></p></div>`:
+  `<div class="pay-cards">
+    <div class="pay-card"><div class="l">Total Salary</div><div class="v" id="payTotSalary">${fmt(t.salary)}</div></div>
+    <div class="pay-card inc"><div class="l">Incentive</div><div class="v" id="payTotIncentive">${fmt(t.incentive)}</div></div>
+    <div class="pay-card pen"><div class="l">Penalty</div><div class="v" id="payTotPenalty">${fmt(t.penalty)}</div></div>
+    <div class="pay-card net"><div class="l">Total Net Pay</div><div class="v" id="payTotNet">${fmt(t.net)}</div></div>
+   </div>
+   <table class="pay-table"><thead><tr><th>Employee</th><th>Type</th><th class="r">Fixed Salary</th>
+   <th class="r">Incentive</th><th class="r">Penalty</th><th class="r">Net Pay</th><th class="r">Payslip</th></tr></thead>
+   <tbody>${rowsHtml}
+   <tr class="pay-total"><td>TOTAL (${t.count} persons)</td><td></td><td class="r">${fmt(t.salary)}</td>
+   <td class="r">${fmt(t.incentive)}</td><td class="r">${fmt(t.penalty)}</td><td class="r">${fmt(t.net)}</td><td></td></tr>
+   </tbody></table>
+   <p class="muted">Yellow box = this month edit • Net Pay = Salary + Incentive − Penalty</p>
+   <div class="pay-post">
+    <div class="pay-box"><h3 style="margin-top:0">Voucher Posting (Auto)</h3>
+     <div class="pay-line"><span>Dr ${esc(s.salaryLedger||"Salary")}</span><b id="payPostSalary">${fmt(t.salary)}</b></div>
+     <div class="pay-line"><span>Dr ${esc(s.incentiveLedger||"Sale Incentive")}</span><b id="payPostIncentive">${fmt(t.incentive)}</b></div>
+     <div class="pay-line"><span>Cr ${esc(s.variousPenaltyLedger||"Various Penalty")}</span><b id="payPostVarious">${fmt(t.variousPenalty)}</b></div>
+     <div class="pay-line"><span>Cr ${esc(s.attendancePenaltyLedger||"Attendence Penalty")}</span><b id="payPostAttendance">${fmt(t.attendancePenalty)}</b></div>
+     <div class="pay-line"><span>Cr ${esc(s.cashLedger||"Cash")}</span><b id="payPostCash">${fmt(t.net)}</b></div>
+     <p class="muted">Payroll voucher • ${esc(payMonthRange(payMonth).narration)} • Dr = Cr</p></div>
+    <div class="pay-box warnbox"><h3 style="margin-top:0">Post to Individual Ledger?</h3>
+     <div class="pay-toggle"><button class="${!s.individualLedger?"on":""}" onclick="paySetIndividual(false)">OFF ${!s.individualLedger?"✓":""}</button>
+     <button class="${s.individualLedger?"on":""}" onclick="paySetIndividual(true)">ON ${s.individualLedger?"✓":""}</button></div>
+     <p class="muted">${s.individualLedger?
+       "ON = total Salary / Incentive / Penalty ledger with each employee name allocation, so old Tally shows employee-wise Payroll.":
+       "OFF = total ledger only (old Tally style), no employee allocation."}</p></div>
+   </div>
+   <div class="pay-actions">
+    <button class="btn2" onclick="payEmployeeForm()">+ Add Employee</button>
+    <button class="btn2" onclick="viewPayrollReport()">Payroll Report</button>
+    <button class="btn2" onclick="go('gateway')">Cancel</button>
+    <button class="btn pay-accept" ${run?"disabled style='opacity:.45'":""} onclick="payAccept()">✓ Accept Payroll</button>
+   </div>`}
+ </div>${paySettingsHtml()}</div>`;
+ window.scrollTo(0,0);
+}
+window.viewPayroll=viewPayroll;
+
+window.payEmployeeSetup=function(){
+ const p=payData();
+ openModal(`<h2>Employee Setup — ${esc(company)}</h2>
+ <p class="muted">DSO + Office employees for this company only. Setup never posts salary.</p>
+ <p class="row"><button class="btn" onclick="payEmployeeForm()">+ Add Employee</button>
+ <label class="btn2" style="cursor:pointer">Import Employee Masters<input type="file" accept=".xml" style="display:none" onchange="payImportPreview(this)"></label></p>
+ ${p.employees.length?`<div class="tblwrap" style="max-height:55vh;overflow:auto"><table>
+ <tr><th>Employee</th><th>Type</th><th>Department</th><th class="r">Fixed Salary</th><th>Status</th><th>Action</th></tr>
+ ${p.employees.map((e,i)=>`<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.type||"Office")}</td>
+ <td>${esc(e.department||"")}</td><td class="r">${fmt(e.fixedSalary||0)}</td>
+ <td>${e.active===false?"Inactive":"Active"}</td>
+ <td class="row"><button class="btn2" onclick="payEmployeeForm(${i})">Edit</button>
+ <button class="btn2" onclick="payEmployeeToggle(${i})">${e.active===false?"Activate":"Deactivate"}</button></td></tr>`).join("")}
+ </table></div>`:'<p class="warn">No employees yet.</p>'}
+ <p class="row mt"><button class="btn2" onclick="closeModal();viewPayroll()">Close</button></p>`);
+};
+window.payEmployeeForm=function(idx){
+ const p=payData(),e=idx===undefined?{}:p.employees[idx];
+ openModal(`<h2>${idx===undefined?"Add":"Edit"} Employee</h2>
+ <label>Name<input id="payEmpName" class="inp" value="${esc(e.name||"")}"></label>
+ <label class="mt" style="display:block">Type<select id="payEmpType" class="inp">
+  <option ${e.type==="DSO"?"selected":""}>DSO</option><option ${e.type!=="DSO"?"selected":""}>Office</option></select></label>
+ <label class="mt" style="display:block">Department<input id="payEmpDept" class="inp" value="${esc(e.department||"")}" placeholder="Marketing Depertment / Accounts Depertment"></label>
+ <label class="mt" style="display:block">Fixed Salary<input id="payEmpSalary" class="inp" type="number" min="0" step="0.01" value="${+e.fixedSalary||0}"></label>
+ <label class="mt" style="display:block">WhatsApp Number (optional)<input id="payEmpPhone" class="inp" value="${esc(e.phone||"")}" placeholder="01XXXXXXXXX"></label>
+ <p class="row mt"><button class="btn" onclick="payEmployeeSave(${idx===undefined?"null":idx})">Save Employee</button>
+ <button class="btn2" onclick="payEmployeeSetup()">Cancel</button></p>`);
+ setTimeout(()=>{const x=$("payEmpName");if(x)x.focus()},40);
+};
+window.payEmployeeSave=function(idx){
+ if(!canDo("edit"))return alert("Your role is view-only.");
+ const name=$("payEmpName").value.trim();if(!name)return alert("Employee name is required.");
+ const p=payData();
+ if(p.employees.some((e,i)=>i!==idx&&e.name.toLowerCase()===name.toLowerCase()))
+  return alert("This employee name already exists in "+company+".");
+ const data={name,type:$("payEmpType").value,department:$("payEmpDept").value.trim(),
+  fixedSalary:money($("payEmpSalary").value),phone:$("payEmpPhone").value.trim()};
+ if(idx===null||idx===undefined)p.employees.push({id:"emp-"+Date.now()+"-"+Math.random().toString(36).slice(2,7),active:true,...data});
+ else Object.assign(p.employees[idx],data);
+ audit("Payroll Employee Setup",name+" • "+data.type+" • Fixed Salary "+fmt(data.fixedSalary));
+ save();payRows=null;payEmployeeSetup();toast("Employee saved. No salary posted.");
+};
+window.payEmployeeToggle=function(i){
+ const e=payData().employees[i];if(!e)return;e.active=e.active===false;
+ audit("Payroll Employee "+(e.active?"Activate":"Deactivate"),e.name);save();payRows=null;payEmployeeSetup();
+};
+
+function payDecodeXml(buf){
+ const b=new Uint8Array(buf);
+ if(b[0]===0xff&&b[1]===0xfe)return new TextDecoder("utf-16le").decode(buf);
+ if(b[0]===0xfe&&b[1]===0xff)return new TextDecoder("utf-16be").decode(buf);
+ return new TextDecoder("utf-8").decode(buf);
+}
+function payXmlTag(block,name){
+ const m=block.match(new RegExp("<"+name+"[^>]*>([\\s\\S]*?)</"+name+">","i"));
+ return m?m[1].replace(/<[^>]+>/g,"").trim()
+  .replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'"):"";
+}
+function payParseMasters(text){
+ const out=[];
+ const re=/<COSTCENTRE\s+[^>]*NAME="([^"]*)"[^>]*>([\s\S]*?)<\/COSTCENTRE>/gi;let m;
+ while((m=re.exec(text))){
+  const block=m[2];if(!/<FORPAYROLL>\s*Yes\s*<\/FORPAYROLL>/i.test(block))continue;
+  const rates={};let periodFrom="";
+  const periods=[...block.matchAll(/<EMPLOYEEPERIOD\.LIST>([\s\S]*?)<\/EMPLOYEEPERIOD\.LIST>/gi)];
+  for(const per of periods){
+   periodFrom=payXmlTag(per[1],"PERIODFROM")||periodFrom;
+   for(const r of per[1].matchAll(/<EMPLOYEERATE\.LIST>([\s\S]*?)<\/EMPLOYEERATE\.LIST>/gi)){
+    const nm=payXmlTag(r[1],"NAME");if(nm)rates[nm]=money(payXmlTag(r[1],"EMPTIMERATE"));
+   }
+  }
+  const parent=payXmlTag(block,"PARENT");
+  out.push({name:m[1].trim(),department:parent,
+   type:/marketing/i.test(parent)?"DSO":"Office",
+   designation:payXmlTag(block,"DESIGNATION"),joinDate:payXmlTag(block,"DATEOFJOIN"),
+   fixedSalary:money(rates["Salary"]||0),incentive:money(rates["Sale Incentive"]||0),
+   variousPenalty:money(rates["Various Penalty"]||0),
+   attendancePenalty:money(rates["Attendence Penalty"]||rates["Attendance Penalty"]||0),
+   ratePeriod:periodFrom,include:money(rates["Salary"]||0)>0});
+ }
+ return out;
+}
+window.payImportPreview=async function(input){
+ const f=input.files&&input.files[0];input.value="";if(!f)return;
+ try{
+  const rows=payParseMasters(payDecodeXml(await f.arrayBuffer()));
+  if(!rows.length)return alert("No Payroll employee master found in this XML. Please select the latest Tally Masters XML.");
+  payImportRows=rows;
+  const sel=rows.filter(r=>r.include),t=payTotals(sel.map(r=>({salary:r.fixedSalary,incentive:r.incentive,
+   variousPenalty:r.variousPenalty,attendancePenalty:r.attendancePenalty})));
+  openModal(`<h2>Import Employee Preview — ${esc(company)}</h2>
+  <p class="warn"><b>${rows.length} employees found.</b> ${sel.length} with Fixed Salary are selected.
+  Preview Salary <b>${fmt(t.salary)}</b> • Incentive <b>${fmt(t.incentive)}</b> • Penalty <b>${fmt(t.penalty)}</b>.
+  These Tally rates may be from the last Payroll month — check before posting. Import only saves setup; <b>no salary will post</b>.</p>
+  <div class="tblwrap" style="max-height:52vh;overflow:auto"><table>
+  <tr><th>Use</th><th>Employee</th><th>Type</th><th>Department</th><th class="r">Fixed Salary</th><th class="r">Last Incentive</th><th class="r">Last Penalty</th></tr>
+  ${rows.map((r,i)=>`<tr><td><input type="checkbox" ${r.include?"checked":""} onchange="payImportRows[${i}].include=this.checked"></td>
+  <td><b>${esc(r.name)}</b></td><td>${esc(r.type)}</td><td>${esc(r.department)}</td>
+  <td class="r">${fmt(r.fixedSalary)}</td><td class="r">${fmt(r.incentive)}</td>
+  <td class="r">${fmt(r.variousPenalty+r.attendancePenalty)}</td></tr>`).join("")}</table></div>
+  <label class="mt" style="display:block"><input type="checkbox" id="payImportDraft">
+   Also copy last Incentive / Penalty into ${esc(payMonthLabel(payMonth||payCurrentMonth()))} draft</label>
+  <p class="row mt"><button class="btn" onclick="payImportApply()">Import Selected Employees</button>
+  <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
+ }catch(e){alert("Could not read employee masters: "+e.message)}
+};
+window.payImportRows=null;
+Object.defineProperty(window,"payImportRows",{get:()=>payImportRows,set:v=>payImportRows=v});
+window.payImportApply=function(){
+ if(!canDo("edit"))return alert("Your role is view-only.");
+ const p=payData(),copyDraft=!!($("payImportDraft")&&$("payImportDraft").checked);
+ if(!payMonth)payMonth=payCurrentMonth();
+ if(!p.drafts[payMonth])p.drafts[payMonth]={rows:{}};
+ let added=0,updated=0;
+ for(const r of (payImportRows||[]).filter(x=>x.include)){
+  let e=p.employees.find(x=>x.name.toLowerCase()===r.name.toLowerCase());
+  if(!e){e={id:"emp-"+Date.now()+"-"+Math.random().toString(36).slice(2,7)};p.employees.push(e);added++}
+  else updated++;
+  Object.assign(e,{name:r.name,type:r.type,department:r.department,designation:r.designation||"",
+   joinDate:r.joinDate||"",fixedSalary:r.fixedSalary,active:true,source:"Tally Masters"});
+  if(copyDraft)p.drafts[payMonth].rows[e.id]={salary:r.fixedSalary,incentive:r.incentive,
+   variousPenalty:r.variousPenalty,attendancePenalty:r.attendancePenalty};
+ }
+ audit("Payroll Employee Import",added+" added, "+updated+" updated from Tally Masters preview");
+ save();payRows=null;closeModal();viewPayroll();
+ toast(added+" employees added, "+updated+" updated. No salary posted.");
+};
+
+function payNextNumber(date){
+ const y=String(date).slice(0,4);let max=0;
+ for(const v of S.vouchers)if(v.type==="Payroll"&&String(v.date).startsWith(y)){
+  const n=parseInt(String(v.number||"").replace(/\D/g,""),10);if(n>max)max=n}
+ return String(max+1);
+}
+window.payAccept=function(){
+ if(onlineViewBlock())return;
+ if(!canDo("edit"))return alert("Your role is view-only.");
+ const p=payData(),s=p.settings,range=payMonthRange(payMonth);
+ if(payRunFor(payMonth))return alert(payMonthLabel(payMonth)+" Payroll is already posted. Duplicate posting is blocked.");
+ if(!payRows||!payRows.length)return alert("Add employees first.");
+ const bad=payRows.filter(r=>r.salary<0||r.incentive<0||r.variousPenalty<0||r.attendancePenalty<0||
+  money(r.salary+r.incentive-r.variousPenalty-r.attendancePenalty)<0);
+ if(bad.length)return alert("Check these employees — Net Pay cannot be negative:\n"+bad.map(r=>r.name).join("\n"));
+ const t=payTotals(payRows);
+ if(t.salary<=0||t.net<=0)return alert("Total Salary and Net Pay must be more than zero.");
+ const needed=[[s.salaryLedger,"Salary"],[s.cashLedger,"Cash / Bank"]];
+ if(t.incentive>0)needed.push([s.incentiveLedger,"Incentive"]);
+ if(t.variousPenalty>0)needed.push([s.variousPenaltyLedger,"Various Penalty"]);
+ if(t.attendancePenalty>0)needed.push([s.attendancePenaltyLedger,"Attendance Penalty"]);
+ const missing=needed.filter(x=>!x[0]||!S.ledgers[x[0]]);
+ if(missing.length)return alert("Exact ledger not found for: "+missing.map(x=>x[1]).join(", ")+
+  ".\nChoose the exact ledger in Payroll Ledger Settings. Nothing was posted.");
+ const alloc=(field,sign)=>s.individualLedger?payRows.filter(r=>money(r[field])>0)
+  .map(r=>({category:"Salary",name:r.name,amount:money(sign*r[field])})):[];
+ const entries=[
+  {ledger:s.salaryLedger,amount:-t.salary,bills:[],...(s.individualLedger?{allocations:alloc("salary",-1)}:{})},
+  ...(t.incentive>0?[{ledger:s.incentiveLedger,amount:-t.incentive,bills:[],
+    ...(s.individualLedger?{allocations:alloc("incentive",-1)}:{})}]:[]),
+  ...(t.variousPenalty>0?[{ledger:s.variousPenaltyLedger,amount:t.variousPenalty,bills:[],
+    ...(s.individualLedger?{allocations:alloc("variousPenalty",1)}:{})}]:[]),
+  ...(t.attendancePenalty>0?[{ledger:s.attendancePenaltyLedger,amount:t.attendancePenalty,bills:[],
+    ...(s.individualLedger?{allocations:alloc("attendancePenalty",1)}:{})}]:[]),
+  {ledger:s.cashLedger,amount:t.net,bills:[]}];
+ const dr=entries.filter(e=>e.amount<0).reduce((a,e)=>a-e.amount,0);
+ const cr=entries.filter(e=>e.amount>0).reduce((a,e)=>a+e.amount,0);
+ if(Math.abs(dr-cr)>0.01)return alert("Payroll is not balanced. Debit "+fmt(dr)+" • Credit "+fmt(cr)+". Nothing was posted.");
+ if(!confirm("Accept "+payMonthLabel(payMonth)+" Payroll?\n\nDr Salary "+fmt(t.salary)+
+  "\nDr Incentive "+fmt(t.incentive)+"\nCr Penalty "+fmt(t.penalty)+
+  "\nCr "+s.cashLedger+" "+fmt(t.net)+"\n\nIndividual employee allocation: "+(s.individualLedger?"ON":"OFF")))
+  return;
+ const rows=payRows.map(r=>({...r,penalty:money(r.variousPenalty+r.attendancePenalty),
+  net:money(r.salary+r.incentive-r.variousPenalty-r.attendancePenalty)}));
+ const voucher={id:"payroll-"+payMonth+"-"+Date.now(),date:range.to,type:"Payroll",
+  number:payNextNumber(range.to),party:s.cashLedger,narration:range.narration,
+  entries,inventory:[],payroll:{month:payMonth,individualLedger:!!s.individualLedger,rows,totals:t}};
+ S.vouchers.push(voucher);
+ p.runs=p.runs.filter(r=>r.month!==payMonth);
+ p.runs.push({id:"run-"+payMonth,month:payMonth,date:range.to,voucherId:voucher.id,
+  voucherNumber:voucher.number,individualLedger:!!s.individualLedger,rows,totals:t,
+  postedAt:new Date().toISOString()});
+ delete p.drafts[payMonth];
+ audit("Accept Payroll",payMonthLabel(payMonth)+" • Voucher "+voucher.number+" • Net Pay "+fmt(t.net));
+ save();toast("Payroll voucher "+voucher.number+" posted • Net Pay "+fmt(t.net));
+ viewPayrollReport(payMonth);
+};
+
+function payFindRow(i,month){
+ if(month){const run=payData().runs.find(r=>r.month===month);return run&&run.rows[i]}
+ return payRows&&payRows[i];
+}
+window.payPayslip=function(i,month){
+ const r=payFindRow(i,month),m=month||payMonth;if(!r)return;
+ const net=money(r.salary+r.incentive-r.variousPenalty-r.attendancePenalty);
+ const emp=payData().employees.find(e=>e.id===r.employeeId)||{};
+ const text=company+"\nPayslip — "+r.name+" ("+payMonthLabel(m)+")\nFixed Salary: "+fmt(r.salary)+
+  "\nIncentive: + "+fmt(r.incentive)+"\nPenalty: - "+fmt(r.variousPenalty+r.attendancePenalty)+
+  "\nNet Pay: "+fmt(net);
+ const phone=String(emp.phone||"").replace(/\D/g,"");
+ const wa=phone?("https://wa.me/"+(phone.startsWith("880")?phone:"880"+phone.replace(/^0/,""))+"?text="+encodeURIComponent(text))
+  :("https://wa.me/?text="+encodeURIComponent(text));
+ openModal(`<div class="pay-slip"><h2>Payslip — ${esc(r.name)}</h2>
+ <p class="muted">${esc(company)} • ${esc(payMonthLabel(m))} • ${esc(r.type||"")}</p>
+ <div class="pay-line"><span>Fixed Salary</span><b>${fmt(r.salary)}</b></div>
+ <div class="pay-line"><span>Incentive</span><b>+ ${fmt(r.incentive)}</b></div>
+ <div class="pay-line"><span>Various Penalty</span><b>− ${fmt(r.variousPenalty)}</b></div>
+ <div class="pay-line"><span>Attendance Penalty</span><b>− ${fmt(r.attendancePenalty)}</b></div>
+ <div class="pay-line" style="font-size:20px"><span><b>Net Pay</b></span><b style="color:#07934f">${fmt(net)}</b></div>
+ <p class="row mt noprint"><button class="btn" onclick="window.print()">Print</button>
+ <a class="btn" style="text-decoration:none;background:#07934f;border-color:#07934f" target="_blank" rel="noopener" href="${wa}">WhatsApp</a>
+ <button class="btn2" onclick="closeModal()">Close</button></p></div>`);
+};
+function viewPayrollReport(month){
+ view="payrollreport";ledgerOpen=false;const p=payData();
+ const months=[...new Set(p.runs.map(r=>r.month))].sort().reverse();
+ payReportMonth=month||payReportMonth||months[0]||payMonth||payCurrentMonth();
+ const run=p.runs.find(r=>r.month===payReportMonth&&S.vouchers.some(v=>v.id===r.voucherId));
+ $("main").innerHTML=`<div class="pay-wrap"><div class="pay-head"><h1>Payroll Report</h1>
+ <p>${esc(company)} • Employee-wise Salary, Incentive, Penalty and Net Pay</p></div>
+ <div class="card"><div class="pay-tools">
+ <label>Payroll Month<input class="inp" type="month" value="${payReportMonth}" onchange="viewPayrollReport(this.value)"></label>
+ <button class="btn2" onclick="viewPayroll()">Payroll Entry</button>
+ <button class="btn2" onclick="window.print()">Print Report</button></div>
+ ${run?`<div class="ok"><b>${esc(payMonthLabel(run.month))}</b> • Payroll Voucher No. ${esc(run.voucherNumber||"")}
+ • Individual allocation ${run.individualLedger?"ON":"OFF"} • Net Pay <b>${fmt(run.totals.net)}</b></div>
+ <div class="pay-cards">
+  <div class="pay-card"><div class="l">Total Salary</div><div class="v">${fmt(run.totals.salary)}</div></div>
+  <div class="pay-card inc"><div class="l">Incentive</div><div class="v">${fmt(run.totals.incentive)}</div></div>
+  <div class="pay-card pen"><div class="l">Penalty</div><div class="v">${fmt(run.totals.penalty)}</div></div>
+  <div class="pay-card net"><div class="l">Total Net Pay</div><div class="v">${fmt(run.totals.net)}</div></div></div>
+ <table class="pay-table"><thead><tr><th>Employee</th><th>Type</th><th class="r">Fixed Salary</th>
+ <th class="r">Incentive</th><th class="r">Penalty</th><th class="r">Net Pay</th><th class="r">Payslip</th></tr></thead><tbody>
+ ${run.rows.map((r,i)=>`<tr><td><div class="pay-name">${esc(r.name)}</div><div class="pay-sub">${esc(r.department||"")}</div></td>
+ <td data-l="Type"><span class="pay-pill ${r.type==="Office"?"office":""}">${esc(r.type||"Office")}</span></td>
+ <td class="r" data-l="Fixed Salary">${fmt(r.salary)}</td><td class="r" data-l="Incentive">${fmt(r.incentive)}</td>
+ <td class="r" data-l="Penalty">${fmt(r.variousPenalty+r.attendancePenalty)}</td>
+ <td class="r" data-l="Net Pay"><span class="pay-net">${fmt(r.net)}</span></td>
+ <td class="r" data-l="Payslip"><button class="btn2" onclick="payPayslip(${i},'${run.month}')">Payslip</button></td></tr>`).join("")}
+ </tbody></table>`:`<div class="pay-empty"><h2>No posted Payroll for ${esc(payMonthLabel(payReportMonth))}</h2>
+ <p class="muted">Posted months will appear here with employee-wise report and payslips.</p></div>`}
+ </div></div>`;
+ window.scrollTo(0,0);
+}
+window.viewPayrollReport=viewPayrollReport;
+
+/* Old Tally compatibility preview before XML export. */
+function payExportInfo(list){
+ const payroll=list.filter(v=>v.type==="Payroll");
+ const employees=new Set(),ledgers=new Set();let allocations=0,balanced=true;
+ for(const v of payroll){
+  if(Math.abs(v.entries.reduce((a,e)=>a+e.amount,0))>0.01)balanced=false;
+  for(const e of v.entries){ledgers.add(e.ledger);
+   for(const a of (e.allocations||[])){employees.add(a.name);allocations++}}
+  for(const r of ((v.payroll&&v.payroll.rows)||[]))employees.add(r.name);
+ }
+ return{payroll,employees:[...employees],ledgers:[...ledgers],allocations,balanced};
+}
+function payMastersXML(){
+ const p=payData(),s=p.settings;
+ const emp=p.employees.filter(e=>e.active!==false).map(e=>`<TALLYMESSAGE xmlns:UDF="TallyUDF"><COSTCENTRE NAME="${xmlEsc(xmlAscii(e.name))}" RESERVEDNAME="">
+<PARENT>${xmlEsc(xmlAscii(e.department||""))}</PARENT><CATEGORY>Salary</CATEGORY><AFFECTSSTOCK>No</AFFECTSSTOCK>
+<FORPAYROLL>Yes</FORPAYROLL><FORJOBCOSTING>No</FORJOBCOSTING><ISEMPLOYEEGROUP>No</ISEMPLOYEEGROUP>
+<EMPLOYEEPERIOD.LIST><PERIODFROM>${(payMonth||payCurrentMonth()).replace("-","")}01</PERIODFROM>
+<EMPLOYEERATE.LIST><NAME>${xmlEsc(xmlAscii(s.salaryLedger||"Salary"))}</NAME><EMPTIMERATE> ${money(e.fixedSalary).toFixed(2)}</EMPTIMERATE></EMPLOYEERATE.LIST>
+</EMPLOYEEPERIOD.LIST></COSTCENTRE></TALLYMESSAGE>`).join("\n");
+ const vtype=`<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHERTYPE NAME="Payroll" RESERVEDNAME="Payroll">
+<PARENT>Payroll</PARENT><ADDITIONALNAME>Pyrl</ADDITIONALNAME><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>
+<ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AFFECTSSTOCK>No</AFFECTSSTOCK><PREVENTDUPLICATES>No</PREVENTDUPLICATES>
+<PREFILLZERO>No</PREFILLZERO><PRINTAFTERSAVE>No</PRINTAFTERSAVE><FORMALRECEIPT>No</FORMALRECEIPT>
+<ISOPTIONAL>No</ISOPTIONAL><COMMONNARRATION>Yes</COMMONNARRATION><MULTINARRATION>No</MULTINARRATION>
+</VOUCHERTYPE></TALLYMESSAGE>`;
+ return `<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER>
+<BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${xmlEsc(xmlAscii(company))}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC>
+<REQUESTDATA>\n${vtype}\n${emp}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+}
+window.payExportMasters=function(){
+ download(company.replace(/\s+/g,"-")+"-Payroll-Employee-Masters.xml",payMastersXML(),"application/xml");
+ audit("Export Payroll Masters XML",payData().employees.length+" employees");save();
+ toast("Payroll employee masters XML downloaded. Import this in old Tally first if employees are missing.");
+};
+const _exportXML70=exportXML;
+exportXML=function(){
+ const list=S.vouchers.filter(v=>v.date>=period.from&&v.date<=period.to);
+ const info=payExportInfo(list);
+ if(!info.payroll.length||window._payExportConfirmed){window._payExportConfirmed=false;return _exportXML70()}
+ openModal(`<h2>Tally XML Export Preview — Payroll</h2>
+ <div class="ok"><b>${info.payroll.length} Payroll voucher(s)</b> • Dr = Cr ${info.balanced?"✓":"✗"} •
+ Employee allocation lines: <b>${info.allocations}</b></div>
+ <p><b>Voucher type:</b> Payroll<br><b>Ledgers:</b> ${info.ledgers.map(esc).join(", ")}<br>
+ <b>Employees:</b> ${info.employees.length} (${info.employees.slice(0,12).map(esc).join(", ")}${info.employees.length>12?", …":""})</p>
+ <p class="warn"><b>Old Tally check:</b> Payroll voucher type, exact Salary / Incentive / Penalty / Cash ledgers
+ and employee masters must already exist there. If employee masters are missing, import
+ <b>Payroll Employee Masters XML</b> first; otherwise Tally may reject or drop employee allocation.
+ Narration month and Dr = Cr are included in the voucher XML.</p>
+ <p class="row"><button class="btn" onclick="window._payExportConfirmed=true;closeModal();exportXML()">Export Tally XML</button>
+ <button class="btn2" onclick="payExportMasters()">Payroll Employee Masters XML</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
+};
+
+/* Menu placement: Gateway Utilities + Display More Reports. */
+try{
+ const ix=GW_ITEMS.findIndex(x=>x.label&&x.label.includes("Ba<b>N</b>king"));
+ if(ix>=0&&!GW_ITEMS.some(x=>x.fn==="viewPayroll()"))
+  GW_ITEMS.splice(ix+1,0,{label:"<b>P</b>ayroll",fn:"viewPayroll()"});
+}catch(e){}
+const _moreReports70=moreReports;
+moreReports=function(){_moreReports70();
+ const modal=$("modal");if(!modal)return;
+ const p=document.createElement("p");
+ p.innerHTML='<button class="btn2" style="width:100%;text-align:left" onclick="closeModal();viewPayrollReport()">Payroll Report</button>';
+ const box=modal.querySelector(".modalbox")||modal;box.appendChild(p);
+};
+const _createMenu70=createMenu;
+createMenu=function(){_createMenu70();
+ const modal=$("modal");if(!modal)return;const p=document.createElement("p");
+ p.innerHTML='<button class="btn2" style="width:100%;text-align:left" onclick="closeModal();payEmployeeForm()">Payroll Employee</button>';
+ (modal.querySelector(".modalbox")||modal).appendChild(p);
+};
+const _alterMenu70=alterMenu;
+alterMenu=function(){_alterMenu70();
+ const modal=$("modal");if(!modal)return;const p=document.createElement("p");
+ p.innerHTML='<button class="btn2" style="width:100%;text-align:left" onclick="closeModal();payEmployeeSetup()">Payroll Employees</button>';
+ (modal.querySelector(".modalbox")||modal).appendChild(p);
+};
+/* Payroll vouchers keep employee rows; generic alteration could drop them. */
+const _voucherForm70=voucherForm;
+voucherForm=function(type,id){
+ const v=id?findVoucher(id):null;
+ if(v&&v.type==="Payroll"){
+  alert("This is a Payroll voucher. Employee-wise details are safe in Payroll Report.\n\nTo correct it, delete this Payroll voucher from Day Book, then post the month again from Payroll.");
+  return viewPayrollReport(v.payroll&&v.payroll.month);
+ }
+ return _voucherForm70(type,id);
+};
+const _deleteVoucher70=deleteVoucher;
+deleteVoucher=function(id){
+ const v=findVoucher(id),isPayroll=v&&v.type==="Payroll",month=v&&v.payroll&&v.payroll.month;
+ const out=_deleteVoucher70(id);
+ if(isPayroll&&!findVoucher(id)){
+  const p=payData();p.runs=p.runs.filter(r=>r.voucherId!==id);
+  if(month&&!p.drafts[month]&&v.payroll&&v.payroll.rows){
+   p.drafts[month]={rows:Object.fromEntries(v.payroll.rows.map(r=>[r.employeeId,
+    {salary:r.salary,incentive:r.incentive,variousPenalty:r.variousPenalty,
+     attendancePenalty:r.attendancePenalty}]))};
+  }
+  save();payRows=null;
+ }
+ return out;
+};
+window.__sapPayroll={data:payData,totals:payTotals,parseMasters:payParseMasters,
+ exportInfo:payExportInfo,mastersXML:payMastersXML,view:viewPayroll,report:viewPayrollReport};
 })();
 </script>
