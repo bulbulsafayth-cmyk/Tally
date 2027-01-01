@@ -645,14 +645,18 @@ function isOnlineCompany(name){const c=String(name||company||"").trim();
 function isOneAccountsCompany(name){return isOnlineCompany(name)}
 function companyStateKey(name){const c=name||company;
  return isOnlineCompany(c)&&oneAccountsPc(c)==="live"?c+"::one-live":c}
-function hisabMode(){try{if(localStorage.getItem("sap-hisab-mode")==="drive")return "drive"}catch(e){}
+function hisabMode(){try{const m=localStorage.getItem("sap-hisab-mode");if(m==="drive"||m==="drive-edit")return m}catch(e){}
  return "local"}
+function backupCopyMode(){return hisabMode()==="drive"||hisabMode()==="drive-edit"}
+function backupEditMode(){return hisabMode()==="drive-edit"}
 function onlineViewOnly(){return hisabMode()==="drive"}
 function stateKey(){if(hisabMode()==="drive")return company+"::drive-view";
+ if(hisabMode()==="drive-edit")return company+"::drive-edit-copy";
  if(isOneAccountsCompany()&&oneAccountsPc()==="live")return companyStateKey(company);
  return company}
 function onlineViewBlock(){if(!onlineViewOnly())return false;
- alert("Drive View is ON — entry/edit is off here.\n\nThis PC only shows the Google Drive backup accounts (old years). Press Sync Now or Back to Live Accounts to return to the live accounts.");return true}
+ alert("Old Backup Read-Only is ON — entry/edit is off here.\n\nCurrent online accounts are safe. Use Open Edit Copy if correction is needed, or Exit Read-Only to return.");return true}
+function backupModeMeta(){try{return JSON.parse(localStorage.getItem("sap-drive-view-meta")||"null")}catch(e){return null}}
 /* v2.12.48 Company Safety (Afia approved demo 2026-12-30): company
    switch/load/save/auto-sync race-e Sheba data Lohagara namer niche
    dhuke Pending 50,629 hoyechilo. Ekhon protita load/save/sync nijer
@@ -717,13 +721,13 @@ window.__coSafety={check:coIdentityCheck,fingerprint:coFingerprint,
 function save(){_dataVer++;if(onlineViewOnly()||sapStateUnloaded(S)||(typeof olMeta!=="undefined"&&sapDamagedEmpty(S,olMeta)))return;
  const k=stateKey(),st=S,co=company;
  if(st&&st.__company&&st.__company!==coKeyCompany(k))return; /* bhul company key-te save na */
- if(coMismatchActive(co))return; /* mismatch state save kore perpetuate na */
+ if(!backupCopyMode()&&coMismatchActive(co))return; /* mismatch state save kore perpetuate na */
  clearTimeout(saveT);saveT=setTimeout(()=>{if(st&&st.__company&&st.__company!==coKeyCompany(k))return;idbSet(k,st)},250)}
 async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;
  if(sapStateUnloaded(S)||(typeof olMeta!=="undefined"&&sapDamagedEmpty(S,olMeta)))return 0; /* blank/damaged state never overwrites */
  const k=stateKey(),st=S,co=company;
  if(st&&st.__company&&st.__company!==coKeyCompany(k))return 0;
- if(coMismatchActive(co))return 0;
+ if(!backupCopyMode()&&coMismatchActive(co))return 0;
  const ok=await idbSet(k,st);if(!ok)alert("Data save failed — do not close the software. Take a Backup from Y: Data.");return ok}
 async function loadCompany(){const _co=company,_seq=++_coSeq,_mode=hisabMode();
  const _stale=()=>_seq!==_coSeq||company!==_co;
@@ -732,19 +736,22 @@ async function loadCompany(){const _co=company,_seq=++_coSeq,_mode=hisabMode();
   S=st;delete S.__sapUnloaded;
   for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups||{}).some(x=>x.trim().toLowerCase()===g.toLowerCase())){S.groups=S.groups||{};S.groups[g]=BUILTIN_GROUPS[g]}
   ensureSettings();
-  const mm=_mode==="drive"?null:coIdentityCheck(_co,S);
+  const mm=(_mode==="drive"||_mode==="drive-edit")?null:coIdentityCheck(_co,S);
   if(mm){_coMismatch=mm;$("compSub").textContent=_co+"  •  Company Data Warning";go("gateway");
    try{if(typeof olRenderChip==="function")olRenderChip()}catch(e){}
    setTimeout(coShowMismatch,700);return true}
   if(_coMismatch&&_coMismatch.company===_co)_coMismatch=null;
   if(!S.__company)S.__company=_co;
-  coFpStore(_co,S);
-  if(_mode!=="drive"){try{healSyncLedgerNames()}catch(e){}
+  if(_mode==="local")coFpStore(_co,S);
+  if(_mode==="local"){try{healSyncLedgerNames()}catch(e){}
    try{if(healStockOpeningDoubleCount())save()}catch(e){}
    try{if(healLohagaraIntegrateInv())save()}catch(e){}}
   $("compSub").textContent=_co+"  •  "+sub;go("gateway");return true};
- if(_mode==="drive"){const st=await idbGet(_co+"::drive-view")||blankState();
-  _finish(st,"Drive View (read-only, old years)");return}
+ if(_mode==="drive"||_mode==="drive-edit"){
+  const st=await idbGet(_co+(_mode==="drive"?"::drive-view":"::drive-edit-copy"))||blankState();
+  const bm=backupModeMeta();if(bm&&bm.period&&bm.period.from&&bm.period.to)period={...bm.period};
+  _finish(st,_mode==="drive"?"Old Backup Read-Only":"Old Backup Edit Copy (local only)");
+  setTimeout(()=>{try{renderBackupModeBanner()}catch(e){}},50);return}
  if(isOneAccountsCompany(_co)&&oneAccountsPc(_co)==="live"){
   const st=await idbGet(companyStateKey(_co))||await idbGet(_co+"::online-view")||blankState();
   if(_stale())return;_finish(st,"One Accounts (live)");return}
@@ -3958,8 +3965,9 @@ window.__sapDriveBackupBusy=()=>_driveBackupBusy;
 async function driveRunBackup(manual){
  /* Audit 10: Drive View shows an old backup snapshot — backing up from
     here must never overwrite today's good backup file. */
- if(typeof hisabMode==="function"&&hisabMode()==="drive"){
-  if(manual)alert("Drive View is ON — backup is off here, so today's good backup file cannot be overwritten by the old Drive snapshot. Back to Live Accounts first, then Backup Now.");
+ if(typeof backupCopyMode==="function"&&backupCopyMode()){
+  if(manual)alert("Old Backup "+(backupEditMode()?"Edit Copy":"Read-Only")+" is open — regular Backup Now is off here, so today's good backup file cannot be overwritten. "+
+   (backupEditMode()?"Use New Backup in the top banner for this Edit Copy.":"Exit Read-Only first, then Backup Now."));
   return false}
  const cfg=driveCfg();
  if(!cfg.keyB64||!cfg.salt){if(manual)alert("First set a Backup Password in Google Drive Backup settings.");return false}
@@ -4066,8 +4074,10 @@ function driveBackupModal(){const cfg=driveCfg();const hasBridge=!!(window.sheba
  <label style="display:flex;gap:8px;align-items:center"><input id="drvAuto" type="checkbox" ${cfg.enabled?"checked":""} onchange="driveSaveCfg({enabled:this.checked});toast(this.checked?'Auto backup ON — daily 10:00 PM':'Auto backup OFF')"> Auto backup daily at 10:00 PM (when software is open; missed backup runs next time you open)</label>
  <p class="muted mt">Last backup: ${cfg.last?esc(cfg.last.replace("T"," ").slice(0,16)):"never"}${cfg.lastSize?" • Size: "+(cfg.lastSize/1048576).toFixed(1)+" MB":""} • Status: <b>${esc(cfg.lastStatus||"—")}</b>${cfg.lastError?" • "+esc(cfg.lastError):""}<br>
  Separate file for each company (${sapCompanies().map(c=>esc(c.name)).join(" / ")}). Backups older than 30 days are removed from the Drive folder.</p>
- <p class="row mt"><button class="btn" onclick="driveRunBackup(true).then(ok=>{if(ok)driveBackupModal()})">Backup Now</button>
- <button class="btn2" onclick="document.getElementById('driveRestoreFile').click()">Restore from Drive Backup</button>
+ <p class="ok"><b>No Restore is needed to view an old backup.</b> Open Old Backup — Read-Only keeps current online accounts unchanged. Use a separate Edit Copy only if correction is needed.</p>
+ <p class="row mt"><button class="btn" onclick="olDriveViewPick()">Open Old Backup — Read-Only</button>
+ <button class="btn2" onclick="driveRunBackup(true).then(ok=>{if(ok)driveBackupModal()})">Backup Now</button>
+ <button class="btn2" onclick="document.getElementById('driveRestoreFile').click()">Restore (Replace Current)</button>
  <button class="btn2" onclick="closeModal()">Close</button></p>`)}
 let _driveRestore=null;
 async function driveRestorePick(input){const f=input.files[0];input.value="";if(!f)return;
@@ -4088,8 +4098,11 @@ async function driveRestoreConfirm(){if(!_driveRestore)return;
   openModal(`<h2>Restore Preview</h2>
   <p>Company: <b>${esc(target)}</b><br>Backup date: ${esc(head.date||"")}<br>
   Vouchers: ${(data.state.vouchers||[]).length.toLocaleString()} • Ledgers: ${Object.keys(data.state.ledgers||{}).length.toLocaleString()}</p>
-  <p class="warn">Restore will replace current <b>${esc(target)}</b> data on this PC with this backup. Other companies will not change.</p>
-  <p class="row mt"><button class="btn" onclick="driveRestoreApply()">Yes, Restore</button>
+  <p class="ok"><b>Safe choice:</b> Open Read-Only or Open Edit Copy. Current online accounts will not change and nothing will upload.</p>
+  <p class="warn"><b>Warning:</b> Yes, Restore will replace current <b>${esc(target)}</b> data on this PC with this backup.</p>
+  <p class="row mt"><button class="btn" onclick="driveOpenDecodedBackup('drive')">Open Read-Only</button>
+  <button class="btn2" onclick="driveOpenDecodedBackup('drive-edit')">Open Edit Copy</button>
+  <button class="btn2" onclick="driveRestoreApply()">Yes, Restore (Replace)</button>
   <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
   _driveRestore.data=data;_driveRestore.target=target;
  }catch(e){alert(e.message)}}
@@ -4315,7 +4328,7 @@ function companyModal(){openModal(`<h2>Select Company (F3)</h2>
  <p><button class="btn2" style="width:100%" onclick="createShowroomCompany()">Create Showroom Company</button></p>
  <p class="muted">Each company has completely separate data.</p>`)}
 let _coPendingSwitch="";
-async function switchCompany(c){if(c===company&&!_coSwitching){closeModal();return}
+async function switchCompany(c){if(typeof backupCopyMode==="function"&&backupCopyMode()&&c!==company){alert("Old Backup is open — Exit it first, then switch company. Current online accounts are safe.");return}if(c===company&&!_coSwitching){closeModal();return}
  if(_coSwitching){_coPendingSwitch=c;return} /* druto F3: shesh switch-tai jitbe */
  _coSwitching=true;
  try{
@@ -4383,7 +4396,7 @@ function focusChartQ(){[0,60,200,500].forEach(ms=>setTimeout(()=>{const q=$("cha
 let dalSel=0,dalShown=[],dalMode="search";
 function dalStatus(){try{
  if(typeof olOnlineBlockedCompany==="function"&&olOnlineBlockedCompany())return["Online blocked","off"];
- if(typeof olMode==="function"&&olMode()==="drive")return["Drive View (read-only)","grey"];
+ if(typeof olMode==="function"&&olMode()==="drive")return[hisabMode()==="drive-edit"?"Edit Copy — Local Only":"Old Backup Read-Only","grey"];
  if(typeof olConflicts!=="undefined"&&olConflicts.length)return["Conflict — check Online","off"];
  if(typeof olBusy!=="undefined"&&olBusy)return["Syncing…","sync"];
  const q=(typeof olMeta!=="undefined"&&olMeta&&olMeta.queue)?olMeta.queue.length:0;
@@ -4625,7 +4638,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.71";
+const APP_VERSION="2.12.72";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4789,9 +4802,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Company password popup added",
- "Click a company, password opens there",
- "Mobile bottom sheet, Esc to close"];
+ "Open old Drive backup read-only",
+ "Edit Copy stays local, no upload",
+ "Exit returns to current accounts"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -11540,15 +11553,14 @@ function olReadTicks(cls){
 /* v2.8.88 Online View Only: Sync Now = Supabase theke 2025+2026
    download kore view REPLACE. Local purono voucher merge hoy na,
    push/conflict/pending kichui na. Entry off (main script guard). */
-function olMode(){try{return typeof hisabMode==="function"?hisabMode():(localStorage.getItem("sap-hisab-mode")==="drive"?"drive":"local")}catch(e){return "local"}}
-function olViewOnly(){return olMode()==="drive"}
+function olMode(){try{return typeof hisabMode==="function"?hisabMode():(["drive","drive-edit"].includes(localStorage.getItem("sap-hisab-mode"))?localStorage.getItem("sap-hisab-mode"):"local")}catch(e){return "local"}}
+function olViewOnly(){return olMode()==="drive"||olMode()==="drive-edit"}
 async function olSetMode(mode){
- /* v2.9.9: Local/Online View choice nai. Shudhu Drive View overlay
-    on/off. Live accounts-e fera = drive off + load + auto-sync. */
+ if(mode==="local"&&typeof olExitDriveBackup==="function")return olExitDriveBackup();
  try{if(mode==="drive")localStorage.setItem("sap-hisab-mode","drive");
   else{localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}}catch(e){}
  closeModal();await loadCompany();
- if(mode==="drive"){olSetStatus("Drive View (read-only)");olDriveViewPick()}
+ if(mode==="drive"){olSetStatus("Old Backup Read-Only");olDriveViewPick()}
  else{olSetStatus("Saved Online");toast("Back to live accounts — auto-sync on.");olScheduleScan()}}
 async function olSetViewOnly(on){return olSetMode(on?"drive":"local")}
 /* Drive View: Drive backup/archive file khule snapshot cache-e rekhe
@@ -11564,25 +11576,114 @@ async function olDriveViewOpen(input){const f=input.files[0];input.value="";if(!
  try{head=JSON.parse(text)}catch(e){return alert("This is not a SeaWave Accounting Drive backup file.")}
  if(head.format!=="apex-encrypted-backup")return alert("This is not a SeaWave Accounting Drive backup file.");
  window._olDriveView={name:f.name,text,head};
- openModal(`<h2>Drive View</h2>
- <p>Company: <b>${esc(head.company||"")}</b><br>Backup date: ${esc(head.date||"")}<br>
- Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
- <p class="muted">These accounts will show read-only in Drive View mode. Local and Online accounts will not change.</p>
+ openModal(`<h2>Open Old Backup — Read-Only</h2>
+ <p class="muted">${esc(f.name)}</p>
+ <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
+  <div class="card"><div class="lbl">COMPANY</div><b>${esc(head.company||"")}</b></div>
+  <div class="card"><div class="lbl">BACKUP DATE</div><b>${esc(head.date||"")}</b></div>
+  <div class="card"><div class="lbl">VOUCHERS</div><b>${(head.voucherCount||0).toLocaleString()}</b></div>
+  <div class="card"><div class="lbl">LEDGERS</div><b>${(head.ledgerCount||0).toLocaleString()}</b></div></div>
+ <p class="ok"><b>Current online accounts will not change.</b><br>
+ No replace • No sync • No upload. Edit Copy is a separate local copy.</p>
  <label>Backup password<input id="olDriveViewPw" type="password" class="inp" autocomplete="current-password"></label>
- <p class="row mt"><button class="btn" onclick="olDriveViewApply()">Show Drive Accounts</button>
- <button class="btn2" onclick="closeModal()">Cancel</button></p>`)}
-async function olDriveViewApply(){const r=window._olDriveView;if(!r)return;
- try{const{head,data}=await driveDecryptBackup(r.text,document.getElementById("olDriveViewPw").value);
-  const target=head.company||data.company||company;
-  const st=Object.assign(blankState(),data.state);
-  await idbSet(target+"::drive-view",st);
-  try{localStorage.setItem("sap-drive-view-meta",JSON.stringify(
-   {company:target,date:head.date||"",file:r.name,vouchers:(st.vouchers||[]).length,at:olNow()}))}catch(e){}
-  window._olDriveView=null;closeModal();
-  if(target!==company){company=target;try{localStorage.setItem("sap-company",target)}catch(e){}}
-  await loadCompany();olSetStatus("Drive View (read-only)");
-  toast("Drive View — "+target+" backup "+(head.date||"")+", "+(st.vouchers||[]).length.toLocaleString()+" vouchers. Read-only.");
+ <p class="row mt"><button class="btn" onclick="olDriveViewApply('drive')">Open Read-Only</button>
+ <button class="btn2" onclick="olDriveViewApply('drive-edit')">Open Edit Copy</button>
+ <button class="btn2" onclick="closeModal()">Cancel</button></p>`);
+ setTimeout(()=>{const el=document.getElementById("olDriveViewPw");if(el)el.focus()},50)}
+async function driveOpenDecodedBackup(mode,decoded,fileName){
+ const head=decoded.head,data=decoded.data;
+ const target=head.company||data.company||company;
+ const st=Object.assign(blankState(),JSON.parse(JSON.stringify(data.state)));
+ st.__company=target;
+ const prevMeta=backupModeMeta();
+ const returnCompany=(backupCopyMode()&&prevMeta&&prevMeta.returnCompany)||company;
+ const returnPeriod=(backupCopyMode()&&prevMeta&&prevMeta.returnPeriod)||{...period};
+ const dates=(st.vouchers||[]).map(v=>v.date).filter(Boolean).sort();
+ const backupPeriod=dates.length?{from:dates[0],to:dates[dates.length-1]}:{...period};
+ await idbSet(target+(mode==="drive"?"::drive-view":"::drive-edit-copy"),st);
+ try{localStorage.setItem("sap-hisab-mode",mode);
+  localStorage.setItem("sap-drive-view-meta",JSON.stringify(
+   {company:target,date:head.date||"",file:fileName||"",mode,
+    vouchers:(st.vouchers||[]).length,
+    ledgers:Object.keys(st.ledgers||{}).length,
+    returnCompany,returnPeriod,period:backupPeriod,at:olNow()}))}catch(e){}
+ closeModal();
+ if(target!==company){company=target;try{localStorage.setItem("sap-company",target)}catch(e){}}
+ period={...backupPeriod};
+ await loadCompany();
+ olSetStatus(mode==="drive"?"Old Backup Read-Only":"Old Backup Edit Copy — Local Only");
+ toast((mode==="drive"?"Read-Only":"Edit Copy")+" — "+target+" backup "+(head.date||"")+", "+
+  (st.vouchers||[]).length.toLocaleString()+" vouchers. Current online accounts unchanged; sync/upload blocked.",8000);
+ go("gateway")}
+async function olDriveViewApply(mode){const r=window._olDriveView;if(!r)return;
+ try{const decoded=await driveDecryptBackup(r.text,document.getElementById("olDriveViewPw").value);
+  window._olDriveView=null;
+  await driveOpenDecodedBackup(mode==="drive-edit"?"drive-edit":"drive",decoded,r.name);
  }catch(e){alert(e.message)}}
+window.driveOpenDecodedBackup=driveOpenDecodedBackup;
+async function olExitDriveBackup(){
+ if(backupEditMode())await saveNow();
+ const meta=backupModeMeta();
+ const back=(meta&&meta.returnCompany)||company;
+ try{localStorage.removeItem("sap-hisab-mode");
+  localStorage.removeItem("sap-online-view-only");
+  localStorage.removeItem("sap-drive-view-meta")}catch(e){}
+ const y=new Date().getFullYear();
+ period=(meta&&meta.returnPeriod&&meta.returnPeriod.from)?{...meta.returnPeriod}:{from:y+"-01-01",to:y+"-12-31"};
+ if(back!==company){company=back;try{localStorage.setItem("sap-company",back)}catch(e){}}
+ closeModal();await loadCompany();
+ olSetStatus("Saved Online");
+ toast("Back to current accounts — old backup copy did not replace or upload anything.",7000);
+ olScheduleScan()}
+window.olExitDriveBackup=olExitDriveBackup;
+async function olMakeEditCopy(){
+ if(hisabMode()!=="drive")return;
+ if(!confirm("Open a separate Edit Copy of this old backup?\n\nEdits will save only in this local Edit Copy. Current online accounts will not change and nothing will upload."))return;
+ const st=JSON.parse(JSON.stringify(S));st.__company=company;
+ await idbSet(company+"::drive-edit-copy",st);
+ const meta=backupModeMeta()||{};
+ try{localStorage.setItem("sap-hisab-mode","drive-edit");
+  localStorage.setItem("sap-drive-view-meta",JSON.stringify({...meta,mode:"drive-edit"}))}catch(e){}
+ await loadCompany();olSetStatus("Old Backup Edit Copy — Local Only");go("gateway");
+ toast("Edit Copy open — local only. Sync/upload blocked.",7000)}
+window.olMakeEditCopy=olMakeEditCopy;
+async function driveBackupEditCopy(){
+ if(!backupEditMode())return alert("Open Edit Copy first.");
+ await saveNow();
+ const cfg=driveCfg();
+ if(!cfg.keyB64||!cfg.salt)return alert("Set a Backup Password first in Google Drive Backup settings, then press New Backup again.");
+ const raw=unb64(cfg.keyB64);
+ const content=await driveEncryptBackup(company,S,raw,cfg.salt);
+ if(!await driveVerifyBackupContent(content,raw,company,(S.vouchers||[]).length))
+  return alert("New backup verify failed — file was not downloaded. Press New Backup again.");
+ const fname=driveFileName(company).replace(/\.seawavebackup$/,"-EditCopy.seawavebackup");
+ download(fname,content,"application/json");
+ toast("New Edit Copy backup downloaded: "+fname,8000)}
+window.driveBackupEditCopy=driveBackupEditCopy;
+function renderBackupModeBanner(){
+ const old=document.getElementById("backupModeBanner");if(old)old.remove();
+ if(!backupCopyMode())return;
+ const meta=backupModeMeta()||{},edit=backupEditMode();
+ const d=document.createElement("div");d.id="backupModeBanner";d.className="noprint";
+ d.style.cssText="position:sticky;top:0;z-index:60;background:"+(edit?"#fff7e6":"#e8f6f7")+
+  ";border-bottom:2px solid "+(edit?"#d97706":"#0e7c86")+
+  ";padding:9px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px";
+ d.innerHTML="<b>"+(edit?"OLD BACKUP EDIT COPY — LOCAL ONLY":"OLD BACKUP READ-ONLY")+"</b>"+
+  "<span>"+esc(company)+" • Backup "+esc(meta.date||"")+" • "+
+  Number(meta.vouchers||(S&&S.vouchers||[]).length).toLocaleString()+" vouchers</span>"+
+  "<span style='font-weight:700'>Current online accounts unchanged • Sync/upload blocked</span>"+
+  "<span style='margin-left:auto;display:flex;gap:6px;flex-wrap:wrap'>"+
+  "<button class='btn2' onclick=\"go('daybook')\">Day Book</button>"+
+  "<button class='btn2' onclick='openLedgerSearch()'>Ledger</button>"+
+  "<button class='btn2' onclick=\"go('trial')\">Trial Balance</button>"+
+  (edit?"<button class='btn2' onclick='exportXML()'>Export Tally XML</button>"+
+        "<button class='btn2' onclick='driveBackupEditCopy()'>New Backup</button>"
+       :"<button class='btn2' onclick='olMakeEditCopy()'>Open Edit Copy</button>")+
+  "<button class='btn' onclick='olExitDriveBackup()'>"+(edit?"Exit Edit Copy":"Exit Read-Only")+"</button></span>";
+ const main=document.getElementById("main");
+ if(main&&main.parentNode)main.parentNode.insertBefore(d,main);
+ else document.body.prepend(d)}
+window.renderBackupModeBanner=renderBackupModeBanner;
 async function olViewDownload(){return olOneLiveDownload()}
 async function olOneLiveDownload(){
  if(typeof coMismatchActive==="function"&&coMismatchActive())return coShowMismatch();
@@ -11955,9 +12056,9 @@ async function olSyncNow(quiet,opts){if(olBusy)return;
  /* v2.9.7 (Afia home PC): Sync Now button Drive View mode-eo thakbe —
     chaple Online View-te switch kore Supabase accounts download hobe.
     Drive file kholar alada button ache, Sync Now kokhono hariye jabe na. */
- if(olMode()==="drive"){if(quiet)return;
-  try{localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
-  try{await loadCompany()}catch(e){}}
+ if(olViewOnly()){if(!quiet)alert("Old Backup "+(olMode()==="drive-edit"?"Edit Copy":"Read-Only")+
+   " is open — Sync/upload is blocked here.\n\nCurrent online accounts are safe. Exit the old backup first, then press Sync Now.");
+  return}
  if(!(await olEnsureToken())){olSetStatus("Login needed — queue saved");if(!quiet)olModal();return}
  try{await olDiscoverOnlineCompanies(!quiet)}catch(e){}
  olBusy=true;_olCancel=false;_olSyncCompany=company;olSetStatus("Syncing…");olProgress="Syncing…";olRenderProgress();
@@ -12912,13 +13013,14 @@ async function olModal(){if(!olMeta)await olLoadMeta();
  <div style="border:2px solid #0e7c86;border-radius:10px;padding:10px 12px;background:#f4fbfb">
  <p style="margin:0 0 8px"><b>One Accounts</b> <span class="muted">— same app on every PC. Local data opens here; no local data loads from Online automatically.</span></p>
  <p style="margin:0 0 8px"> ${olOnlineBlockedCompany()?"<b>Online blocked for this company name.</b> Use Sheba Distribution, Lohagara Office, or F3 → Create Showroom Company (Showroom: &lt;name&gt;). Each company stays separate."
-  :olMode()==="drive"?"<b>Drive View (read-only)</b> — old years from Drive backup. Live accounts are safe."
+  :olMode()==="drive"?"<b>Old Backup Read-Only</b> — current online accounts are safe. Sync/upload blocked."
+  :olMode()==="drive-edit"?"<b>Old Backup Edit Copy — Local Only</b> — current online accounts are safe. Sync/upload blocked."
   :oneAccountsPc()==="office"?"<b>Local data found on this PC.</b> Full history here, live years auto-sync online."
   :oneAccountsPc()==="live"?"<b>Accounts loaded from Online.</b> Entry + auto-sync on this PC."
   :"<b>Checking this PC…</b> Local data will open here; if there is no local data, accounts will load from Online automatically."}</p>
  <p class="row mt"><button class="btn" onclick="olSyncNow(false)">Sync Now</button>
- ${olMode()==="drive"?'<button class="btn2" onclick="olSetMode(\'local\')">Back to Live Accounts</button>':""}
- <button class="btn2" onclick="olDriveViewPick()">Open Google Drive Backup (Old Years)</button>
+ ${olViewOnly()?'<button class="btn2" onclick="olExitDriveBackup()">Exit Old Backup</button>':""}
+ <button class="btn2" onclick="olDriveViewPick()">Open Old Backup — Read-Only</button>
  <span class="muted">Auto-sync on. Without internet, entry stays Pending; when internet returns it syncs automatically.</span></p>
 
  </div>
@@ -13011,7 +13113,7 @@ const _olSaveNow=saveNow;saveNow=async function(){const r=await _olSaveNow();if(
 const _olLoad=loadCompany;loadCompany=async function(){const _hookCo=company;await _olLoad();
  if(company!==_hookCo)return; /* stale load: notun company-r hook cholbe */
  try{await olLoadMeta();if(company!==_hookCo)return;
- olSetStatus(typeof coMismatchActive==="function"&&coMismatchActive()?"Company Data Warning":olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?"Drive View (read-only)":olIdleStatus());
+ olSetStatus(typeof coMismatchActive==="function"&&coMismatchActive()?"Company Data Warning":olOnlineBlockedCompany()?"Online blocked — company name":olViewOnly()?(olMode()==="drive-edit"?"Edit Copy — Local Only":"Old Backup Read-Only"):olIdleStatus());
  olRenderChip();
  if(!olOnlineBlockedCompany()&&!(typeof coMismatchActive==="function"&&coMismatchActive()))
   setTimeout(()=>{if(company===_hookCo)olAutoDataSource()},800)}catch(e){}};
@@ -14363,8 +14465,8 @@ window.__sapAudit2126={wrapVoucherTable};
    when internet/login returns. ===== */
 (function(){
 let _dT=null,_dBusy=false,_dQueued=false,_dCheckedFor="",_dRestoring=false;
-function dKey(){return "sap-entry-draft::"+company}
-function dBaseKey(){return "sap-entry-draft-base::"+company}
+function dKey(){return "sap-entry-draft::"+company+"::"+(typeof hisabMode==="function"?hisabMode():"local")}
+function dBaseKey(){return "sap-entry-draft-base::"+company+"::"+(typeof hisabMode==="function"?hisabMode():"local")}
 function dBadge(text,ok){let el=document.getElementById("draftBadge");
  if(!text){if(el)el.remove();return}
  if(!el){el=document.createElement("div");el.id="draftBadge";
@@ -14387,6 +14489,7 @@ function dMeaningful(d){if(!d)return false;
  if((d.addLines||[]).some(a=>(a.ledger||"").trim()||+a.amount))return true;
  return false}
 async function dPush(data,deleted){
+ if(typeof backupCopyMode==="function"&&backupCopyMode())return false;
  if(typeof olApi!=="function"||typeof isOnlineCompany!=="function"||!isOnlineCompany())return false;
  if(typeof olHasSession==="function"&&!olHasSession())return false;
  const hash=deleted?("cleared-"+Date.now()):dHash(JSON.stringify(data));
@@ -14422,6 +14525,7 @@ async function dClear(){clearTimeout(_dT);
  dBadge("");
  try{await dPush(null,true)}catch(e){}}
 async function dFetchRemote(){
+ if(typeof backupCopyMode==="function"&&backupCopyMode())return null;
  if(typeof olApi!=="function"||typeof isOnlineCompany!=="function"||!isOnlineCompany())return null;
  if(typeof olHasSession==="function"&&!olHasSession())return null;
  const rows=await olApi("apex_online_entities?company=eq."+encodeURIComponent(company)
@@ -17420,4 +17524,9 @@ deleteVoucher=function(id){
 window.__sapPayroll={data:payData,totals:payTotals,parseMasters:payParseMasters,
  exportInfo:payExportInfo,mastersXML:payMastersXML,view:viewPayroll,report:viewPayrollReport};
 })();
+
+/* v2.12.72 backup banner stays visible on Day Book/Ledger/Trial too */
+try{const _go72=go;go=function(v,arg){const r=_go72(v,arg);
+ setTimeout(()=>{try{renderBackupModeBanner()}catch(e){}},30);return r};
+ setTimeout(()=>{try{renderBackupModeBanner()}catch(e){}},800)}catch(e){}
 </script>
