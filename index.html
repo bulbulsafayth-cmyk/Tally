@@ -5291,7 +5291,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.84";
+const APP_VERSION="2.12.85";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5455,9 +5455,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Company mixing safety guard added",
- "Wrong company copy can never merge or auto-save",
- "Lohagara merge uses correct Lohagara data only"];
+ "Select Company page is smaller and smarter",
+ "Password popup stays open on outside click",
+ "Esc or \u00d7 closes it, Enter opens the company"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -17175,6 +17175,57 @@ const style76=document.createElement("style");style76.textContent=`
 }
 `;
 document.head.appendChild(style76);
+/* v2.12.85 smaller smart Select Company + password popup (Afia approved demo).
+   Text only smaller/cleaner; popup stays open on outside click and closes
+   only on Esc / x / password Enter-Open. Company/password/hisab unchanged. */
+const style85=document.createElement("style");style85.textContent=`
+.selco-tp-strip{font-size:14px;padding:8px 20px}
+.selco-tp-body{padding:18px 16px 12px}
+.selco-tp-panel{width:min(800px,100%);padding:16px 22px 13px;border-radius:12px}
+.selco-tp-title{font-size:21px}
+.selco-tp-title:after{width:92px;margin:6px auto 12px}
+.selco-tp-listbar{font-size:14.5px;padding:7px 13px}
+.selco-tp-cols{padding:7px 13px;font-size:13px}
+.selco-tp-actions{padding:9px 13px 2px}
+.selco-tp-actions button{font-size:14px;margin-bottom:6px}
+.selco-tp-path{font-size:14.5px;padding:10px 13px 1px}
+.selco-tp-up{font-size:13px;padding:1px 13px 4px}
+.selco-tp .selco-row{padding:6px 13px;font-size:14.5px;border-radius:6px}
+.selco-tp .selco-num{font-size:13px}
+.selco-tp .selco-period{font-size:13px}
+.selco-tp-hint{font-size:13px;padding:10px 13px 1px}
+.selco-tp .selco-foot{font-size:13px;margin-top:8px;padding-top:8px}
+.selco-tp-bar{font-size:12.5px;padding:7px 20px;gap:28px}
+.selco-pw-sheet{width:min(480px,100%);border-radius:22px;padding:18px 20px 18px}
+.selco-pw-top{gap:11px;margin-bottom:12px}
+.selco-pw-top img{width:42px;height:42px;border-radius:12px}
+.selco-pw-brand{font-size:17px}
+.selco-pw-brand span{font-size:12px;margin-top:2px}
+.selco-pw-close{width:36px;height:36px;flex-basis:36px;font-size:19px}
+.selco-pw-sheet .selco-pw{padding:13px 14px;border-radius:15px}
+.selco-pw-ava{width:40px;height:40px;flex-basis:40px;font-size:17px}
+.selco-pw-sheet .selco-pw-name{font-size:17px}
+.selco-pw-sub{font-size:12px}
+.selco-pw-sheet .selco-pw-box{padding:5px 7px 5px 13px;border-radius:12px}
+.selco-pw-sheet .selco-pw-box input{font-size:16px;padding:8px 0}
+.selco-pw-sheet .selco-openbtn{padding:12px 18px;font-size:15px;border-radius:12px}
+.selco-pw-sheet .selco-forgot{font-size:13.5px;padding:8px 4px}
+.selco-pw-note{font-size:12px}
+.selco-pw-err{font-size:13px}
+.selco-pw-grid label{font-size:12px}
+.selco-pw-grid input{font-size:14px;padding:9px 11px}
+.selco-pw-stay{margin-top:12px;text-align:center;background:#eef7f6;border:1px solid #cfe4e6;color:#31566b;border-radius:99px;padding:7px 12px;font-size:12px;font-weight:760}
+@media(max-width:900px){
+ .selco-tp-title{font-size:20px}
+ .selco-tp-panel{padding:14px 12px 11px}
+ .selco-tp .selco-row{padding:8px 10px}
+ .selco-tp .selco-name{font-size:14.5px}
+ .selco-tp .selco-period{font-size:12px}
+ .selco-tp-actions button{font-size:12.5px;padding:8px 5px}
+ .selco-pw-sheet{border-radius:22px 22px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom))}
+}
+`;
+document.head.appendChild(style85);
 window.__selCoRemote=function(){
  toast("Checking online companies…");
  try{if(typeof olDiscoverOnlineCompanies==="function")
@@ -17402,12 +17453,13 @@ function pwPanelHtml(){
    <button type="button" class="selco-forgot" onclick="__pwMode('enter')">Back</button>
   </div>`}
 function pwPopupHtml(){
- return `<div class="selco-pw-overlay" id="selCoPwOverlay" onclick="if(event.target===this)__pwClosePopup()">
+ return `<div class="selco-pw-overlay" id="selCoPwOverlay">
   <section class="selco-pw-sheet" role="dialog" aria-modal="true" aria-label="Company Password">
    <div class="selco-pw-top"><img src="${logoSrc()}" alt="SeaWave Accounting logo">
     <div class="selco-pw-brand">SeaWave Accounting<span>Software System</span></div>
     <button type="button" class="selco-pw-close" aria-label="Close" ${pwBusy?"disabled":""} onclick="__pwClosePopup()">×</button></div>
    <div class="selco-pw" id="selCoPwPanel">${pwPanelHtml()}</div>
+   <div class="selco-pw-stay">Stays open &nbsp;•&nbsp; Esc / × to close &nbsp;•&nbsp; Enter to open</div>
   </section></div>`}
 function focusPwPopup(){
  setTimeout(()=>{if(!pwPopupOpen)return;
