@@ -4310,9 +4310,56 @@ async function offlineSetPassword(){const p1=$("offPw1").value,p2=$("offPw2").va
  driveSaveCfg({salt,keyB64:b64(raw)});
  toast("Backup password set. Keep it safe — forgotten password means the offline copy cannot be opened.");
  offlinePathModal()}
+function offlineStateScore(st){
+ if(!st||!st.ledgers)return -1;
+ return (st.vouchers||[]).length*100000+Object.keys(st.ledgers).length}
+function offlineStateEmpty(st){return offlineStateScore(st)<=0||
+ (!(st.vouchers||[]).length&&!Object.keys(st.ledgers||{}).length&&
+  !Object.keys(st.stock||{}).length)}
 async function offlineStateFor(name){
- if(name===company){await saveNow();return S}
- return await idbGet(companyStateKey(name))}
+ /* v2.12.83: the open company can show blank local state while the
+    online live-years copy (::one-live) holds the real accounts
+    (Lohagara on Afia's PC). Take the best local copy for THIS
+    company only — identity-stamped copies of another company are
+    never used, so hisab cannot mix. */
+ const cands=[];
+ if(name===company){await saveNow();
+  if(typeof S!=="undefined"&&S&&!sapStateUnloaded(S))cands.push(S)}
+ for(const k of[companyStateKey(name),name,name+"::one-live"]){
+  try{const st=await idbGet(k);if(st)cands.push(st)}catch(e){}}
+ let best=null;
+ for(const st of cands){
+  if(st.__company&&st.__company!==name)continue;
+  if(!best||offlineStateScore(st)>offlineStateScore(best))best=st}
+ return best}
+/* v2.12.83: no usable local copy — load the online live years for
+   this company (read-only download, nothing applied/uploaded) so
+   Full History merge still gets current/online vouchers. */
+async function offlineOnlineStateFor(name){
+ try{
+  if(typeof olApi!=="function"||typeof olStateFromEntities!=="function")
+   return null;
+  if(typeof olEnsureToken==="function"&&!(await olEnsureToken()))
+   return null;
+  const rows=[];let offset=0;
+  for(;;){
+   const page=await olApi("apex_online_entities?company=eq."+
+    encodeURIComponent(name)+
+    "&deleted=eq.false&order=entity_id.asc&limit=1000&offset="+offset+
+    "&select=entity_id,kind,entity_key,year,data,hash,version,deleted,updated_at",
+    {timeout:30000});
+   if(!Array.isArray(page))return null;
+   rows.push(...page);
+   if(page.length<1000)break;offset+=1000}
+  if(!rows.length)return null;
+  const st=olStateFromEntities(rows.filter(r=>r.kind!=="lock"&&
+   r.entity_id!=="security:company-password"&&r.entity_id!=="draft:entry"));
+  st.__company=name;
+  return offlineStateEmpty(st)?null:st;
+ }catch(e){return null}}
+function offlineBlankCur(name){return{__company:name,groups:{},ledgers:{},
+ stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],
+ seq:1,demo:false,settings:null,bankLines:[],bankImports:[],modules:{}}}
 function offlineSkipReason(name,state){
  if(typeof backupCopyMode==="function"&&backupCopyMode())return"Old Backup copy is open — offline save is off here.";
  if(onlineViewOnly())return"Read-Only view — offline save is off here.";
@@ -4480,16 +4527,30 @@ async function offlineFullConfirm(){
   if(found&&found!==name)
    return alert("Safety stop: this backup belongs to "+found+", not "+name+
     ". Nothing was merged.");
-  const cur=await offlineStateFor(name);
-  const skip=offlineSkipReason(name,cur);
-  if(skip)return alert(skip);
+  if(typeof backupCopyMode==="function"&&backupCopyMode())
+   return alert("Old Backup copy is open — Full History merge is off here. Exit it first.");
+  if(onlineViewOnly())
+   return alert("Read-Only view — Full History merge is off here.");
+  /* v2.12.83: empty local copy no longer blocks the merge. Best
+     local copy first, then online live years, and if neither is
+     reachable the old backup alone is saved as the full copy —
+     proof still shows, nothing is overwritten blindly. */
+  let cur=await offlineStateFor(name);
+  let curSource="Current / online";
+  if(offlineStateEmpty(cur)){
+   const online=await offlineOnlineStateFor(name);
+   if(online){cur=online;curSource="Online live years (loaded for merge)"}
+   else{cur=offlineBlankCur(name);
+    curSource="Current / online: not on this PC — old backup only"}}
+  if(cur.__company&&cur.__company!==name)
+   return alert("Company data mismatch for "+name+" — merge stopped for safety.");
   const{state,proof}=offlineMergeFull(name,data.state,cur);
   _offFull.oldState=data.state;_offFull.merged=state;_offFull.proof=proof;
   const approxMB=((_offFull.text.length+
    (((offlineCfg().last||{})[name]||{}).size||0))/1048576).toFixed(1);
   openModal(`<h2>Full History Merge Proof — ${esc(name)}</h2>
   <p>Old backup: <b>${esc(proof.oldYears.from)}–${esc(proof.oldYears.to)}</b> • ${proof.oldVouchers.toLocaleString()} vouchers<br>
-  Current / online: <b>${esc(proof.curYears.from)}–${esc(proof.curYears.to)}</b> • ${proof.curVouchers.toLocaleString()} vouchers</p>
+  ${esc(curSource)}: <b>${proof.curVouchers?esc(proof.curYears.from)+"–"+esc(proof.curYears.to):"—"}</b> • ${proof.curVouchers.toLocaleString()} vouchers</p>
   <p class="ok"><b>Merged offline file: ${esc(proof.yearFrom)}–${esc(proof.yearTo)}</b> • ${proof.vouchers.toLocaleString()} vouchers • ${proof.ledgers.toLocaleString()} ledgers<br>
   Duplicates removed: <b>${proof.duplicates.toLocaleString()}</b> (same voucher in both = one copy, online version kept)<br>
   Trial Balance: <b>Dr ${fmt(proof.trial.dr)} = Cr ${fmt(proof.trial.cr)}</b><br>
@@ -4520,17 +4581,24 @@ async function offlineSaveCompany(name,manual){
  if(!dcfg.keyB64||!dcfg.salt){if(manual)alert("First set the Backup Password in Offline Data Path (same password as Google Drive Backup).");return false}
  _offBusy=true;
  try{
-  const curState=await offlineStateFor(name);
-  const skip=offlineSkipReason(name,curState);
-  if(skip){_offSaveNote=skip;if(manual)alert(skip);return false}
+  let curState=await offlineStateFor(name);
+  if(offlineStateEmpty(curState)){
+   const online=await offlineOnlineStateFor(name);
+   if(online)curState=online}
   /* Full History remembered for this company: every save (manual,
      Save All, Auto Save) writes old years + current merged, deduped,
-     online wins. No history remembered = previous behaviour. */
+     online wins. No history remembered = previous behaviour.
+     v2.12.83: empty current + remembered history still saves the
+     full old copy instead of the "empty on this PC" stop. */
   let state=curState,fullProof=null;
   try{const hist=await idbGet(offlineHistoryKey(name));
    if(hist&&hist.ledgers&&(hist.vouchers||[]).length){
-    const m=offlineMergeFull(name,hist,curState);
+    const m=offlineMergeFull(name,hist,
+     offlineStateEmpty(curState)?offlineBlankCur(name):curState);
     state=m.state;fullProof=m.proof}}catch(e){}
+  if(!fullProof){
+   const skip=offlineSkipReason(name,curState);
+   if(skip){_offSaveNote=skip;if(manual)alert(skip);return false}}
   const raw=unb64(dcfg.keyB64);
   const content=await driveEncryptBackup(name,state,raw,dcfg.salt,
    fullProof?{fullHistory:true,yearFrom:fullProof.yearFrom,
@@ -4577,10 +4645,11 @@ async function offlineSaveAll(manual){
 function offlineSchedule(){
  const cfg=offlineCfg();
  if(!cfg.enabled||cfg.auto===false)return;
+ if(_offFull)return; /* merge proof open — auto-save waits */
  if(typeof backupCopyMode==="function"&&backupCopyMode())return;
  _offDirty=company;clearTimeout(_offTimer);
  _offTimer=setTimeout(()=>{const n=_offDirty;_offDirty="";
-  if(n)offlineSaveCompany(n,false)},45000)}
+  if(n&&!_offFull)offlineSaveCompany(n,false)},45000)}
 document.addEventListener("visibilitychange",()=>{
  if(document.visibilityState==="hidden"&&_offDirty){
   const n=_offDirty;_offDirty="";clearTimeout(_offTimer);
@@ -5164,7 +5233,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.82";
+const APP_VERSION="2.12.83";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5328,9 +5397,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Offline Full History: 2016 to today in one file",
- "Old backup + online merge, no duplicates",
- "Auto Save updates the full company copy"];
+ "Lohagara Full History merge fixed",
+ "Empty local copy loads online years for merge",
+ "Old backup alone also saves as full copy"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
