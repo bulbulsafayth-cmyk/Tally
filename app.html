@@ -4737,7 +4737,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.76";
+const APP_VERSION="2.12.77";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4901,9 +4901,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Select Company list is now Tally Prime style",
- "Company Number and Period in one list",
- "Click a company, password popup opens"];
+ "Only your current company shows OPEN",
+ "Other opened companies stay ready to switch",
+ "Click or Alt+Arrow moves the OPEN mark"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -5027,7 +5027,7 @@ function viewGateway(){view="gateway";renderSide();
    const cur=companyOpen&&name===company;
    let otherLast="—";try{const v=localStorage.getItem("sap-last-entry::"+name);
     if(v)otherLast=fmtDateShort(v)}catch(e){}
-   return `<tr class="click gw-open-company${cur?" gw-current-company":""}" data-open-company="${esc(name)}" tabindex="0" onclick="__sapSwitchOpenCompany('${esc(name).replace(/'/g,"\\'")}')" onkeydown="__sapOpenCompanyKey(event,'${esc(name).replace(/'/g,"\\'")}')" title="Switch to ${esc(name)}" style="${cur?"background:#f5c842":""}"><td>${esc(name)} <span class="badge">OPEN</span></td><td style="text-align:center;font-weight:400">${cur?"(Schedule Backup)":""}</td>
+   return `<tr class="click gw-open-company${cur?" gw-current-company":""}" data-open-company="${esc(name)}" tabindex="0" onclick="__sapSwitchOpenCompany('${esc(name).replace(/'/g,"\\'")}')" onkeydown="__sapOpenCompanyKey(event,'${esc(name).replace(/'/g,"\\'")}')" title="Switch to ${esc(name)}" style="${cur?"background:#f5c842":""}"><td>${esc(name)}${cur?' <span class="badge">OPEN</span>':""}</td><td style="text-align:center;font-weight:400">${cur?"(Schedule Backup)":""}</td>
    <td style="text-align:right">${cur?(last?fmtDateShort(last):"No Vouchers Entered"):otherLast}</td></tr>`}).join("")}
   </table>
   <p class="muted" style="margin-top:14px">Only companies you open with password appear here.<br>Press <b>F3</b> to open another company. Click an open company, or press <b>Alt+↑↓</b>, to switch.</p></div>
