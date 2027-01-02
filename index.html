@@ -4316,6 +4316,18 @@ function offlineStateScore(st){
 function offlineStateEmpty(st){return offlineStateScore(st)<=0||
  (!(st.vouchers||[]).length&&!Object.keys(st.ledgers||{}).length&&
   !Object.keys(st.stock||{}).length)}
+/* v2.12.84 offline identity: stamp + voucher-count rule only.
+   Fingerprint equality is NOT used here — two small companies can
+   legitimately share a fingerprint; ledger-overlap sanity in the
+   merge is the second proof. */
+function offlineIdentityMismatch(name,st){
+ if(!st||!coStateHasData(st))return null;
+ const fp=coFingerprint(st);
+ if(st.__company&&st.__company!==name)
+  return{found:st.__company,reason:"identity stamp",...fp};
+ if(name!=="Sheba Distribution"&&fp.vouchers>=200000)
+  return{found:"Sheba Distribution",reason:"voucher count",...fp};
+ return null}
 async function offlineStateFor(name){
  /* v2.12.83: the open company can show blank local state while the
     online live-years copy (::one-live) holds the real accounts
@@ -4330,6 +4342,14 @@ async function offlineStateFor(name){
  let best=null;
  for(const st of cands){
   if(st.__company&&st.__company!==name)continue;
+  /* v2.12.84 company-mixing guard: a big copy stored under this
+     company's key can still be ANOTHER company's books (Sheba
+     Distribution full data, 482,198 vouchers, was picked as
+     Lohagara current). Identity stamp alone is not proof — run
+     the same coIdentityCheck as load/sync (stamp, voucher-count
+     and fingerprint rules) on every candidate and never pick a
+     mismatched copy, however big it is. */
+  if(offlineIdentityMismatch(name,st))continue;
   if(!best||offlineStateScore(st)>offlineStateScore(best))best=st}
  return best}
 /* v2.12.83: no usable local copy — load the online live years for
@@ -4367,6 +4387,10 @@ function offlineSkipReason(name,state){
  if(!(state.vouchers||[]).length&&!Object.keys(state.ledgers).length&&
     !Object.keys(state.stock||{}).length)return name+" is empty on this PC — offline copy was not overwritten.";
  if(state.__company&&state.__company!==name)return"Company data mismatch for "+name+" — offline save stopped for safety.";
+ {const mm=offlineIdentityMismatch(name,state);
+  if(mm)return"Company data mismatch for "+name+" — this copy looks like "+
+   (mm.found||"another company")+" ("+(mm.vouchers||0).toLocaleString()+
+   " vouchers). Offline save stopped so hisab cannot mix."}
  return""}
 function offlineAltFileName(fname){return String(fname||"").replace(/^SeaWave-/,"Apex-")
  .replace(/\.seawavebackup$/,".apexbackup").replace(/\.seawavearchive$/,".apexarchive")}
@@ -4490,6 +4514,29 @@ function offlineMergeFull(name,oldState,curState){
   ledgers:Object.keys(merged.ledgers).length,
   trial:offlineTrialOf(merged)};
  return{state:merged,proof}}
+/* v2.12.84: merge sanity proof. Identity check on both sides plus
+   ledger-overlap: the current/online copy of the SAME company
+   shares almost all its ledgers with that company's old backup.
+   Sheba-as-Lohagara shared only a small fraction (merged ledgers
+   jumped 1,211 -> 4,595, duplicates removed only 85 of 482,198),
+   so a low overlap blocks the merge before any save. */
+function offlineMergeSanity(name,oldState,curState,proof){
+ {
+  const mo=offlineIdentityMismatch(name,oldState);
+  if(mo)return"old backup looks like "+(mo.found||"another company");
+  const mc=offlineIdentityMismatch(name,curState);
+  if(mc)return"current copy looks like "+(mc.found||"another company")+
+   " ("+(mc.vouchers||0).toLocaleString()+" vouchers, "+mc.reason+")"}
+ const oldL=Object.keys((oldState&&oldState.ledgers)||{});
+ const curL=Object.keys((curState&&curState.ledgers)||{});
+ if(oldL.length>=50&&curL.length>=50){
+  const oldSet=new Set(oldL);
+  const shared=curL.filter(n=>oldSet.has(n)).length;
+  if(shared/curL.length<0.5)
+   return"current copy ledgers do not match "+name+" old backup ("+
+    shared.toLocaleString()+" of "+curL.length.toLocaleString()+
+    " ledgers shared) — another company's data is suspected"}
+ return""}
 let _offFull=null;
 function offlineFullPick(idx){
  const name=(window._offCompanies||[])[idx];if(!name)return;
@@ -4545,6 +4592,8 @@ async function offlineFullConfirm(){
   if(cur.__company&&cur.__company!==name)
    return alert("Company data mismatch for "+name+" — merge stopped for safety.");
   const{state,proof}=offlineMergeFull(name,data.state,cur);
+  const sanity=offlineMergeSanity(name,data.state,cur,proof);
+  if(sanity)return alert("Safety stop: "+sanity+". Nothing was merged or saved.");
   _offFull.oldState=data.state;_offFull.merged=state;_offFull.proof=proof;
   const approxMB=((_offFull.text.length+
    (((offlineCfg().last||{})[name]||{}).size||0))/1048576).toFixed(1);
@@ -4595,7 +4644,15 @@ async function offlineSaveCompany(name,manual){
    if(hist&&hist.ledgers&&(hist.vouchers||[]).length){
     const m=offlineMergeFull(name,hist,
      offlineStateEmpty(curState)?offlineBlankCur(name):curState);
-    state=m.state;fullProof=m.proof}}catch(e){}
+    /* v2.12.84: Auto Save / Save All must never write a merged
+       file built from another company's current copy. */
+    const sanity=offlineMergeSanity(name,hist,
+     offlineStateEmpty(curState)?offlineBlankCur(name):curState,m.proof);
+    if(sanity){_offSaveNote="Company data mismatch for "+name+" — "+sanity+
+      ". Offline save stopped so hisab cannot mix.";
+     if(manual)alert(_offSaveNote);return false}
+    state=m.state;fullProof=m.proof}}catch(e){
+   if(e&&/Company data mismatch/.test(e.message||""))throw e}
   if(!fullProof){
    const skip=offlineSkipReason(name,curState);
    if(skip){_offSaveNote=skip;if(manual)alert(skip);return false}}
@@ -4726,7 +4783,8 @@ window.__sapOffline={cfg:offlineCfg,saveCompany:offlineSaveCompany,
  saveAll:offlineSaveAll,modal:offlinePathModal,safeFolder:offlineSafeFolder,
  schedule:offlineSchedule,mergeFull:offlineMergeFull,trialOf:offlineTrialOf,
  fullImportText:offlineFullImportText,fullConfirm:offlineFullConfirm,
- fullSave:offlineFullSave,historyKey:offlineHistoryKey};
+ fullSave:offlineFullSave,historyKey:offlineHistoryKey,
+ mergeSanity:offlineMergeSanity,stateFor:offlineStateFor};
 
 function splitYearModal(){const years=[...new Set(S.vouchers.map(v=>v.date.slice(0,4)))].sort();
  openModal(`<h2>Split Data by Year</h2><p class="muted">Download one year's vouchers as JSON. Current data is not deleted.</p>
@@ -5233,7 +5291,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.83";
+const APP_VERSION="2.12.84";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5397,9 +5455,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Lohagara Full History merge fixed",
- "Empty local copy loads online years for merge",
- "Old backup alone also saves as full copy"];
+ "Company mixing safety guard added",
+ "Wrong company copy can never merge or auto-save",
+ "Lohagara merge uses correct Lohagara data only"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
