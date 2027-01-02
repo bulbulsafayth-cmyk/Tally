@@ -4687,7 +4687,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.73";
+const APP_VERSION="2.12.74";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4851,9 +4851,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Smart Search in the top box",
- "Search any amount with date and ledger",
- "Alt+F opens search, Esc closes"];
+ "Company settings conflict fixed for good",
+ "Settings, bank marks and Day-End merge automatically",
+ "No more Take online version popup"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -10671,9 +10671,104 @@ function olPushEntity(out,kind,key,data,year){
  out.push({entity_id:kind+":"+key,kind,entity_key:String(key),year:year||null,data,hash:olHash(json),bytes:json.length})}
 function olExtraEntity(state,sc){const st=sc.state;const out=[];
  olPushEntity(out,"extra","company",{seq:st.seq||1,demo:!!st.demo,settings:st.settings||null,modules:st.modules||{},bankLines:st.bankLines||[],bankImports:st.bankImports||[],syncPosted:st.syncPosted||[],
-  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears,onlineVouchers:sc.pre.onlineCount,oldVouchers:sc.pre.oldCount,
-   yearCounts:Object.fromEntries(olYearStats(state).years.filter(r=>sc.years.includes(r.year)).map(r=>[r.year,r.count]))}});
+  scope:{onlineYears:sc.years,selectedYears:sc.years,cutoffYear:sc.cutoff,archivedYears:sc.pre.oldYears}});
  return out[0]}
+/* v2.12.74 (Afia approved permanent fix): extra:company bundles company
+   settings, modules (Payroll), bank reconciliation lines/imports,
+   Day-End posted ids and scope years in ONE record, so any change on
+   one PC conflicted on every other PC ("Take online version" again
+   and again). It is metadata, never hisab: it now merges part by
+   part automatically and never shows a conflict popup. Lists union
+   (bank marks, Day-End posted), settings/modules 3-way merge against
+   the last synced snapshot (online wins only when both sides changed
+   the same value), seq takes the max, scope years union. Real
+   voucher/master conflicts still warn and are never overwritten. */
+function olExtraClone(v){return v==null?v:JSON.parse(JSON.stringify(v))}
+function olExtraEq(a,b){return olStable(a===undefined?null:a)===olStable(b===undefined?null:b)}
+function olExtraItemKey(x){
+ if(x&&typeof x==="object"){
+  if(x.id!=null)return "id:"+x.id;
+  if(x.month)return "month:"+x.month;
+  if(x.hash)return "hash:"+x.hash+"|"+(x.bankLedger||x.bank||"");
+  if(x.name)return "name:"+x.name}
+ return "json:"+olStable(x)}
+function olMerge3(local,remote,base){
+ if(olExtraEq(local,base))return olExtraClone(remote);
+ if(olExtraEq(remote,base))return olExtraClone(local);
+ if(local&&remote&&typeof local==="object"&&typeof remote==="object"&&!Array.isArray(local)&&!Array.isArray(remote)){
+  const out={},keys=new Set([...Object.keys(remote),...Object.keys(local)]);
+  for(const k of keys)out[k]=olMerge3(local[k],remote[k],base&&typeof base==="object"?base[k]:undefined);
+  return out}
+ if(Array.isArray(local)&&Array.isArray(remote)){
+  const baseMap=new Map((Array.isArray(base)?base:[]).map(x=>[olExtraItemKey(x),x]));
+  const out=[],seen=new Map();
+  for(const x of remote){const k=olExtraItemKey(x);seen.set(k,out.length);out.push(olExtraClone(x))}
+  for(const x of local){const k=olExtraItemKey(x);
+   if(seen.has(k))out[seen.get(k)]=olMerge3(x,out[seen.get(k)],baseMap.get(k));
+   else{seen.set(k,out.length);out.push(olExtraClone(x))}}
+  return out}
+ return olExtraClone(remote)}
+function olMergeBankLines(local,remote){
+ const byId=new Map();
+ for(const l of remote||[])if(l&&l.id!=null)byId.set(String(l.id),olExtraClone(l));
+ for(const l of local||[]){if(!l||l.id==null)continue;const k=String(l.id),r=byId.get(k);
+  if(!r){byId.set(k,olExtraClone(l));continue}
+  if(olExtraEq(l,r))continue;
+  const lm=l.status==="matched",rm=r.status==="matched";
+  if(lm&&!rm)byId.set(k,olExtraClone(l)); /* a matched mark never un-matches */
+  else if(!lm&&rm){/* online matched mark stays */}
+  else byId.set(k,olMerge3(l,r,undefined))}
+ return [...byId.values()]}
+function olMergeExtraData(local,remote,base){
+ local=local||{};remote=remote||{};base=base||{};
+ const out={},keys=new Set([...Object.keys(remote),...Object.keys(local)]);
+ for(const k of keys){
+  if(k==="seq")out.seq=Math.max(+local.seq||1,+remote.seq||1);
+  else if(k==="bankLines")out.bankLines=olMergeBankLines(local.bankLines,remote.bankLines);
+  else if(k==="scope"){const ls=local.scope||{},rs=remote.scope||{};
+   const years=olNormYears([...(ls.onlineYears||[]),...(rs.onlineYears||[])]);
+   const cuts=[ls.cutoffYear,rs.cutoffYear].filter(x=>x!=null);
+   out.scope={onlineYears:years,selectedYears:years,
+    archivedYears:olNormYears([...(ls.archivedYears||[]),...(rs.archivedYears||[])])};
+   if(cuts.length)out.scope.cutoffYear=Math.min(...cuts)}
+  else out[k]=olMerge3(local[k],remote[k],base[k])}
+ if(out.seq==null)out.seq=Math.max(+local.seq||1,+remote.seq||1);
+ return out}
+function olExtraLocalData(){return{seq:S.seq||1,demo:!!S.demo,settings:S.settings||null,
+ modules:S.modules||{},bankLines:S.bankLines||[],bankImports:S.bankImports||[],
+ syncPosted:S.syncPosted||[]}}
+function olApplyExtraData(d){if(!d)return;
+ S.seq=Math.max(S.seq||1,d.seq||1);
+ if(d.settings)S.settings=d.settings;
+ S.modules=d.modules||S.modules||{};
+ S.bankLines=d.bankLines||[];S.bankImports=d.bankImports||[];
+ S.syncPosted=d.syncPosted||[]}
+function olRememberExtraBase(d){if(olMeta&&d)
+ olMeta.extraBase={settings:olExtraClone(d.settings||null),
+  modules:olExtraClone(d.modules||{}),demo:!!d.demo}}
+async function olFetchExtraRow(){
+ const rows=await olApi("apex_online_entities?company=eq."+
+  encodeURIComponent(_olSyncCompany||company)+
+  "&entity_id=eq."+encodeURIComponent("extra:company")+
+  "&select=entity_id,kind,entity_key,year,data,hash,version,deleted");
+ return rows&&rows[0]||null}
+/* Merge this PC's extra with the online copy, apply it here, and
+   return the merged entity to push (base = online hash). No popup. */
+async function olAutoMergeExtra(localEntity,remoteRow){
+ if(!remoteRow||remoteRow.deleted||!remoteRow.data)return null;
+ const localData=localEntity&&localEntity.data?localEntity.data:olExtraLocalData();
+ const merged=olMergeExtraData(localData,remoteRow.data,olMeta&&olMeta.extraBase);
+ olApplyExtraData(merged);
+ olMeta.hashes["extra:company"]=remoteRow.hash;
+ olMeta.versions["extra:company"]=remoteRow.version;
+ olRememberExtraBase(remoteRow.data);
+ olConflicts=olConflicts.filter(c=>c.entity_id!=="extra:company");
+ const out=[];olPushEntity(out,"extra","company",merged);
+ const ent=out[0];
+ if(ent.hash!==remoteRow.hash){if(!olMeta.queue.includes("extra:company"))olMeta.queue.push("extra:company")}
+ else olMeta.queue=olMeta.queue.filter(id=>id!=="extra:company");
+ return ent}
+
 function olEntities(state,archivedYears,selectedYears){
  const sc=olScopedState(state,selectedYears),st=sc.state;const out=[];
  const push=(kind,key,data,year)=>olPushEntity(out,kind,key,data,year);
@@ -10825,7 +10920,9 @@ async function olLoadMeta(){const _seq=++_olMetaSeq,_co=company;
     theke sorbe. Genuine change harabe na — base hash diff diye manual
     Sync Now-e abar dhora porbe. */
  if(!olMeta.manualOnlyV286){olMeta.manualOnlyV286=true;olMeta.queue=[]}
- olConflicts=olMeta.conflicts||[];
+ olConflicts=(olMeta.conflicts||[]).filter(c=>c.entity_id!=="extra:company");
+ if((olMeta.conflicts||[]).some(c=>c.entity_id==="extra:company")&&
+    !olMeta.queue.includes("extra:company"))olMeta.queue.push("extra:company");
  if(typeof olHealEnabled==="function")olHealEnabled();
  return olMeta}
 async function olSaveMeta(){if(!olMeta)return;const _meta=olMeta,_co=_meta.__company||company;
@@ -11076,9 +11173,22 @@ async function olPush(entities,deletedIds,force){
      check hoto na, stale PC online record overwrite korte parto. */
   olProgress="Checking online records 0 / "+ids.length.toLocaleString()+" …";olRenderProgress();
   heads=await olRemoteHeads(ids,(n,total,attempt)=>{olProgress="Checking online records "+n.toLocaleString()+" / "+total.toLocaleString()+(attempt?" — retry "+attempt+" …":" …");olRenderProgress()})}
+ /* v2.12.74: extra:company merges with the online copy part by part
+    instead of conflicting. Merged entity then pushes with the online
+    hash as base; if the fetch fails it stays queued for next sync. */
+ const _extraEnt=entities.find(e=>e.entity_id==="extra:company");
+ if(_extraEnt){const _h=heads["extra:company"],_base=olMeta.hashes["extra:company"];
+  if(_h&&!_h.deleted&&_h.hash!==_base&&_h.hash!==_extraEnt.hash){
+   try{const _row=await olFetchExtraRow();
+    const _merged=await olAutoMergeExtra(_extraEnt,_row);
+    if(_merged)entities=entities.map(e=>e.entity_id==="extra:company"?_merged:e);
+    else if(!olMeta.queue.includes("extra:company"))olMeta.queue.push("extra:company");
+   }catch(_e){if(!olMeta.queue.includes("extra:company"))olMeta.queue.push("extra:company")}}}
  const okEntities=[],okDeleted=[];
  for(const e of entities){const h=heads[e.entity_id];const base=olMeta.hashes[e.entity_id];
-  if(h&&!h.deleted&&h.hash===e.hash){olMeta.hashes[e.entity_id]=e.hash;olMeta.versions[e.entity_id]=h.version;pushed.push(e.entity_id);continue}
+  if(h&&!h.deleted&&h.hash===e.hash){olMeta.hashes[e.entity_id]=e.hash;olMeta.versions[e.entity_id]=h.version;
+   if(e.entity_id==="extra:company")olRememberExtraBase(e.data);
+   pushed.push(e.entity_id);continue}
   if(h&&h.deleted&&e.hash===base){delete olMeta.hashes[e.entity_id];continue}
   if(!force&&h&&!h.deleted&&h.hash!==base&&h.hash!==e.hash){olAddConflict(e.entity_id,e,h);continue}
   if(!force&&h&&h.deleted&&base&&e.hash!==base){olAddConflict(e.entity_id,e,h);continue}
@@ -11107,13 +11217,17 @@ async function olPush(entities,deletedIds,force){
    if(res.status==="conflict"){olAddConflict(r.entity_id,r.deleted?null:{entity_id:r.entity_id,hash:r.hash},
      {hash:res.remote_hash||"changed-online",version:res.version||0});continue}
    if(res.updated_at&&res.updated_at>_olLastPushAt)_olLastPushAt=res.updated_at;
-   if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash}
+   if(r.deleted){delete olMeta.hashes[r.entity_id]}else{olMeta.hashes[r.entity_id]=r.hash;
+    if(r.entity_id==="extra:company")olRememberExtraBase(r.data)}
    olMeta.versions[r.entity_id]=res.version||r.version;pushed.push(r.entity_id)}
   done+=batch.length;olProgress="Uploading "+done.toLocaleString()+" / "+total.toLocaleString();olRenderProgress();
   if((i/100)%20===19||i+100>=rows.length)await olSaveMeta()}
  olProgress="Upload complete — finishing sync…";olRenderProgress();
+ if(olMeta&&pushed.length)olMeta.queue=(olMeta.queue||[]).filter(id=>!pushed.includes(id));
  return pushed}
 function olAddConflict(entityId,localEntity,remoteHead){
+ if(entityId==="extra:company"){ /* metadata merges, never a popup */
+  if(olMeta&&!olMeta.queue.includes(entityId))olMeta.queue.push(entityId);return}
  if(olConflicts.some(c=>c.entity_id===entityId))return;
  olConflicts.push({entity_id:entityId,localHash:localEntity?localEntity.hash:"deleted",remoteHash:remoteHead.hash,remoteVersion:remoteHead.version,at:olNow()})}
 async function olPull(full,sweepDeleted,overlapMs){
@@ -11197,6 +11311,10 @@ async function olPull(full,sweepDeleted,overlapMs){
     if(r.hash===base&&!r.deleted){olMeta.versions[r.entity_id]=r.version;continue}
     if(r.deleted&&!base&&!local){olMeta.versions[r.entity_id]=r.version;continue}
     if(localHash===r.hash){if(r.deleted)delete olMeta.hashes[r.entity_id];else olMeta.hashes[r.entity_id]=r.hash;olMeta.versions[r.entity_id]=r.version;continue}
+    if(r.entity_id==="extra:company"){
+     if(r.deleted){delete olMeta.hashes[r.entity_id];olMeta.versions[r.entity_id]=r.version;
+      if(!olMeta.queue.includes(r.entity_id))olMeta.queue.push(r.entity_id);continue}
+     need.push(r);continue}
          if(localHash!==base&&localHash!==null&&!r.deleted){olAddConflict(r.entity_id,local,{hash:r.hash,version:r.version});continue}
      /* Audit 18: baseline pull. This PC's old local record and the online
         record share an id but differ — never silently overwrite/delete
@@ -11455,7 +11573,11 @@ function olApplyRow(r){const d=r.data;
    const j=S.vouchers.findIndex(v=>!(olMeta&&olMeta.hashes&&olMeta.hashes["voucher:"+v.id])&&
     (olVchIdentity(v)===idn||(d.syncId&&v.syncId&&nk&&olVchNumKey(v)===nk)));
    if(j>=0)S.vouchers[j]=d;else S.vouchers.push(d)}}
- else if(r.kind==="extra"){S.seq=Math.max(S.seq||1,d.seq||1);S.settings=d.settings||S.settings;S.modules=d.modules||{};S.bankLines=d.bankLines||[];S.bankImports=d.bankImports||[];S.syncPosted=d.syncPosted||[]}}
+ else if(r.kind==="extra"){const _merged=olMergeExtraData(olExtraLocalData(),d,olMeta&&olMeta.extraBase);
+  olApplyExtraData(_merged);olRememberExtraBase(d);
+  olConflicts=olConflicts.filter(c=>c.entity_id!=="extra:company");
+  if(olMeta&&olDataHash(_merged)!==r.hash&&!olMeta.queue.includes("extra:company"))
+   olMeta.queue.push("extra:company")}}
 async function olUpdateCompanyMeta(prebuilt){const entities=prebuilt||olEntities(S,olMeta.archivedYears);
  const bytes=entities.reduce((t,e)=>t+e.bytes+120,0);
  const sc=olScopedState(S);const t=olTrial(sc.state); /* scoped trial = full trial (opening carry) */
@@ -11972,7 +12094,8 @@ function olSafeClassify(changed,deleted,heads,baseHashes,verifiedSame){
  const exact=[],uploadable=[],conflicts=[],deletedExact=[],deletedBlocked=[];
  const same=verifiedSame||new Set();
  for(const e of changed||[]){const h=heads[e.entity_id],base=baseHashes[e.entity_id];
-  if(same.has(e.entity_id)||(h&&!h.deleted&&h.hash===e.hash))exact.push(e);
+  if(e.entity_id==="extra:company"&&!(h&&!h.deleted&&h.hash===e.hash))uploadable.push(e);
+  else if(same.has(e.entity_id)||(h&&!h.deleted&&h.hash===e.hash))exact.push(e);
   else if(h&&h.deleted&&base&&e.hash!==base)conflicts.push(e);
   else if(h&&!h.deleted&&base&&h.hash!==base&&h.hash!==e.hash)conflicts.push(e);
   else if(!h&&base)conflicts.push(e); /* was online, now missing: never guess */
@@ -12929,6 +13052,17 @@ async function olRestoreArchiveApply(){if(olViewOnly())return alert("Drive View 
  }catch(e){alert(e.message)}}
 /* ---- conflict resolution ---- */
 async function olResolveConflict(entityId,keepMine){
+ if(entityId==="extra:company"){ /* old popup: merge, never keep/take */
+  try{await olAcquireUploadLock("Company settings merge");
+   try{const row=await olFetchExtraRow();
+    const ent=await olAutoMergeExtra(null,row);
+    if(ent&&row&&ent.hash!==row.hash)await olPush([ent],[],false);
+   }finally{await olReleaseUploadLock()}
+   olConflicts=olConflicts.filter(x=>x.entity_id!==entityId);
+   olSuppress=true;try{await saveNow()}finally{olSuppress=false}
+   await olSaveMeta();toast("Company settings merged — no conflict");olModal();
+  }catch(e){alert("Company settings merge failed: "+e.message)}
+  return}
  const c=olConflicts.find(x=>x.entity_id===entityId);if(!c)return;
  try{if(keepMine){olMeta.hashes[entityId]=c.remoteHash; /* base = remote, tarpor local push */
    const entities=olEntities(S,olMeta.archivedYears);const local=entities.find(e=>e.entity_id===entityId);
@@ -13183,7 +13317,7 @@ window.__ol={olHash,olTrial,olEntities,olStateFromEntities,olDiff,olArchiveYears
  olDefaultYears,olSelectedYears,olUploadedYears,olSyncYears,olHealOnlineYears,olOnlineScopeYears,olYearStats,olSelectedEstimate,olArchiveYearsForSelected,olRefreshOnlineYears,
  olYearArchiveName,olFullArchiveName,olArchiveYearsPresent,olYearArchiveState,olEnsureDriveYearArchives,olRestoreArchivePick,olRestoreArchiveApply,
  olPrepare,olScan,olPush,olPull,olDayEndRescue,olDayEndUnchecked,olStable,olDataHash,olReconcile,olSyncNow,olAutoSync,olUploadFull,olDownloadFull,olArchiveOldYears,olLoadMeta,olEntitiesAsync,olSaveMeta,olDiff,
- olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,olIdleStatus,olHealEnabled,olMetaOnlineEvidence,setStorage:s=>{olStorage=s}};
+ olUploadPart,olUploadRp,olPartEntities,olRpRows,olPushBatch,olOnlineBlockedCompany,OL_HARDEN_SQL,olResetStaleUploadFlags,olAcquireUploadLock,olReleaseUploadLock,olServerYearGuard,olCountOnlineVouchers,olDetId,olMode,olSetMode,olEnsureToken,olRefreshSession,olHasSession,olFmtSyncTime,olVchIdentity,olVchNumKey,olFindDuplicates,olCashDr,olDupModal,olDupDelete,olDeleteByDatePreview,deleteVouchersByDateConfirm,olDeletedVchKeys,olClearDeletedVch,getMeta:()=>olMeta,setMeta:m=>{olMeta=m},getOnlineInfo:()=>olOnlineInfo,setOnlineInfo:i=>{olOnlineInfo=i},getConflicts:()=>olConflicts,setConflicts:c=>{olConflicts=c},olMergeExtraData,olAddConflict,olApplyRow,olAutoMergeExtra,setApi:f=>{olApi=f},olViewOnly,olSetViewOnly,olViewDownload,olOneSetup,olOneLiveDownload,olAutoEligible,olOneSetupModal,olAutoDataSource,olStateHasData,olBaselineNeeded,olEstablishBaselineIfNeeded,olDiscoverOnlineCompanies,olIdleStatus,olHealEnabled,olMetaOnlineEvidence,setStorage:s=>{olStorage=s}};
 try{olLoadMeta().then(()=>{olSetStatus(olIdleStatus());
  setTimeout(()=>{try{olDiscoverOnlineCompanies(true)}catch(e){}},1200)})}catch(e){}
 })();
