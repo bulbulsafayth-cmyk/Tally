@@ -4737,7 +4737,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.75";
+const APP_VERSION="2.12.76";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4901,9 +4901,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Smart Search typing fixed",
- "Type amount or ledger name without interruption",
- "Esc closes search, shortcuts work again"];
+ "Select Company list is now Tally Prime style",
+ "Company Number and Period in one list",
+ "Click a company, password popup opens"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16422,6 +16422,62 @@ body.sap-select-company main{padding:0;background:linear-gradient(135deg,#dceef2
 @media print{body.sap-select-company .top,body.sap-select-company .gwstrip{display:none!important}.selco{display:none!important}}
 `;
 document.head.appendChild(style);
+/* v2.12.76 Tally Prime style Select Company (Afia approved demo) */
+const style76=document.createElement("style");style76.textContent=`
+.selco{align-items:flex-start;padding:0;background:#e8f1f2}
+.selco-tp{width:100%;min-height:100dvh;display:flex;flex-direction:column;box-sizing:border-box}
+.selco-tp-strip{background:#0b5563;color:#fff;font-weight:820;font-size:17px;padding:10px 22px;display:flex;justify-content:space-between;align-items:center}
+.selco-tp-body{flex:1;display:flex;justify-content:center;padding:22px 16px 14px;box-sizing:border-box;min-height:0}
+.selco-tp-panel{width:min(880px,100%);background:#fff;border:1px solid #b9d9dc;border-radius:10px;box-shadow:0 18px 50px rgba(3,47,68,.16);padding:20px 26px 16px;box-sizing:border-box;display:flex;flex-direction:column;min-height:0}
+.selco-tp-title{text-align:center;font-size:25px;font-weight:860;color:#07324a}
+.selco-tp-title:after{content:"";display:block;width:120px;height:3px;background:#0e6b74;border-radius:99px;margin:7px auto 16px}
+.selco-tp-listbar{background:#7d9aa3;color:#fff;font-weight:820;font-size:17px;padding:9px 14px;border-radius:4px 4px 0 0}
+.selco-tp-cols,.selco-tp .selco-row{display:grid;grid-template-columns:minmax(0,1fr) 130px 210px;gap:14px;align-items:center}
+.selco-tp-cols{padding:9px 14px;border-bottom:1px solid #cfe0e4;color:#12324f;font-size:15.5px}
+.selco-tp-cols .r,.selco-tp .selco-period{text-align:right}
+.selco-tp-actions{text-align:right;padding:12px 14px 4px}
+.selco-tp-actions button{display:block;margin:0 0 9px auto;border:0;background:transparent;color:#12324f;font-size:16.5px;cursor:pointer;padding:2px 4px}
+.selco-tp-actions button:hover{color:#0e6b74;font-weight:800;text-decoration:underline}
+.selco-tp-path{font-weight:860;color:#07324a;font-size:17px;padding:14px 14px 2px}
+.selco-tp-up{color:#12324f;font-size:15.5px;padding:2px 14px 6px}
+.selco-tp .selco-list{overflow:hidden}
+.selco-tp .selco-row{width:100%;background:transparent;border:0;border-radius:4px;padding:8px 14px;margin:0;font-size:16.5px;color:#12324f;text-align:left;cursor:pointer;box-sizing:border-box}
+.selco-tp .selco-row:hover{background:#eaf5f5}
+.selco-tp .selco-row.sel{background:#f7e3a1;font-weight:820;box-shadow:none}
+.selco-tp .selco-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.selco-tp .selco-num{color:#5b7186;font-size:15px}
+.selco-tp .selco-period{color:#31566b;font-size:15px;white-space:nowrap}
+.selco-tp .selco-last{display:none}
+.selco-tp-hint{color:#0e6b74;font-weight:800;padding:14px 14px 2px;font-size:15.5px}
+.selco-tp .selco-foot{border-top:1px solid #e2eef0;margin-top:10px;padding-top:10px}
+.selco-tp-bar{background:#dcebef;color:#31566b;padding:9px 22px;font-size:14.5px;display:flex;gap:34px;flex-wrap:wrap}
+@media(max-width:900px){
+ .selco-tp-body{padding:12px 10px 10px}
+ .selco-tp-panel{padding:16px 14px 12px}
+ .selco-tp-title{font-size:23px}
+ .selco-tp-cols{grid-template-columns:minmax(0,1fr) auto;padding:8px 10px}
+ .selco-tp-cols .num{display:none}
+ .selco-tp-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center;padding:12px 4px 2px}
+ .selco-tp-actions button{margin:0;border:1px solid #b9d9dc;border-radius:10px;padding:10px 6px;font-size:13.5px;font-weight:760;color:#0b5563;background:#f7fbfb}
+ .selco-tp-path,.selco-tp-up{padding-left:10px;padding-right:10px}
+ .selco-tp .selco-row{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:10px;border:1px solid #d5e6e8;border-radius:12px;margin:6px 0;background:#fbfefe}
+ .selco-tp .selco-row.sel{background:#f7e3a1;border-color:#e5b83b}
+ .selco-tp .selco-name{white-space:normal;font-size:16px}
+ .selco-tp .selco-num{grid-column:1;font-size:13px}
+ .selco-tp .selco-period{display:block;grid-row:1/span 2;grid-column:2;align-self:center;font-size:13px}
+ .selco-tp-hint{padding-left:10px}
+ .selco-tp-bar{gap:16px;padding:9px 14px}
+}
+`;
+document.head.appendChild(style76);
+window.__selCoRemote=function(){
+ toast("Checking online companies…");
+ try{if(typeof olDiscoverOnlineCompanies==="function")
+  Promise.resolve(olDiscoverOnlineCompanies(true)).then(()=>{
+   if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany()}).catch(()=>{})}catch(e){}};
+window.__selCoPath=function(){
+ toast("All companies are in Online SeaWave — no data path to specify.")};
+window.__selCoDrive=function(){driveBackupModal()};
 
 let selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
 /* v2.12.65 session-only open companies (Afia demo approved): Gateway
@@ -16767,39 +16823,38 @@ function renderSelectCompany(){
  document.body.classList.add("sap-select-company");
  stripTitle("Select Company","");
  const list=ensureSelection();
- const groups=["MAIN OFFICE","SHOWROOMS","OTHER COMPANIES"];
- const rows=groups.map(g=>{
-  const inGroup=list.filter(c=>groupOf(c.name)===g);
-  if(!inGroup.length)return"";
-  return `<div class="selco-sec">${g}</div>`+inGroup.map(c=>{
-   const sel=c.name===selName;
-   return `<button type="button" class="selco-row${sel?" sel":""}" data-company="${esc(c.name)}"
-     onclick="__selCoPick('${esc(c.name).replace(/'/g,"\\'")}')"
-     onmouseenter="__selCoHover('${esc(c.name).replace(/'/g,"\\'")}')">
-    <span class="selco-ava">${esc(displayName(c.name).trim().charAt(0).toUpperCase()||"S")}</span>
-    <span class="selco-name">${esc(displayName(c.name))}${openCompanyNames65().includes(c.name)?'<span class="selco-open">OPEN</span>':""}</span>
-    <span class="selco-period">${fmtDateShort(period.from)} → ${fmtDateShort(period.to)}</span>
-    <span class="selco-last" data-last="${esc(c.name)}">${esc(lastText(c.name))}</span>
-    <span class="selco-arrow">›</span></button>`}).join("")}).join("");
- $("main").innerHTML=`<div class="selco"><div class="selco-card">
-  <section class="selco-left">
-   <div class="selco-brand"><img src="${logoSrc()}" alt="SeaWave Accounting logo">
-    <div><div class="n1">SeaWave</div><div class="n2">Accounting</div><div class="n3">Software System</div></div></div>
-   <div class="selco-welcome">Welcome back</div>
-   <div class="selco-sub">Choose your company to open its Gateway.</div>
-   <div class="selco-steps"><div class="on"><i>1</i>Select Company</div><div><i>2</i>Enter Password</div><div><i>3</i>Gateway Opens</div></div>
-   <div class="selco-credit">Design by Safayth Hossen Bulbul</div>
-  </section>
-  <section class="selco-right">
-   <div class="selco-head"><div><div class="selco-title">Select Company</div>
-    <div class="selco-tag">Each company stays completely separate &nbsp;•&nbsp; No scrolling</div></div>
-    <button type="button" class="selco-create" onclick="createCompany()">+&nbsp; Create Company</button></div>
+ const per=fmtDateShort(period.from)+" to "+fmtDateShort(period.to);
+ const rows=list.map(c=>{
+  const sel=c.name===selName;
+  const num=c.code?"("+String(c.code).padStart(6,"0")+")":"";
+  return `<button type="button" class="selco-row${sel?" sel":""}" data-company="${esc(c.name)}"
+    onclick="__selCoPick('${esc(c.name).replace(/'/g,"\\'")}')"
+    onmouseenter="__selCoHover('${esc(c.name).replace(/'/g,"\\'")}')">
+   <span class="selco-name">${esc(displayName(c.name))}${openCompanyNames65().includes(c.name)?'<span class="selco-open">OPEN</span>':""}</span>
+   <span class="selco-num">${esc(num)}</span>
+   <span class="selco-period">${per}</span>
+   <span class="selco-last" data-last="${esc(c.name)}">${esc(lastText(c.name))}</span>
+   </button>`}).join("");
+ $("main").innerHTML=`<div class="selco"><div class="selco-tp">
+  <div class="selco-tp-strip"><span>Select Company</span><span>SeaWave Accounting</span></div>
+  <div class="selco-tp-body"><section class="selco-tp-panel">
+   <div class="selco-tp-title">Select Company</div>
+   <div class="selco-tp-listbar">List of Companies</div>
+   <div class="selco-tp-cols"><span>Data Path/Name</span><span class="num">Number</span><span class="r">Period</span></div>
+   <div class="selco-tp-actions">
+    <button type="button" onclick="createCompany()">Create Company</button>
+    <button type="button" onclick="__selCoRemote()">Select Remote Company</button>
+    <button type="button" onclick="__selCoPath()">Specify Path</button>
+    <button type="button" onclick="__selCoDrive()">Select from Drive</button>
+   </div>
+   <div class="selco-tp-path">Online SeaWave &nbsp;•&nbsp; All Companies</div>
+   <div class="selco-tp-up">◆&nbsp; Up</div>
    <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Create a company to begin.</div>'}</div>
+   <div class="selco-tp-hint">Click a company &nbsp;→&nbsp; password popup opens</div>
    ${pwPopupOpen?pwPopupHtml():""}
    <div class="selco-foot">
     <span class="selco-key"><b>↑ ↓</b>&nbsp; Select</span>
     <span class="selco-key"><b>Enter</b>&nbsp; Password</span>
-    <span class="selco-key"><b>Click</b>&nbsp; Password</span>
     <span class="selco-key"><b>Esc</b>&nbsp; ${selBoot?"Quit":"Back"}</span>
     <span class="selco-actions">
      <button type="button" onclick="alterCompany()">Alter Company</button>
@@ -16807,7 +16862,9 @@ function renderSelectCompany(){
      ${companyOpen&&loadedFor?'<button type="button" onclick="shutCompany()">Shut Company</button>':""}
     </span>
    </div>
-  </section></div></div>`;
+  </section></div>
+  <div class="selco-tp-bar"><span><b>Q:</b> Quit</span><span><b>Enter:</b> Select Company</span><span><b>Esc:</b> Back</span></div>
+ </div></div>`;
  loadLastEntries(list);pwEnsure(selName);
 }
 async function loadLastEntries(list){
