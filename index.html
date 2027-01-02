@@ -4280,7 +4280,7 @@ function offlineSaveCfg(p){const c={...offlineCfg(),...p};try{localStorage.setIt
 function offlineSafeFolder(name){return String(name||"Company").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")||"Company"}
 function offlineExeBridge(){return !!(window.shebaDrive&&window.shebaDrive.chooseFolder&&window.shebaDrive.writeFile)}
 function offlineFsSupported(){return typeof window.showDirectoryPicker==="function"}
-let _offHandle=null,_offBusy=false,_offTimer=null,_offDirty="";
+let _offHandle=null,_offBusy=false,_offTimer=null,_offDirty="",_offSaveNote="";
 async function offlineDirHandle(){if(_offHandle)return _offHandle;
  try{const h=await idbGet("sap-offline-dir-handle");if(h&&h.getDirectoryHandle)_offHandle=h}catch(e){}
  return _offHandle}
@@ -4321,16 +4321,26 @@ function offlineSkipReason(name,state){
     !Object.keys(state.stock||{}).length)return name+" is empty on this PC — offline copy was not overwritten.";
  if(state.__company&&state.__company!==name)return"Company data mismatch for "+name+" — offline save stopped for safety.";
  return""}
+function offlineAltFileName(fname){return String(fname||"").replace(/^SeaWave-/,"Apex-")
+ .replace(/\.seawavebackup$/,".apexbackup").replace(/\.seawavearchive$/,".apexarchive")}
 async function offlineWriteCompany(name,content,fname,askPerm){
  const safe=offlineSafeFolder(name),cfg=offlineCfg();
  if(offlineExeBridge()&&cfg.exeFolder){
-  let r=await window.shebaDrive.writeFile(cfg.exeFolder,safe+"/"+fname,content);
-  if(r&&r.ok)return{file:safe+"/"+fname};
-  if(r&&/Invalid backup file name/i.test(r.error||"")){
-   /* older EXE without subfolder support: flat file, company in name */
-   r=await window.shebaDrive.writeFile(cfg.exeFolder,fname,content);
-   if(r&&r.ok)return{file:fname,flat:true}}
-  throw new Error((r&&r.error)||"Could not write offline file.")}
+  /* Installed older EXE builds validate names in main.js, which an
+     app.html update cannot replace: oldest builds accept only flat
+     Apex-Backup-*.apexbackup (path.basename strips the subfolder),
+     newer builds accept SeaWave names + one company subfolder.
+     Try best-first and fall through on Invalid backup file name so
+     Save Now / Save All / Auto Save work on every EXE generation. */
+  const alt=offlineAltFileName(fname);
+  const tries=[safe+"/"+fname,safe+"/"+alt,fname,alt];
+  let lastErr="";
+  for(const t of tries){
+   const r=await window.shebaDrive.writeFile(cfg.exeFolder,t,content);
+   if(r&&r.ok)return{file:t,flat:t.indexOf("/")<0};
+   lastErr=(r&&r.error)||"Could not write offline file.";
+   if(!/Invalid backup file name/i.test(lastErr))break}
+  throw new Error(lastErr||"Could not write offline file.")}
  const root=await offlineDirHandle();
  if(!root)throw new Error("No offline folder chosen yet. Press Choose Offline Folder first.");
  if(!await offlinePerm(root,askPerm)){offlineSaveCfg({permNeeded:true});
@@ -4351,7 +4361,7 @@ async function offlineSaveCompany(name,manual){
  try{
   const state=await offlineStateFor(name);
   const skip=offlineSkipReason(name,state);
-  if(skip){if(manual)alert(skip);return false}
+  if(skip){_offSaveNote=skip;if(manual)alert(skip);return false}
   const raw=unb64(dcfg.keyB64);
   const content=await driveEncryptBackup(name,state,raw,dcfg.salt);
   if(!await driveVerifyBackupContent(content,raw,name,(state.vouchers||[]).length))
@@ -4361,21 +4371,29 @@ async function offlineSaveCompany(name,manual){
   if((offlineExeBridge()&&cfg.exeFolder)||await offlineDirHandle()){
    file=(await offlineWriteCompany(name,content,fname,manual)).file;
   }else if(manual){download(fname,content,"application/json");file=fname+" (downloaded)"}
-  else return false;
+  else{_offSaveNote="No offline folder chosen yet. Press Choose Offline Folder first.";return false}
   const last={...(offlineCfg().last||{})};
   last[name]={at:new Date().toISOString(),size:content.length,file,
    vouchers:(state.vouchers||[]).length};
-  offlineSaveCfg({last,lastError:""});
+  offlineSaveCfg({last,lastError:""});_offSaveNote="";
   if(manual)toast("Offline copy saved — "+name+" • "+(content.length/1048576).toFixed(1)+" MB • "+file,7000);
   return true;
  }catch(e){
-  offlineSaveCfg({lastError:String(e&&e.message||e)});
+  _offSaveNote=String(e&&e.message||e);
+  offlineSaveCfg({lastError:_offSaveNote});
   if(manual)alert("Offline save failed: "+(e&&e.message||e));
   return false;
  }finally{_offBusy=false}}
 async function offlineSaveAll(manual){
- let ok=0;for(const c of sapCompanies())if(await offlineSaveCompany(c.name,false))ok++;
- if(manual){toast(ok?"Offline copies saved for "+ok+" company(ies).":"No offline copy could be saved. Check folder and password.",7000);
+ let ok=0,note="";
+ for(const c of sapCompanies()){
+  _offSaveNote="";
+  if(await offlineSaveCompany(c.name,false))ok++;
+  else if(_offSaveNote&&!note)note=c.name+": "+_offSaveNote}
+ if(manual){
+  if(!ok&&note)offlineSaveCfg({lastError:note});
+  toast(ok?"Offline copies saved for "+ok+" company(ies)."+(note?" First note: "+note:"")
+   :"No offline copy could be saved. "+(note||"Check folder and password."),9000);
   offlinePathModal()}
  return ok}
 /* Auto-save: 45 seconds after the last entry save, current company only.
@@ -4396,12 +4414,14 @@ async function offlineReadCompany(name){
  const info=(cfg.last||{})[name];
  const fname=info&&info.file?info.file.split("/").pop():driveFileName(name);
  if(offlineExeBridge()&&cfg.exeFolder){
-  let r=await window.shebaDrive.readFile(cfg.exeFolder,safe+"/"+fname);
-  if((!r||r.ok===false)&&window.shebaDrive.readFile)
-   r=await window.shebaDrive.readFile(cfg.exeFolder,fname);
-  const text=r&&(r.content||r.text||r.data);
-  if(!r||r.ok===false||!text)throw new Error("Offline file not found for "+name+". Press Save Now first.");
-  return{text,file:fname}}
+  const saved=info&&info.file?info.file:"";
+  const alt=offlineAltFileName(fname);
+  const tries=[...new Set([saved,safe+"/"+fname,safe+"/"+alt,fname,alt].filter(Boolean))];
+  for(const t of tries){
+   const r=await window.shebaDrive.readFile(cfg.exeFolder,t);
+   const text=r&&(r.content||r.text||r.data);
+   if(r&&r.ok!==false&&text)return{text,file:t.split("/").pop()}}
+  throw new Error("Offline file not found for "+name+". Press Save Now first.")}
  const root=await offlineDirHandle();
  if(!root)throw new Error("No offline folder chosen yet.");
  if(!await offlinePerm(root,true))throw new Error("Offline folder permission needed. Press Allow, then try again.");
@@ -4965,7 +4985,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.80";
+const APP_VERSION="2.12.81";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5129,9 +5149,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Specify Path opens Offline Data Path folder select",
- "Selected offline path shows on Select Company",
- "Company-wise Auto Save, Drive Read-Only / Edit / Restore"];
+ "Offline Save fixed for older Windows EXE",
+ "Company-wise encrypted Auto Save works again",
+ "Save All shows the real reason if a copy fails"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
