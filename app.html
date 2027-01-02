@@ -605,7 +605,8 @@ button,input,select,textarea{font-family:inherit}
 <input type="file" id="csvImpFile" accept=".csv" hidden onchange="importLedgersCSV(this)">
 <div id="seqHint" class="noprint"></div>
 <div class="wrap"><main id="main"></main>
-<aside class="side"><div class="fbtn" onclick="periodModal()"><span class="key">F2</span>: Date</div>
+<aside class="side"><div class="fbtn" onclick="currentDateModal()"><span class="key">F2</span>: Date</div>
+ <div class="fbtn" onclick="currentPeriodModal()"><span class="key">Alt+F2</span>: Period</div>
 <div class="fbtn" onclick="companyModal()"><span class="key">F3</span>: Company</div></aside></div>
 <div id="modal"></div><div id="toast" class="noprint" style="display:none;position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0b3d66;color:#fff;padding:12px 20px;border-radius:10px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:99"></div>
 <script>
@@ -614,9 +615,37 @@ const $=id=>document.getElementById(id), esc=s=>String(s??"").replace(/[&<>"']/g
 const fmt=n=>{n=Math.round((+n||0)*100)/100;return n.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})};
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 let company=localStorage.getItem("sap-company")||"Sheba Distribution";
-/* v2.12.7 (Afia): Current Period is always the current year,
-   1 Jan to 31 Dec (e.g. 2026). A stored/company period never sticks. */
-let period=(()=>{const y=new Date().getFullYear();return{from:y+"-01-01",to:y+"-12-31"}})();
+/* v2.12.78 (Afia approved demo): Current Period is separate from
+   Current Date and stays saved company-wise. Reload/company switch
+   must not reset it to the current year again and again. The synced
+   copy lives in S.settings.currentPeriod (extra:company); this local
+   per-company cache covers reload/switch before sync finishes. */
+function sapValidIsoDate(v){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(v||"")))return false;
+ const d=new Date(v+"T00:00:00");
+ return !isNaN(d)&&d.getFullYear()===+v.slice(0,4)
+  &&d.getMonth()+1===+v.slice(5,7)&&d.getDate()===+v.slice(8,10)}
+function sapNormPeriod(x){
+ if(!x||!sapValidIsoDate(x.from)||!sapValidIsoDate(x.to))return null;
+ return x.from<=x.to?{from:x.from,to:x.to}:{from:x.to,to:x.from}}
+function sapDefaultPeriod(){const y=new Date().getFullYear();
+ return{from:y+"-01-01",to:y+"-12-31"}}
+function sapPeriodCacheMap(){try{
+  const m=JSON.parse(localStorage.getItem("sap-period-by-company")||"{}");
+  if(m&&typeof m==="object"&&!Array.isArray(m))return m}catch(e){}return{}}
+function sapCachedPeriod(name){
+ const m=sapPeriodCacheMap();let per=sapNormPeriod(m[name||company]);
+ if(!per&&(name||company)===company){try{
+   per=sapNormPeriod(JSON.parse(localStorage.getItem("sap-period")||"null"))}catch(e){}}
+ return per}
+function sapCachePeriod(name,per){
+ per=sapNormPeriod(per);if(!per)return null;
+ try{const m=sapPeriodCacheMap();m[name||company]=per;
+  localStorage.setItem("sap-period-by-company",JSON.stringify(m));
+  if((name||company)===company)
+   localStorage.setItem("sap-period",JSON.stringify(per))}catch(e){}
+ return per}
+let period=sapCachedPeriod(company)||sapDefaultPeriod();
 let S=null, view="gateway";let ledgerOpen=false;
 const BUILTIN_GROUPS={"Primary":"","Capital Account":"Primary","Reserves & Surplus":"Capital Account","Current Assets":"Primary","Bank Accounts":"Current Assets","Cash-in-Hand":"Current Assets","Sundry Debtors":"Current Assets","Stock-in-Hand":"Current Assets","Deposits (Asset)":"Current Assets","Loans & Advances (Asset)":"Current Assets","Fixed Assets":"Primary","Investments":"Primary","Misc. Expenses (ASSET)":"Primary","Suspense A/c":"Primary","Current Liabilities":"Primary","Sundry Creditors":"Current Liabilities","Duties & Taxes":"Current Liabilities","Provisions":"Current Liabilities","Loans (Liability)":"Primary","Bank OD A/c":"Loans (Liability)","Secured Loans":"Loans (Liability)","Unsecured Loans":"Loans (Liability)","Sales Accounts":"Primary","Purchase Accounts":"Primary","Direct Incomes":"Primary","Direct Expenses":"Primary","Indirect Incomes":"Primary","Indirect Expenses":"Primary","Branch / Divisions":"Primary"};
 function blankState(){return{__company:company,groups:{...BUILTIN_GROUPS},ledgers:{},stock:{},stockGroups:{},godowns:{},units:{},vouchers:[],audit:[],seq:1,demo:false,settings:null,bankLines:[],bankImports:[],modules:{}}}
@@ -741,6 +770,8 @@ async function loadCompany(){const _co=company,_seq=++_coSeq,_mode=hisabMode();
   S=st;delete S.__sapUnloaded;
   for(const g in BUILTIN_GROUPS)if(!Object.keys(S.groups||{}).some(x=>x.trim().toLowerCase()===g.toLowerCase())){S.groups=S.groups||{};S.groups[g]=BUILTIN_GROUPS[g]}
   ensureSettings();
+  if(_mode==="local"&&typeof sapApplyCompanyPeriod==="function")
+   sapApplyCompanyPeriod(_co);
   const mm=(_mode==="drive"||_mode==="drive-edit")?null:coIdentityCheck(_co,S);
   if(mm){_coMismatch=mm;$("compSub").textContent=_co+"  •  Company Data Warning";go("gateway");
    try{if(typeof olRenderChip==="function")olRenderChip()}catch(e){}
@@ -1166,7 +1197,7 @@ function tbDiagRun(){
  },30)}
 
 function companyMenu(){openModal(`<h2>Company (K)</h2>
- ${[["Change Company (F3)","companyModal()"],["Period / Date (F2)","periodModal()"],["Company Data & Backup","dataMenu()"]]
+ ${[["Change Company (F3)","companyModal()"],["Current Date (F2)","currentDateModal()"],["Current Period (Alt+F2)","currentPeriodModal()"],["Company Data & Backup","dataMenu()"]]
  .map(x=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();${x[1]}">${x[0]}</button></p>`).join("")}
  <p class="muted">Open company: <b>${esc(company)}</b> • Each company has completely separate data.</p>`)}
 function dataMenu(){openModal(`<h2>Data (Y)</h2>
@@ -4230,7 +4261,7 @@ async function driveRestoreApply(){if(onlineViewBlock())return;if(!_driveRestore
    await window.__ol.olLoadMeta();
  }catch(e){}
  _driveRestore=null;closeModal();
- if(target!==company){await switchCompany(target)}else{S=state;ensureSettings();audit("Restore Drive Backup",target);save();go("gateway")}
+ if(target!==company){await switchCompany(target)}else{S=state;ensureSettings();if(typeof sapApplyCompanyPeriod==="function")sapApplyCompanyPeriod(company);audit("Restore Drive Backup",target);save();go("gateway")}
  alert("Restore complete — "+target+" data restored from Drive backup.\nPress Sync Now once: online changes will download first and old restored data will not be uploaded.")}
 function splitYearModal(){const years=[...new Set(S.vouchers.map(v=>v.date.slice(0,4)))].sort();
  openModal(`<h2>Split Data by Year</h2><p class="muted">Download one year's vouchers as JSON. Current data is not deleted.</p>
@@ -4486,9 +4517,9 @@ document.addEventListener("keydown",e=>{
   if(!typing&&e.key==="Enter"){e.preventDefault();gwActivate(gwSel);return}}
  if(e.key==="Escape"&&keySeq){e.preventDefault();setSeq("");return}
  if(handleSeqKey(e))return
- const map={F2:()=>periodModal(),F3:()=>companyModal(),F4:()=>voucherForm("Contra"),F5:()=>voucherForm("Payment"),
+ const map={F2:()=>currentDateModal(),F3:()=>companyModal(),F4:()=>voucherForm("Contra"),F5:()=>voucherForm("Payment"),
   F6:()=>voucherForm("Receipt"),F7:()=>voucherForm("Journal"),F8:()=>voucherForm("Sales"),F9:()=>voucherForm("Purchase")};
- if(map[e.key]){e.preventDefault();map[e.key]()}
+ if(!e.altKey&&map[e.key]){e.preventDefault();map[e.key]()}
  if(e.key==="Escape"){if($("modal").innerHTML)closeModal();else if(view==="gateway")quitDialog();else go("gateway")}});
 /* ---------- Tally-style keyboard menu navigation (D-A-L etc.) ---------- */
 function focusChartQ(){[0,60,200,500].forEach(ms=>setTimeout(()=>{const q=$("chartQ");if(q&&document.activeElement!==q){q.focus();q.select()}},ms))}
@@ -4737,7 +4768,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.77";
+const APP_VERSION="2.12.78";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4901,9 +4932,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Only your current company shows OPEN",
- "Other opened companies stay ready to switch",
- "Click or Alt+Arrow moves the OPEN mark"];
+ "Current Date and Period are now separate",
+ "F2 changes date, Alt+F2 changes period",
+ "Period is saved for each company"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -4949,10 +4980,11 @@ window.__sapWhatsNew={tryShow:tryShowWhatsNew,close:closeWhatsNew,points:WHATS_N
 setTimeout(tryShowWhatsNew,2150);
 
 /* ===== v2.2.0 Prime EDU layout & F2-F12 (own branding, no Tally logo) ===== */
-/* v2.12.6 (Afia: current date stuck 24 Dec, today 28 Dec): a date set
-   with F2 on an earlier day must not stick forever. Current date is
-   today on open; an F2 change applies only for that same day. */
-let curDateVal=(localStorage.getItem("sap-current-date-set")===today()&&localStorage.getItem("sap-current-date"))||today();
+/* v2.12.78 (Afia approved demo, supersedes v2.12.6 same-day reset):
+   the Current Date she selects stays selected until she changes it
+   again. It is the default date for a new voucher. */
+let curDateVal=(()=>{try{const v=localStorage.getItem("sap-current-date");
+ return sapValidIsoDate(v)?v:today()}catch(e){return today()}})();
 
 let companyOpen=localStorage.getItem("sap-company-open")!=="0";
 function curDate(){return curDateVal}
@@ -5017,10 +5049,19 @@ function viewGateway(){view="gateway";renderSide();
  stripTitle("Gateway of SeaWave Accounting");
  $("main").innerHTML=`<div class="gwlayout">
  <div class="gwleft">
-  <div class="perrow"><div><div class="lbl2">CURRENT PERIOD</div>
-   <div class="big">${fmtDateShort(period.from)} to ${fmtDateShort(period.to)}</div></div>
-  <div style="text-align:right"><div class="lbl2">CURRENT DATE</div>
-   <div class="big">${days[d.getDay()]}, ${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}</div></div></div>
+  <div class="perrow sap-date-period-row">
+   <button type="button" class="sap-period-box" onclick="currentPeriodModal()"
+    aria-label="Change Current Period" title="Change Current Period (Alt+F2)">
+    <span class="lbl2">CURRENT PERIOD</span>
+    <span class="big">${fmtDateShort(period.from)} to ${fmtDateShort(period.to)}</span>
+    <span class="sap-dp-foot"><span class="sap-dp-pill">Click / Alt+F2</span><span class="sap-dp-saved">&#10003; Saved</span></span>
+   </button>
+   <button type="button" class="sap-date-box" onclick="currentDateModal()"
+    aria-label="Change Current Date" title="Change Current Date (F2)">
+    <span class="lbl2">CURRENT DATE</span>
+    <span class="big">${days[d.getDay()]}, ${d.getDate()}-${M[d.getMonth()]}-${d.getFullYear()}</span>
+    <span class="sap-dp-foot"><span class="sap-dp-pill">Click / F2</span><span class="sap-dp-saved">&#10003; Saved</span></span>
+   </button></div>
   <table><tr><th>NAME OF COMPANY</th><th style="text-align:right">DATE OF LAST ENTRY</th></tr>
   ${(window.__sapOpenCompanyNames?window.__sapOpenCompanyNames():(companyOpen?[company]:[])).map(name=>{
    const co=sapCompanies().find(c=>c.name===name);if(!co)return"";
@@ -5039,29 +5080,157 @@ function renderSide(){const a=document.querySelector(".side");if(!a)return;
  const wrap=document.querySelector(".wrap");
  if(view==="voucher"){a.style.display="none";if(wrap)wrap.style.gridTemplateColumns="1fr";return}
  a.style.display="";if(wrap)wrap.style.gridTemplateColumns="";
- a.innerHTML=`<div class="fbtn" onclick="periodModal()"><span class="key">F2</span>: Date</div>
+ a.innerHTML=`<div class="fbtn" onclick="currentDateModal()"><span class="key">F2</span>: Date</div>
+ <div class="fbtn" onclick="currentPeriodModal()"><span class="key">Alt+F2</span>: Period</div>
  <div class="fbtn" onclick="companyModal()"><span class="key">F3</span>: Company</div>`}
 const _go22=go;go=function(v,arg){_go22(v,arg);renderSide();
  if(v!=="gateway"&&v!=="voucher")stripTitle("Gateway of SeaWave Accounting",companyOpen?company:"")};
 
-/* ---- F2 Change Current Date ---- */
-function periodModal(){stripTitle("Change Current Date",company);
- openModal(`<div class="prime datebox"><h2>Current Date</h2>
+/* ---- v2.12.78 F2 Current Date / Alt+F2 Current Period (separate) ---- */
+(function(){
+ const st=document.createElement("style");st.textContent=`
+.sap-date-period-row{display:flex;gap:12px;align-items:stretch;margin-bottom:18px}
+.sap-period-box,.sap-date-box{flex:1 1 0;min-width:0;text-align:left;border-radius:14px;
+ padding:12px 14px;cursor:pointer;font:inherit;box-sizing:border-box}
+.sap-period-box{background:#eef6fd;border:2px solid #2f6fb2;color:#0b2f4a}
+.sap-date-box{background:#fff8e6;border:2px solid #d99a16;color:#4a3200}
+.sap-period-box:hover{background:#e2f0fc}.sap-date-box:hover{background:#fff1cf}
+.sap-period-box .lbl2,.sap-date-box .lbl2{display:block}
+.sap-period-box .big,.sap-date-box .big{display:block;margin:4px 0 8px!important;
+ overflow-wrap:anywhere}
+.sap-dp-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.sap-dp-pill{border-radius:99px;padding:3px 10px;font-size:12px;font-weight:800;color:#fff}
+.sap-period-box .sap-dp-pill{background:#2f6fb2}
+.sap-date-box .sap-dp-pill{background:#d99a16}
+.sap-dp-saved{color:#15803d;font-size:12.5px;font-weight:800}
+.sap-dp-modal{width:min(430px,96%)}
+.sap-dp-modal h2{border-radius:10px;padding:10px 14px;color:#fff}
+.sap-dp-date h2{background:#d99a16}.sap-dp-period h2{background:#2f6fb2}
+.sap-dp-modal input[type="date"],.sap-dp-modal input[data-typeable]{
+ width:100%;box-sizing:border-box;font-size:17px;font-weight:700;padding:9px 10px}
+.sap-dp-presets{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.sap-dp-presets button{border:1px solid #9db8cc;background:#eef3f8;color:#12324f;
+ border-radius:99px;padding:8px 14px;font:inherit;font-weight:750;cursor:pointer}
+.sap-dp-presets button:hover{background:#dcebf7}
+.sap-dp-note{background:#e9f7ee;border:1px solid #9fd3ae;color:#14532d;
+ border-radius:10px;padding:9px 12px;margin:12px 0;font-size:14px}
+@media(max-width:700px){.sap-date-period-row{flex-direction:column}
+ .sap-period-box,.sap-date-box{width:100%}}
+`;
+ document.head.appendChild(st);
+})();
+/* Apply the saved period for one company: synced settings first, then
+   the local per-company cache, then current year. Never touches hisab. */
+function sapApplyCompanyPeriod(name){
+ const co=name||company;
+ if(typeof backupCopyMode==="function"&&backupCopyMode())return period;
+ if(!S||sapStateUnloaded(S)||(S.__company&&S.__company!==co))
+  {period=sapCachedPeriod(co)||sapDefaultPeriod();return period}
+ ensureSettings();
+ const saved=sapNormPeriod(S.settings.currentPeriod);
+ const cached=sapCachedPeriod(co);
+ const chosen=saved||cached||sapDefaultPeriod();
+ period={...chosen};sapCachePeriod(co,period);
+ if(!saved&&cached){
+  /* migrate a period chosen before v2.12.78 into synced settings */
+  S.settings.currentPeriod={...cached,updatedAt:new Date().toISOString()}}
+ return period}
+window.sapApplyCompanyPeriod=sapApplyCompanyPeriod;
+function sapRerenderAfterDatePeriod(kind){
+ const sub=$("compSub");if(sub)sub.textContent="";
+ if(kind==="period"){
+  try{dashRange={from:period.from,to:period.to}}catch(e){}
+  if(view==="daybook"&&typeof dbFilter!=="undefined"){
+   dbFilter.from=period.from;dbFilter.to=period.to}
+  if(ledgerOpen&&ledgerRange.name){
+   ledgerStatement(ledgerRange.name,period.from,period.to);return}}
+ if(view==="voucher"&&vf&&!vf.id&&kind==="date"){
+  vf.date=curDate();renderVoucherForm();return}
+ go(view==="voucher"?"gateway":view)}
+function currentDateModal(){stripTitle("Change Current Date",company);
+ openModal(`<div class="prime datebox sap-dp-modal sap-dp-date">
+ <h2>Change Current Date <span style="float:right;font-size:14px">F2</span></h2>
+ <p class="muted">Selected date stays until you change it.</p>
  <div class="ynrow"><span>Current Date</span><span>: <input type="date" id="curDateInp" class="dfield" value="${curDate()}"></span></div>
- <div class="ynsec">Current Period</div>
- <div class="ynrow"><span>From</span><span>: <input type="date" id="pFrom" value="${ledgerOpen&&ledgerRange.from?ledgerRange.from:(view==="daybook"&&dbFilter.from?dbFilter.from:period.from)}"></span></div>
- <div class="ynrow"><span>To</span><span>: <input type="date" id="pTo" value="${ledgerOpen&&ledgerRange.to?ledgerRange.to:(view==="daybook"&&dbFilter.to?dbFilter.to:period.to)}"></span></div>
- ${popBar([["Q","Quit","closeModal()"],["A","Accept","acceptDate()"]])}</div>`);
- setTimeout(()=>{const el=$("curDateInp");if(el){el.focus();el.select&&el.select()}},50)}
-function acceptDate(){const v=$("curDateInp").value;if(v){curDateVal=v;
-  localStorage.setItem("sap-current-date",v);localStorage.setItem("sap-current-date-set",today())}
- period={from:$("pFrom").value||period.from,to:$("pTo").value||period.to};
- localStorage.setItem("sap-period",JSON.stringify(period));
- if(view==="daybook"){dbFilter.from=period.from;dbFilter.to=period.to}
- $("compSub").textContent="";closeModal();
- if(ledgerOpen&&ledgerRange.name){ledgerStatement(ledgerRange.name,period.from,period.to)}
- else if(view==="voucher"&&vf&&!vf.id){vf.date=curDate();renderVoucherForm()}
- else go(view==="voucher"?"gateway":view)}
+ <p class="row" style="justify-content:space-between;margin-top:14px">
+ <button class="btn2" onclick="sapCurrentDateToday()">Today</button>
+ <span><button class="btn2" onclick="closeModal()">Cancel</button>
+ <button class="btn" onclick="acceptCurrentDate()">Accept Date</button></span></p>
+ ${popBar([["Q","Quit","closeModal()"],["A","Accept Date","acceptCurrentDate()"]])}</div>`);
+ setTimeout(()=>{const el=$("curDateInp");
+  if(el){el.focus();el.select&&el.select()}},50)}
+window.sapCurrentDateToday=function(){
+ const el=$("curDateInp");if(!el)return;
+ el.value=window.apexIsoToDmy?apexIsoToDmy(today()):today();
+ el.focus();el.select&&el.select()};
+function acceptCurrentDate(){
+ const el=$("curDateInp");let v=el?el.value:"";
+ if(window.apexParseDateInput)v=apexParseDateInput(v)||v;
+ if(!sapValidIsoDate(v)){toast("Please select a valid date");
+  if(el){el.focus();el.select&&el.select()}return}
+ curDateVal=v;
+ try{localStorage.setItem("sap-current-date",v);
+  localStorage.setItem("sap-current-date-set",today())}catch(e){}
+ closeModal();sapRerenderAfterDatePeriod("date");
+ toast("Current Date saved: "+fmtDateShort(v))}
+function currentPeriodModal(){stripTitle("Change Current Period",company);
+ openModal(`<div class="prime datebox sap-dp-modal sap-dp-period">
+ <h2>Change Current Period <span style="float:right;font-size:14px">Alt+F2</span></h2>
+ <p class="muted">Set once. No need to select again and again.</p>
+ <div class="ynrow"><span>From</span><span>: <input type="date" id="pFrom" value="${period.from}"></span></div>
+ <div class="ynrow"><span>To</span><span>: <input type="date" id="pTo" value="${period.to}"></span></div>
+ <div class="sap-dp-presets">
+  <button type="button" onclick="sapPeriodPreset('year')">This Year</button>
+  <button type="button" onclick="sapPeriodPreset('month')">This Month</button>
+  <button type="button" onclick="sapPeriodPreset('lastyear')">Last Year</button>
+ </div>
+ <div class="sap-dp-note"><b>&#10003; Saved for ${esc(company)}</b><br>
+ Same period on PC and phone after sync.</div>
+ <p class="row" style="justify-content:flex-end;margin-top:14px">
+ <button class="btn2" onclick="closeModal()">Cancel</button>
+ <button class="btn" onclick="acceptCurrentPeriod()">Accept Period</button></p>
+ ${popBar([["Q","Quit","closeModal()"],["A","Accept Period","acceptCurrentPeriod()"]])}</div>`);
+ setTimeout(()=>{const el=$("pFrom");
+  if(el){el.focus();el.select&&el.select()}},50)}
+window.sapPeriodPreset=function(kind){
+ const now=new Date(),y=now.getFullYear();
+ let from,to;
+ if(kind==="month"){from=y+"-"+String(now.getMonth()+1).padStart(2,"0")+"-01";
+  const last=new Date(y,now.getMonth()+1,0).getDate();
+  to=y+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(last).padStart(2,"0")}
+ else if(kind==="lastyear"){from=(y-1)+"-01-01";to=(y-1)+"-12-31"}
+ else{from=y+"-01-01";to=y+"-12-31"}
+ const f=$("pFrom"),t=$("pTo");
+ if(f)f.value=window.apexIsoToDmy?apexIsoToDmy(from):from;
+ if(t)t.value=window.apexIsoToDmy?apexIsoToDmy(to):to};
+function acceptCurrentPeriod(){
+ if(typeof backupCopyMode==="function"&&backupCopyMode()){
+  toast("Old Backup is open — Exit it first to change the Current Period.");return}
+ const f=$("pFrom"),t=$("pTo");
+ let from=f?f.value:"",to=t?t.value:"";
+ if(window.apexParseDateInput){
+  from=apexParseDateInput(from)||from;to=apexParseDateInput(to)||to}
+ if(!sapValidIsoDate(from)||!sapValidIsoDate(to)){
+  toast("Please select a valid From and To date");return}
+ if(from>to){toast("From date must be before To date");
+  if(f){f.focus();f.select&&f.select()}return}
+ period={from,to};sapCachePeriod(company,period);
+ if(S&&!sapStateUnloaded(S)&&(!S.__company||S.__company===company)){
+  ensureSettings();
+  S.settings.currentPeriod={from,to,updatedAt:new Date().toISOString()};
+  save() /* settings ride extra:company sync to PC/phone */}
+ closeModal();sapRerenderAfterDatePeriod("period");
+ toast("Current Period saved for "+company+": "
+  +fmtDateShort(from)+" to "+fmtDateShort(to))}
+/* Legacy names: F2 is Date only now; Period has its own modal. */
+function periodModal(){currentDateModal()}
+function acceptDate(){acceptCurrentDate()}
+window.currentDateModal=currentDateModal;
+window.currentPeriodModal=currentPeriodModal;
+window.acceptCurrentDate=acceptCurrentDate;
+window.acceptCurrentPeriod=acceptCurrentPeriod;
+window.__sapDatePeriod={curDate:()=>curDateVal,period:()=>({...period}),
+ cached:sapCachedPeriod,apply:sapApplyCompanyPeriod};
 
 /* ---- F3 Change Company ---- */
 let coSel=0;
@@ -5682,7 +5851,7 @@ function stkSide(){const a=document.querySelector(".side");if(!a)return;
  const it=(k,l,fn,cls)=>`<div class="fbtn ${cls||""}" ${fn?`onclick="${fn}"`:""}><span class="key">${k}</span>: ${l}</div>`;
  const lvl=stk.level;
  a.innerHTML=
-  it("F2","Period","periodModal()")+it("F3","Company","companyModal()")+
+  it("Alt+F2","Period","currentPeriodModal()")+it("F3","Company","companyModal()")+
   it("F4",lvl==="monthly"||lvl==="vouchers"?"Stock Item":"Stock Group","stkF4()")+
   it("F5","Stock Item-wise","stkToggleItemWise()",stk.itemWise?"on":"grey")+
   it("F6","Monthly","stkMonthly()",lvl==="monthly"?"on":"grey")+
@@ -5997,7 +6166,7 @@ document.addEventListener("keydown",e=>{
 /* v2.4.0 Prime report drill-down + shortcuts */
 const _drillStack=[];let _detailed=false,_selRow=0;
 function _side(extra){return `<div class="prime-side noprint">
-<button onclick="periodModal()">F2: Period</button><button onclick="companyModal()">F3: Company</button>
+<button onclick="currentPeriodModal()">Alt+F2: Period</button><button onclick="companyModal()">F3: Company</button>
 <button onclick="_detailed=!_detailed;_rerender()">Alt+F5: ${_detailed?'Condensed':'Detailed'}</button>
 <button onclick="_filterRows()">Ctrl+F: Filter</button>${extra||''}
 <button onclick="window.print()">P: Print</button><button onclick="go('gateway')">Q: Quit</button></div>`}
@@ -6118,7 +6287,7 @@ function viewPL(){const mv=periodMovement(period.from,period.to);const rows=[];
  _selRow=0;_primeTable('Profit & Loss A/c',period.from+' to '+period.to,rows,'Grand Total',period.from,period.to,true)}
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&(e.key==='g'||e.key==='G')){e.preventDefault();openGoTo();return}
- if(e.altKey&&e.key==='F2'){e.preventDefault();periodModal();return}
+ if(e.altKey&&e.key==='F2'){e.preventDefault();e.stopImmediatePropagation();currentPeriodModal();return}
  if(e.ctrlKey&&e.key==='F3'){e.preventDefault();if(confirm('Shut Company?'))companyModal();return}
  if(e.ctrlKey&&(e.key==='f'||e.key==='F')&&document.querySelector('.prime-tbl')){e.preventDefault();_filterRows();return}
  if(e.altKey&&e.key==='F5'&&document.querySelector('.prime-tbl')){e.preventDefault();_detailed=!_detailed;_rerender();return}
@@ -6206,7 +6375,7 @@ function cbSummary(){
   `<table class="cb-tbl"><tbody>${body||'<tr><td class="muted">No Cash/Bank ledgers found.</td></tr>'}</tbody></table>`,
   cbGrand(dr,cr),
   cbSide([[`<b>F1</b>: ${cb.condensed?'Detailed':'Condensed'}`,'cbToggleCond()'],
-   ['<b>F2</b>: Period','periodModal()'],['<b>F3</b>: Company','companyModal()'],
+   ['<b>Alt+F2</b>: Period','currentPeriodModal()'],['<b>F3</b>: Company','companyModal()'],
    ['<b>F4</b>: Ledger','openLedgerSearch()'],['<b>P</b>: Print','window.print()'],
    ['<b>Q</b>: Quit',"go('gateway')"]]));
  cbBind();window.scrollTo(0,0);
@@ -6221,7 +6390,7 @@ function cbGroupSummary(label){
  $('main').innerHTML=cbShell('Group Summary',label,period.from,period.to,
   `<table class="cb-tbl"><tbody>${body||'<tr><td class="muted">No ledgers in this group.</td></tr>'}</tbody></table>`,
   cbGrand(dr,cr),
-  cbSide([['<b>F2</b>: Period','periodModal()'],['<b>F3</b>: Company','companyModal()'],
+  cbSide([['<b>Alt+F2</b>: Period','currentPeriodModal()'],['<b>F3</b>: Company','companyModal()'],
    ['<b>F4</b>: Ledger','openLedgerSearch()'],['<b>P</b>: Print','window.print()'],
    ['<b>Q</b>: Quit','cbBack()']]));
  cbBind();window.scrollTo(0,0);
@@ -6287,7 +6456,7 @@ function cbMonthly(name,from,to,backFn){
   <span class="ga" style="width:190px">${balText(d.closing)}</span></div>${cbChart(d.rows)}`;
  $('main').innerHTML=cbShell('Ledger Monthly Summary',name,cb.from,cb.to,
   `<table class="cb-tbl"><tbody>${body}</tbody></table>`,grand,
-  cbSide([['<b>F1</b>: Condensed','cbToggleCond()'],['<b>F2</b>: Period','periodModal()'],
+  cbSide([['<b>F1</b>: Condensed','cbToggleCond()'],['<b>Alt+F2</b>: Period','currentPeriodModal()'],
    ['<b>F3</b>: Company','companyModal()'],['<b>F4</b>: Ledger','openLedgerSearch()'],
    ['<b>F6</b>: Dly Brk-up','cbDaily()'],['<b>F7</b>: Monthly','',1],
    ['<b>B</b>: Bill-wise','cbBillwise()'],['<b>P</b>: Print','window.print()'],
@@ -6330,7 +6499,7 @@ function cbVouchers(name,from,to){
   <td class="r" style="width:170px"><b>${e.amount>0?fmt(e.amount):''}</b></td></tr>`).join('');
  const side=cbSide([
   [`<b>F1</b>: ${cb.condensed?'Detailed':'Condensed'}`,'cbToggleCond()'],
-  ['<b>F2</b>: Period','periodModal()'],['<b>F3</b>: Company','companyModal()'],
+  ['<b>Alt+F2</b>: Period','currentPeriodModal()'],['<b>F3</b>: Company','companyModal()'],
   ['<b>F4</b>: Ledger','openLedgerSearch()'],['<b>F5</b>: Reconcile',"go('bankrec')"],
   ['<b>F6</b>: Dly Brk-up','cbDaily()'],['<b>F7</b>: Monthly','cbToMonthly()'],
   ['<b>F8</b>: Columnar','cbColumnar()'],['<b>B</b>: Bill-wise','cbBillwise()'],
@@ -6436,7 +6605,7 @@ document.addEventListener('keydown',e=>{
  if(typing)return;
  const k=e.key;
  if(/^F([1-9]|10|11|12)$/.test(k)){e.preventDefault();e.stopPropagation();
-  const acts={F1:cbToggleCond,F2:periodModal,F3:companyModal,F4:openLedgerSearch,
+  const acts={F1:cbToggleCond,F2:currentDateModal,F3:companyModal,F4:openLedgerSearch,
    F5:()=>go('bankrec'),F6:cbDaily,F7:cbToMonthly,F8:cbColumnar,F9:()=>go('stock'),
    F10:moreReports,F11:featuresModal,F12:cb.level==='vouchers'?cbRange:vfConfigure};
   if(acts[k])acts[k]();return}
@@ -6879,7 +7048,7 @@ window.shareCurrentReport=function(){const t=document.querySelector('#main h1')?
  location.href='mailto:?subject='+encodeURIComponent(company+' — '+t)+'&body='+encodeURIComponent(body)};
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&e.key.toLowerCase()==='g'){e.preventDefault();const prev=_viewHist.pop();if(prev)_go27(prev);else toast('No previous screen to switch to');return}
- if(e.altKey&&e.key==='F2'){e.preventDefault();periodModal();return}
+ if(e.altKey&&e.key==='F2'){e.preventDefault();e.stopImmediatePropagation();currentPeriodModal();return}
  if(e.ctrlKey&&e.key==='F3'){e.preventDefault();if(confirm('Shut Company?'))go('gateway');return}
  if(e.key==='F12'&&view!=='voucher'&&!document.querySelector('.stk-wrap')&&!document.querySelector('.cb-wrap')){e.preventDefault();reportConfigure();return}
  if(e.altKey&&e.key.toLowerCase()==='e'&&view!=='voucher'){e.preventDefault();exportCurrentReport();return}
@@ -7932,7 +8101,7 @@ setTimeout(()=>{if(typeof companyOpen!=="undefined"&&companyOpen)
 </script>
 <script>
 /* ===== v2.8.12 Receipt/Payment/Contra simple Single Entry (Afia screenshot) =====
-   F6/F5/F4 always open Single Entry, new voucher date = today (Asia/Dhaka),
+   F6/F5/F4 always open Single Entry, new voucher date = selected Current Date,
    blank Particulars row is a clean name field only, list panel opens on typing
    and closes on choose / blank Enter / Esc. Agst Ref + Name on Receipt are
    hidden unless F12 "Show Agst Ref / Name on Receipt" is Yes (or already filled). */
@@ -7947,8 +8116,8 @@ voucherForm=function(type,id){_formR(type,id);if(!vf)return;
   vf.mode="single";const _cfg=vfCfg();
   if(_cfg.modes&&_cfg.modes[type]!=="single"){
    _cfg.modes={..._cfg.modes,[type]:"single"};vfSetCfg(_cfg)}
-  /* new voucher starts today (Dhaka), not a stale saved current-date */
-  vf.date=dhakaToday();
+  /* v2.12.78: new voucher starts on the selected Current Date */
+  vf.date=curDate();
   if(type==="Contra"){if(!vf.toAcc)vf.toAcc=vfCashBank()}
   else if(!vf.accountLedger||!S.ledgers[vf.accountLedger])
    vf.accountLedger=vfCashBank();
@@ -8032,7 +8201,7 @@ vfQuit=function(){const before=vf;_quit();
 const _form=voucherForm;
 voucherForm=function(type,id){_form(type,id);if(!vf||id)return;
  clearPick();closeModal();
- vf.date=dhakaToday();vf.party="";vf.narration="";vf.referenceNo="";
+ vf.date=curDate();vf.party="";vf.narration="";vf.referenceNo="";
  vf.nameOnReceipt="";vf.agstRef="";vf.newRef="";vf.refDays="";
  vf.supplierInvNo="";vf.supplierInvDate="";vf.originalInvNo="";vf.originalInvDate="";
  vf.dispatch={};vf.bills=[];vf.optional=false;vf.postDated="";vf.reversal="";
@@ -8403,7 +8572,8 @@ function ledgerSide(){
  const a=document.querySelector(".side");if(!a)return;
  const wrap=document.querySelector(".wrap");
  a.style.display="";if(wrap)wrap.style.gridTemplateColumns="";
- a.innerHTML=`<div class="fbtn" onclick="periodModal()"><span class="key">F2</span>: Date</div>
+ a.innerHTML=`<div class="fbtn" onclick="currentDateModal()"><span class="key">F2</span>: Date</div>
+ <div class="fbtn" onclick="currentPeriodModal()"><span class="key">Alt+F2</span>: Period</div>
  <div class="fbtn${ledgerViewMode==="monthly"?" on":""}" onclick="ledgerSetView('monthly')"><span class="key">F7</span>: Monthly</div>
  <div class="fbtn${ledgerViewMode==="daily"?" on":""}" onclick="ledgerSetView('daily')"><span class="key">F6</span>: Daily</div>
  <div class="fbtn" onclick="companyModal()"><span class="key">F3</span>: Company</div>`}
@@ -9186,19 +9356,21 @@ dbApplyDate=function(){
  ["dbDateInp","dbFromInp","dbToInp"].forEach(id=>{
   const el=$(id);if(el)el.value=parseDmy(el.value)||el.value});
  _dbApply42()};
-/* F2 Current Date / Period */
-const _period42=periodModal;
-periodModal=function(){
- _period42();
- ["curDateInp","pFrom","pTo"].forEach(id=>{
-  makeTypeable($(id),()=>acceptDate())});
+/* F2 Current Date / Alt+F2 Current Period (separate, v2.12.78) */
+const _dateModal42=currentDateModal;
+currentDateModal=function(){
+ _dateModal42();
+ makeTypeable($("curDateInp"),()=>acceptCurrentDate());
  setTimeout(()=>{const el=$("curDateInp");
   if(el){el.focus();el.select()}},80)};
-const _accept42=acceptDate;
-acceptDate=function(){
- ["curDateInp","pFrom","pTo"].forEach(id=>{
-  const el=$(id);if(el)el.value=parseDmy(el.value)||el.value});
- _accept42()};
+const _periodModal42=currentPeriodModal;
+currentPeriodModal=function(){
+ _periodModal42();
+ ["pFrom","pTo"].forEach(id=>{
+  makeTypeable($(id),()=>acceptCurrentPeriod())});
+ setTimeout(()=>{const el=$("pFrom");
+  if(el){el.focus();el.select()}},80)};
+periodModal=function(){currentDateModal()};
 })();
 </script>
 <script>
@@ -9300,11 +9472,14 @@ const _dbPicker43=dbDatePicker;
 dbDatePicker=function(){_dbPicker43();
  attachCal($("dbDateInp"),()=>dbApplyDate());
  attachCal($("dbFromInp"));attachCal($("dbToInp"))};
-/* F2: Current Date calendar-e nilei apply, Period From/To ghore boshe */
-const _period43=periodModal;
-periodModal=function(){_period43();
- attachCal($("curDateInp"),()=>acceptDate());
+/* F2 date calendar-e nilei apply; Alt+F2 period From/To ghore boshe */
+const _dateModal43=currentDateModal;
+currentDateModal=function(){_dateModal43();
+ attachCal($("curDateInp"),()=>acceptCurrentDate())};
+const _periodModal43=currentPeriodModal;
+currentPeriodModal=function(){_periodModal43();
  attachCal($("pFrom"));attachCal($("pTo"))};
+periodModal=function(){currentDateModal()};
 })();
 </script>
 <script>
@@ -10790,6 +10965,12 @@ function olExtraLocalData(){return{seq:S.seq||1,demo:!!S.demo,settings:S.setting
 function olApplyExtraData(d){if(!d)return;
  S.seq=Math.max(S.seq||1,d.seq||1);
  if(d.settings)S.settings=d.settings;
+ if(typeof sapApplyCompanyPeriod==="function"){
+  const _before=period.from+"|"+period.to;
+  sapApplyCompanyPeriod(company);
+  if(period.from+"|"+period.to!==_before&&view==="gateway"
+     &&!document.getElementById("modal").innerHTML){
+   try{go("gateway")}catch(e){}}}
  S.modules=d.modules||S.modules||{};
  S.bankLines=d.bankLines||[];S.bankImports=d.bankImports||[];
  S.syncPosted=d.syncPosted||[]}
@@ -11935,6 +12116,7 @@ async function olOneLiveDownload(){
   const prev=await idbGet(_dlCo+"::one-live");
   if(prev&&(prev.vouchers||[]).length)await idbSet(_dlCo+"::one-live-prev",prev);
   S=st;ensureSettings();
+  if(typeof sapApplyCompanyPeriod==="function")sapApplyCompanyPeriod(company);
   try{if(typeof setOneAccountsPc==="function")setOneAccountsPc("live");else localStorage.setItem("sap-one-accounts","live");
    localStorage.removeItem("sap-hisab-mode");localStorage.removeItem("sap-online-view-only")}catch(e){}
   await idbSet(_dlCo+"::one-live",S);try{if(typeof coFpStore==="function")coFpStore(_dlCo,S)}catch(e){}
@@ -13356,7 +13538,7 @@ setInterval(()=>{try{if(document.visibilityState==="visible")olAutoSync("interva
 window.olIdleStatus=olIdleStatus;window.olModal=olModal;window.olUploadFull=olUploadFull;window.olDownloadFull=olDownloadFull;
 window.olUploadPart=olUploadPart;window.olUploadRp=olUploadRp;
 window.olSyncNow=olSyncNow;window.olSafeCheck=olSafeCheck;window.olUploadReviewedChanged=olUploadReviewedChanged;window.__sapCoSync={setCompany:v=>{_olSyncCompany=v},getCompany:()=>_olSyncCompany,throwIf:olThrowIfCancelled,renderChip:olRenderChip};
-window.__sapOlSafe={summary:olLargeSummary,classify:olSafeClassify,reviewHtml:olLargeReviewHtml,setReview:olSetLargeReview,getReview:()=>_olLargeReview||(olMeta&&olMeta.largeReview),localForIds:olLocalEntitiesForIds,_set:(st,meta)=>{if(st)S=st;if(meta)olMeta=meta},_state:()=>({S,olMeta,olProgress,olBusy}),_busy:(b,c)=>{olBusy=b;_olCancel=c}};window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…");olSetProgress("Cancelling sync — nothing new will upload…",true)};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
+window.__sapOlSafe={summary:olLargeSummary,classify:olSafeClassify,reviewHtml:olLargeReviewHtml,setReview:olSetLargeReview,getReview:()=>_olLargeReview||(olMeta&&olMeta.largeReview),localForIds:olLocalEntitiesForIds,extraLocalData:olExtraLocalData,mergeExtraData:olMergeExtraData,applyExtraData:olApplyExtraData,_set:(st,meta)=>{if(st)S=st;if(meta)olMeta=meta},_state:()=>({S,olMeta,olProgress,olBusy}),_busy:(b,c)=>{olBusy=b;_olCancel=c}};window.olSetViewOnly=olSetViewOnly;window.olSetMode=olSetMode;window.olMode=olMode;window.olDriveViewPick=olDriveViewPick;window.olDriveViewApply=olDriveViewApply;window.olViewOnly=olViewOnly;window.olViewDownload=olViewDownload;window.olCancelSync=()=>{_olCancel=true;olSetStatus("Cancelling…");olSetProgress("Cancelling sync — nothing new will upload…",true)};window.olAutoSync=olAutoSync;window.olLoginUi=olLoginUi;window.olSetupSql=olSetupSql;
 window.olArchiveOldYears=olArchiveOldYears;window.olYearPreset=olYearPreset;window.olYearTickChanged=olYearTickChanged;window.olRestoreArchivePick=olRestoreArchivePick;
 window.olRestoreArchiveApply=olRestoreArchiveApply;window.olResolveConflict=olResolveConflict;
 window.olNotify=olNotify;window.olOneSetup=olOneSetup;window.olOneSetupModal=olOneSetupModal;window.olAutoDataSource=olAutoDataSource;window.olOneLiveDownload=olOneLiveDownload;window.OL_SQL=OL_SQL;window.OL_HARDEN_SQL=OL_HARDEN_SQL;window.olDupModal=olDupModal;window.olDupDelete=olDupDelete;
@@ -13807,7 +13989,7 @@ ledgerMonthlyView=function(name){
    <td class="r" style="width:${amtW}px">${r.cr?fmt(r.cr):""}</td>
    ${netCol?`<td class="r" style="width:${amtW}px">${fmt(r.dr-r.cr)}</td>`:""}
    <td class="r" style="width:${amtW+20}px">${balText(r.closing)}</td></tr>`).join("");
- const RAIL=[["F2: Period","periodModal()"],["F3: Company","companyModal()"],
+ const RAIL=[["Alt+F2: Period","currentPeriodModal()"],["F3: Company","companyModal()"],
   ["F4: Ledger","openLedgerSearch()"],["F7: Monthly","","on"],["","gap"],
   ["B: Basis of Values","ledMonAction('basis')"],
   ["H: Change View","ledMonAction('view')"],
@@ -16823,8 +17005,10 @@ function renderSelectCompany(){
  document.body.classList.add("sap-select-company");
  stripTitle("Select Company","");
  const list=ensureSelection();
- const per=fmtDateShort(period.from)+" to "+fmtDateShort(period.to);
  const rows=list.map(c=>{
+  const _cp=(typeof sapCachedPeriod==="function"&&sapCachedPeriod(c.name))
+   ||(c.name===company?period:sapDefaultPeriod());
+  const per=fmtDateShort(_cp.from)+" to "+fmtDateShort(_cp.to);
   const sel=c.name===selName;
   const num=c.code?"("+String(c.code).padStart(6,"0")+")":"";
   return `<button type="button" class="selco-row${sel?" sel":""}" data-company="${esc(c.name)}"
