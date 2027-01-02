@@ -4030,11 +4030,11 @@ async function driveDeriveKey(password,saltB64){const enc=new TextEncoder();
 async function driveKeyObj(raw){return crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"])}
 async function sha256Hex(text){const h=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
  return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join("")}
-async function driveEncryptBackup(companyName,state,rawKey,saltB64){
+async function driveEncryptBackup(companyName,state,rawKey,saltB64,meta){
  const plain=JSON.stringify({app:"SeaWave Accounting",company:companyName,exportedAt:new Date().toISOString(),state});
  const iv=crypto.getRandomValues(new Uint8Array(12));
  const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},await driveKeyObj(rawKey),new TextEncoder().encode(plain));
- return JSON.stringify({app:"SeaWave Accounting",format:"apex-encrypted-backup",version:1,company:companyName,
+ return JSON.stringify({app:"SeaWave Accounting",format:"apex-encrypted-backup",version:1,company:companyName,...(meta||{}),
   date:today(),exportedAt:new Date().toISOString(),voucherCount:(state.vouchers||[]).length,
   ledgerCount:Object.keys(state.ledgers||{}).length,salt:saltB64,iv:b64(iv),
   checksum:await sha256Hex(plain),data:b64(ct)})}
@@ -4353,17 +4353,188 @@ async function offlineWriteCompany(name,content,fname,askPerm){
  try{for await(const key of dir.keys()){
    if(drivePruneList([key],today()).length)await dir.removeEntry(key)}}catch(e){}
  return{file:safe+"/"+fname}}
+
+/* ===== Offline Full History (v2.12.82, Afia approved demo) =====
+   Afia: "offline a sob lagbe" — big file is no problem. The Drive old
+   backup (2016-2025) is selected once per company, company match +
+   backup password checked, then merged with the current/online state
+   (2026-2027). Same voucher in both = ONE copy, online/current wins.
+   The old-history state is remembered in IndexedDB under
+   "<company>::offline-history" (never synced, never uploaded), so
+   Save Now / Save All / Auto Save afterwards always write the FULL
+   merged company file. Online hisab/sync is untouched. */
+function offlineHistoryKey(name){return name+"::offline-history"}
+function offlineClone(o){return JSON.parse(JSON.stringify(o||{}))}
+function offlineYearRange(vouchers){let a="",b="";for(const v of vouchers||[]){
+  const d=String(v.date||"");if(d.length<4)continue;
+  if(!a||d<a)a=d;if(!b||d>b)b=d}
+ return{from:a?a.slice(0,4):"",to:b?b.slice(0,4):""}}
+function offlineTrialOf(state){const bal={};
+ for(const n in (state.ledgers||{}))bal[n]=+state.ledgers[n].opening||0;
+ for(const v of state.vouchers||[]){if(v.cancelled||v.optional)continue;
+  for(const e of v.entries||[]){if(!(e.ledger in bal))bal[e.ledger]=0;
+   bal[e.ledger]+=+e.amount||0}}
+ let dr=0,cr=0;for(const n in bal){if(bal[n]<0)dr+=-bal[n];else cr+=bal[n]}
+ return{dr:Math.round(dr*100)/100,cr:Math.round(cr*100)/100}}
+function offlineMergeFull(name,oldState,curState){
+ const oldS=offlineClone(oldState),curS=offlineClone(curState);
+ /* Masters: current wins, old fills missing; book-start opening
+    balances come from the old full-history books so pre-2026
+    vouchers are not counted twice against a carry-forward opening. */
+ const merged={...oldS,...curS,__company:name,demo:false};
+ for(const k of["groups","stockGroups","godowns","units"]){
+  merged[k]={...(oldS[k]||{}),...(curS[k]||{})}}
+ merged.ledgers={};
+ for(const n in {...(oldS.ledgers||{}),...(curS.ledgers||{})}){
+  const o=(oldS.ledgers||{})[n],c=(curS.ledgers||{})[n];
+  merged.ledgers[n]={...(o||{}),...(c||{}),name:(c&&c.name)||(o&&o.name)||n,
+   opening:o?(+o.opening||0):(+c.opening||0)}}
+ merged.stock={};
+ for(const n in {...(oldS.stock||{}),...(curS.stock||{})}){
+  const o=(oldS.stock||{})[n],c=(curS.stock||{})[n];
+  merged.stock[n]={...(o||{}),...(c||{}),name:(c&&c.name)||(o&&o.name)||n,
+   openingQty:o?(+o.openingQty||0):(+c.openingQty||0),
+   openingRate:o?(+o.openingRate||0):(+c.openingRate||0),
+   openingValue:o?(+o.openingValue||0):(+c.openingValue||0)}}
+ /* Vouchers: current/online first (online wins), old added only when
+    no twin exists. Identity = guid, else id, else one-to-one
+    voucherKey / sync-signature pool, so legit identical repeats in
+    the old books still survive count-for-count. */
+ const curV=curS.vouchers||[],oldV=oldS.vouchers||[];
+ const guidSet=new Set(curV.filter(v=>v.guid).map(v=>v.guid));
+ const idSet=new Set(curV.filter(v=>v.id).map(v=>v.id));
+ const keyPool=new Map(),sigPool=new Map();
+ const poolAdd=(m,k)=>{if(!k)return;m.set(k,(m.get(k)||0)+1)};
+ for(const v of curV){poolAdd(keyPool,voucherKey(v));
+  try{poolAdd(sigPool,vchSyncSigKey(v))}catch(e){}}
+ const poolTake=(m,k)=>{if(!k||!m.get(k))return false;
+  m.set(k,m.get(k)-1);return true};
+ let duplicates=0;const added=[];
+ for(const v of oldV){
+  if(v.guid&&guidSet.has(v.guid)){duplicates++;continue}
+  if(v.id&&idSet.has(v.id)){duplicates++;continue}
+  if(poolTake(keyPool,voucherKey(v))){duplicates++;continue}
+  let sig="";try{sig=vchSyncSigKey(v)}catch(e){}
+  if(sig&&poolTake(sigPool,sig)){duplicates++;continue}
+  added.push(v);
+  if(v.guid)guidSet.add(v.guid);if(v.id)idSet.add(v.id)}
+ merged.vouchers=[...added,...curV]
+  .sort((a,b)=>String(a.date||"").localeCompare(String(b.date||""))||
+   String(a.type||"").localeCompare(String(b.type||""))||
+   String(a.number||"").localeCompare(String(b.number||""),undefined,{numeric:true}));
+ /* Audit / bank lines: current + old rows not already present. */
+ const mergeRows=(a,b,keyFn)=>{const seen=new Set((b||[]).map(keyFn));
+  return[...(a||[]).filter(r=>!seen.has(keyFn(r))),...(b||[])]};
+ merged.audit=mergeRows(oldS.audit,curS.audit,
+  r=>[r.at,r.action,r.detail].join("|"));
+ merged.bankLines=mergeRows(oldS.bankLines,curS.bankLines,
+  r=>r.id||JSON.stringify(r));
+ merged.bankImports=mergeRows(oldS.bankImports,curS.bankImports,
+  r=>r.id||JSON.stringify(r));
+ merged.seq=Math.max(+oldS.seq||1,+curS.seq||1);
+ merged.settings=curS.settings||oldS.settings||null;
+ merged.modules=curS.modules||oldS.modules||{};
+ const yr=offlineYearRange(merged.vouchers);
+ const proof={company:name,
+  oldYears:offlineYearRange(oldV),curYears:offlineYearRange(curV),
+  yearFrom:yr.from,yearTo:yr.to,
+  oldVouchers:oldV.length,curVouchers:curV.length,
+  vouchers:merged.vouchers.length,duplicates,
+  ledgers:Object.keys(merged.ledgers).length,
+  trial:offlineTrialOf(merged)};
+ return{state:merged,proof}}
+let _offFull=null;
+function offlineFullPick(idx){
+ const name=(window._offCompanies||[])[idx];if(!name)return;
+ const inp=document.createElement("input");inp.type="file";
+ inp.accept=".seawavebackup,.seawavearchive,.sanguinebackup,.sanguinearchive,.apexbackup,.apexarchive";
+ inp.style.display="none";
+ inp.onchange=async()=>{const f=inp.files[0];inp.remove();if(!f)return;
+  try{offlineFullImportText(name,await f.text(),f.name)}
+  catch(e){alert("Could not read that backup file: "+(e.message||e))}};
+ document.body.appendChild(inp);inp.click()}
+function offlineFullImportText(name,text,fileName){
+ let head;try{head=JSON.parse(text)}catch(e){
+  alert("This is not a SeaWave Accounting backup file.");return false}
+ if(head.format!=="apex-encrypted-backup"||!head.data){
+  alert("This is not a SeaWave Accounting encrypted backup file.");return false}
+ if(head.company&&head.company!==name){
+  alert("Safety stop: this backup belongs to "+head.company+", not "+name+
+   ". Nothing was merged.");return false}
+ _offFull={name,text,head,fileName:fileName||""};
+ openModal(`<h2>Offline Full History — ${esc(name)}</h2>
+ <p>Old backup file: <b>${esc(fileName||"")}</b><br>
+ Company: <b>${esc(head.company||name)}</b> • Backup date: ${esc(head.date||"")}<br>
+ Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
+ <p class="muted">Enter the backup password. Next screen shows the merge proof first — nothing is saved until you confirm. Current online accounts do not change.</p>
+ <label>Backup password<input id="offFullPw" type="password" class="inp" autocomplete="current-password"></label>
+ <p class="row mt"><button class="btn" onclick="offlineFullConfirm()">Check Merge Proof</button>
+ <button class="btn2" onclick="offlinePathModal()">Back</button></p>`);
+ return true}
+async function offlineFullConfirm(){
+ if(!_offFull)return;
+ try{
+  const{head,data}=await driveDecryptBackup(_offFull.text,$("offFullPw").value);
+  const name=_offFull.name;
+  const found=head.company||data.company||(data.state&&data.state.__company)||"";
+  if(found&&found!==name)
+   return alert("Safety stop: this backup belongs to "+found+", not "+name+
+    ". Nothing was merged.");
+  const cur=await offlineStateFor(name);
+  const skip=offlineSkipReason(name,cur);
+  if(skip)return alert(skip);
+  const{state,proof}=offlineMergeFull(name,data.state,cur);
+  _offFull.oldState=data.state;_offFull.merged=state;_offFull.proof=proof;
+  const approxMB=((_offFull.text.length+
+   (((offlineCfg().last||{})[name]||{}).size||0))/1048576).toFixed(1);
+  openModal(`<h2>Full History Merge Proof — ${esc(name)}</h2>
+  <p>Old backup: <b>${esc(proof.oldYears.from)}–${esc(proof.oldYears.to)}</b> • ${proof.oldVouchers.toLocaleString()} vouchers<br>
+  Current / online: <b>${esc(proof.curYears.from)}–${esc(proof.curYears.to)}</b> • ${proof.curVouchers.toLocaleString()} vouchers</p>
+  <p class="ok"><b>Merged offline file: ${esc(proof.yearFrom)}–${esc(proof.yearTo)}</b> • ${proof.vouchers.toLocaleString()} vouchers • ${proof.ledgers.toLocaleString()} ledgers<br>
+  Duplicates removed: <b>${proof.duplicates.toLocaleString()}</b> (same voucher in both = one copy, online version kept)<br>
+  Trial Balance: <b>Dr ${fmt(proof.trial.dr)} = Cr ${fmt(proof.trial.cr)}</b><br>
+  Approx file size: <b>${approxMB} MB</b> (big file is fine)</p>
+  <p class="muted">Save puts this full merged copy in the offline folder for ${esc(name)} only. After this, Save Now / Save All / Auto Save always update the full ${esc(proof.yearFrom)}–${esc(proof.yearTo)} copy. Online hisab and sync do not change.</p>
+  <p class="row mt"><button class="btn" onclick="offlineFullSave()">Save Full History Offline</button>
+  <button class="btn2" onclick="offlinePathModal()">Cancel</button></p>`);
+ }catch(e){alert(e.message||e)}}
+async function offlineFullSave(){
+ if(!_offFull||!_offFull.oldState||!_offFull.proof)return;
+ const name=_offFull.name,proof=_offFull.proof;
+ const ok=await idbSet(offlineHistoryKey(name),_offFull.oldState);
+ if(!ok)return alert("Full history could not be remembered on this PC — offline file was not changed.");
+ const full={...(offlineCfg().full||{})};
+ full[name]={at:new Date().toISOString(),yearFrom:proof.yearFrom,
+  yearTo:proof.yearTo,vouchers:proof.vouchers,
+  duplicates:proof.duplicates,sourceFile:_offFull.fileName||""};
+ offlineSaveCfg({full,enabled:true});
+ _offFull=null;
+ const saved=await offlineSaveCompany(name,true);
+ offlinePathModal();
+ if(saved)toast("Full History offline copy saved — "+name+" • "+
+  proof.yearFrom+"–"+proof.yearTo+" • "+
+  proof.vouchers.toLocaleString()+" vouchers",9000)}
 async function offlineSaveCompany(name,manual){
  const cfg=offlineCfg(),dcfg=driveCfg();
  if(_offBusy){if(manual)alert("Offline save is already running. Please wait.");return false}
  if(!dcfg.keyB64||!dcfg.salt){if(manual)alert("First set the Backup Password in Offline Data Path (same password as Google Drive Backup).");return false}
  _offBusy=true;
  try{
-  const state=await offlineStateFor(name);
-  const skip=offlineSkipReason(name,state);
+  const curState=await offlineStateFor(name);
+  const skip=offlineSkipReason(name,curState);
   if(skip){_offSaveNote=skip;if(manual)alert(skip);return false}
+  /* Full History remembered for this company: every save (manual,
+     Save All, Auto Save) writes old years + current merged, deduped,
+     online wins. No history remembered = previous behaviour. */
+  let state=curState,fullProof=null;
+  try{const hist=await idbGet(offlineHistoryKey(name));
+   if(hist&&hist.ledgers&&(hist.vouchers||[]).length){
+    const m=offlineMergeFull(name,hist,curState);
+    state=m.state;fullProof=m.proof}}catch(e){}
   const raw=unb64(dcfg.keyB64);
-  const content=await driveEncryptBackup(name,state,raw,dcfg.salt);
+  const content=await driveEncryptBackup(name,state,raw,dcfg.salt,
+   fullProof?{fullHistory:true,yearFrom:fullProof.yearFrom,
+    yearTo:fullProof.yearTo,duplicatesRemoved:fullProof.duplicates}:null);
   if(!await driveVerifyBackupContent(content,raw,name,(state.vouchers||[]).length))
    throw new Error("Offline copy verify failed for "+name+" — file was not written.");
   const fname=driveFileName(name);
@@ -4374,9 +4545,14 @@ async function offlineSaveCompany(name,manual){
   else{_offSaveNote="No offline folder chosen yet. Press Choose Offline Folder first.";return false}
   const last={...(offlineCfg().last||{})};
   last[name]={at:new Date().toISOString(),size:content.length,file,
-   vouchers:(state.vouchers||[]).length};
+   vouchers:(state.vouchers||[]).length,
+   ...(fullProof?{full:true,yearFrom:fullProof.yearFrom,
+    yearTo:fullProof.yearTo,duplicates:fullProof.duplicates}:{})};
   offlineSaveCfg({last,lastError:""});_offSaveNote="";
-  if(manual)toast("Offline copy saved — "+name+" • "+(content.length/1048576).toFixed(1)+" MB • "+file,7000);
+  if(manual)toast("Offline copy saved — "+name+
+   (fullProof?" • Full History "+fullProof.yearFrom+"–"+fullProof.yearTo+
+    " • "+fullProof.vouchers.toLocaleString()+" vouchers":"")+
+   " • "+(content.length/1048576).toFixed(1)+" MB • "+file,7000);
   return true;
  }catch(e){
   _offSaveNote=String(e&&e.message||e);
@@ -4440,7 +4616,7 @@ async function offlineOpenCompany(idx){
   _driveRestore={name:file,text,head};
   openModal(`<h2>Open Offline Copy</h2>
   <p>Company: <b>${esc(head.company||name)}</b><br>Backup date: ${esc(head.date||"")}<br>
-  Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
+  Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}${head.fullHistory?`<br><b>Full History ${esc(head.yearFrom||"")}–${esc(head.yearTo||"")}</b>`:""}</p>
   <p class="muted">Next screen shows the preview first — Open Read-Only, Open Edit Copy, or Restore (Replace) only after you confirm. Current online accounts do not change by opening.</p>
   <label>Backup password<input id="drvRestorePw" type="password" class="inp" autocomplete="current-password"></label>
   <p class="row mt"><button class="btn" onclick="driveRestoreConfirm()">Open Backup</button>
@@ -4455,7 +4631,7 @@ async function offlinePathModal(){
   :"This browser/phone cannot choose a folder — use Download Copy per company, or Chrome/Edge on PC / Windows EXE for a real path.";
  const fmtAt=iso=>iso?esc(iso.replace("T"," ").slice(0,16)):"never";
  openModal(`<h2>Offline Data Path</h2>
- <p class="muted">Full company data (masters, vouchers, stock, settings) saved offline, <b>separate folder for each company</b>, password-encrypted like Google Drive Backup. Online sync stays exactly as before — this is extra safety.</p>
+ <p class="muted">Full company data (masters, vouchers, stock, settings) saved offline, <b>separate folder for each company</b>, password-encrypted like Google Drive Backup. Online sync stays exactly as before — this is extra safety.<br><b>Full History:</b> select the Drive old backup once per company (2016–2025) — it merges with current/online (2026–2027), duplicates removed, then every Auto Save updates the full copy. Big file is fine.</p>
  <p><b>Offline folder:</b> ${hasFolder?esc(cfg.exeFolder||cfg.folderName):"Not chosen yet"}
  <button class="btn2" onclick="offlineChooseFolder()">Choose Offline Folder</button></p>
  <p class="muted">${mode}</p>
@@ -4470,15 +4646,18 @@ async function offlinePathModal(){
  <div class="mt">${companies.map((c,i)=>{const l=(cfg.last||{})[c.name]||{};
   return `<div style="border:1px solid #c3d2e0;border-radius:12px;padding:10px 14px;margin:8px 0">
   <b>${esc(c.name)}</b>${c.name===company?' <span class="muted">(current)</span>':""}<br>
-  <span class="muted">Folder: ${esc(offlineSafeFolder(c.name))} • Last Saved: ${fmtAt(l.at)}${l.size?" • "+(l.size/1048576).toFixed(1)+" MB":""}${l.vouchers!=null?" • "+(+l.vouchers).toLocaleString()+" vouchers":""}</span>
+  <span class="muted">Folder: ${esc(offlineSafeFolder(c.name))} • Last Saved: ${fmtAt(l.at)}${l.size?" • "+(l.size/1048576).toFixed(1)+" MB":""}${l.vouchers!=null?" • "+(+l.vouchers).toLocaleString()+" vouchers":""}${l.full?` • <b>Full History ${esc(l.yearFrom||"")}–${esc(l.yearTo||"")}</b>`:""}</span>
   <div class="row mt"><button class="btn2" onclick="offlineSaveCompany(window._offCompanies[${i}],true).then(()=>offlinePathModal())">${hasFolder?"Save Now":"Download Copy"}</button>
+  <button class="btn2" onclick="offlineFullPick(${i})">Full History (Old Backup)</button>
   <button class="btn2" onclick="offlineOpenCompany(${i})">Open</button>
   <button class="btn2" onclick="offlineOpenCompany(${i})">Restore</button></div></div>`}).join("")}</div>
  <p class="row mt"><button class="btn" onclick="offlineSaveAll(true)">Save All Companies</button>
  <button class="btn2" onclick="closeModal()">Close</button></p>`)}
 window.__sapOffline={cfg:offlineCfg,saveCompany:offlineSaveCompany,
  saveAll:offlineSaveAll,modal:offlinePathModal,safeFolder:offlineSafeFolder,
- schedule:offlineSchedule};
+ schedule:offlineSchedule,mergeFull:offlineMergeFull,trialOf:offlineTrialOf,
+ fullImportText:offlineFullImportText,fullConfirm:offlineFullConfirm,
+ fullSave:offlineFullSave,historyKey:offlineHistoryKey};
 
 function splitYearModal(){const years=[...new Set(S.vouchers.map(v=>v.date.slice(0,4)))].sort();
  openModal(`<h2>Split Data by Year</h2><p class="muted">Download one year's vouchers as JSON. Current data is not deleted.</p>
@@ -4985,7 +5164,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.81";
+const APP_VERSION="2.12.82";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5149,9 +5328,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Offline Save fixed for older Windows EXE",
- "Company-wise encrypted Auto Save works again",
- "Save All shows the real reason if a copy fails"];
+ "Offline Full History: 2016 to today in one file",
+ "Old backup + online merge, no duplicates",
+ "Auto Save updates the full company copy"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
