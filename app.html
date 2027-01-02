@@ -756,7 +756,7 @@ function save(){_dataVer++;if(onlineViewOnly()||sapStateUnloaded(S)||(typeof olM
  const k=stateKey(),st=S,co=company;
  if(st&&st.__company&&st.__company!==coKeyCompany(k))return; /* bhul company key-te save na */
  if(!backupCopyMode()&&coMismatchActive(co))return; /* mismatch state save kore perpetuate na */
- clearTimeout(saveT);saveT=setTimeout(()=>{if(st&&st.__company&&st.__company!==coKeyCompany(k))return;idbSet(k,st)},250)}
+ clearTimeout(saveT);saveT=setTimeout(()=>{if(st&&st.__company&&st.__company!==coKeyCompany(k))return;idbSet(k,st)},250);if(typeof offlineSchedule==="function")offlineSchedule()}
 async function saveNow(){_dataVer++;clearTimeout(saveT);if(onlineViewOnly())return 1;
  if(sapStateUnloaded(S)||(typeof olMeta!=="undefined"&&sapDamagedEmpty(S,olMeta)))return 0; /* blank/damaged state never overwrites */
  const k=stateKey(),st=S,co=company;
@@ -1205,6 +1205,7 @@ function dataMenu(){openModal(`<h2>Data (Y)</h2>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();backupJSON()">Backup Company Data</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();scheduledBackupModal()">Scheduled Backup</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();driveBackupModal()">Google Drive Backup</button></p>
+ <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();offlinePathModal()">Offline Data Path (Company-wise)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();olModal()">Online SeaWave (Supabase)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();apexPriceListModal()">Price List (Sheba Sales RP)</button></p>
  <p><button class="btn2" style="width:100%;text-align:left" onclick="closeModal();splitYearModal()">Split Data by Year (Export Year)</button></p>
@@ -4263,6 +4264,202 @@ async function driveRestoreApply(){if(onlineViewBlock())return;if(!_driveRestore
  _driveRestore=null;closeModal();
  if(target!==company){await switchCompany(target)}else{S=state;ensureSettings();if(typeof sapApplyCompanyPeriod==="function")sapApplyCompanyPeriod(company);audit("Restore Drive Backup",target);save();go("gateway")}
  alert("Restore complete — "+target+" data restored from Drive backup.\nPress Sync Now once: online changes will download first and old restored data will not be uploaded.")}
+
+/* ===== Offline Data Path (v2.12.79, Afia approved premium demo) =====
+   One chosen offline folder; every company gets its OWN subfolder with
+   a full encrypted copy (masters + vouchers + stock + settings, same
+   format/password as Google Drive Backup, so Open Read-Only / Edit
+   Copy / Restore preview all reuse the proven restore flow).
+   Browser (Chrome/Edge desktop): File System Access folder permission,
+   handle remembered in IndexedDB; permission may need one Allow click
+   after reopening. Windows EXE: path remembered, direct auto-save.
+   Unsupported browser / mobile: encrypted file download (export).
+   Online sync is untouched — this is extra offline safety only. */
+function offlineCfg(){try{return JSON.parse(localStorage.getItem("sap-offline-path")||"{}")}catch(e){return{}}}
+function offlineSaveCfg(p){const c={...offlineCfg(),...p};try{localStorage.setItem("sap-offline-path",JSON.stringify(c))}catch(e){}return c}
+function offlineSafeFolder(name){return String(name||"Company").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-|-$/g,"")||"Company"}
+function offlineExeBridge(){return !!(window.shebaDrive&&window.shebaDrive.chooseFolder&&window.shebaDrive.writeFile)}
+function offlineFsSupported(){return typeof window.showDirectoryPicker==="function"}
+let _offHandle=null,_offBusy=false,_offTimer=null,_offDirty="";
+async function offlineDirHandle(){if(_offHandle)return _offHandle;
+ try{const h=await idbGet("sap-offline-dir-handle");if(h&&h.getDirectoryHandle)_offHandle=h}catch(e){}
+ return _offHandle}
+async function offlinePerm(handle,ask){if(!handle)return false;
+ try{const o={mode:"readwrite"};
+  if(handle.queryPermission&&(await handle.queryPermission(o))==="granted")return true;
+  if(ask&&handle.requestPermission)return(await handle.requestPermission(o))==="granted";
+ }catch(e){}
+ return false}
+async function offlineChooseFolder(){
+ if(offlineExeBridge()){const r=await window.shebaDrive.chooseFolder();
+  if(r&&r.ok&&r.folder){offlineSaveCfg({exeFolder:r.folder,folderName:r.folder,enabled:true,permNeeded:false});
+   toast("Offline folder saved: "+r.folder);offlinePathModal()}
+  else if(r&&r.error)alert(r.error);return}
+ if(!offlineFsSupported()){alert("This browser cannot choose an offline folder. Use Chrome or Edge on PC, or the Windows EXE. Here you can still press Download Copy for each company.");return}
+ try{const h=await window.showDirectoryPicker({mode:"readwrite"});
+  if(!await offlinePerm(h,true)){alert("Folder permission was not given, so offline auto-save cannot write there. Choose the folder again and press Allow.");return}
+  _offHandle=h;try{await idbSet("sap-offline-dir-handle",h)}catch(e){}
+  offlineSaveCfg({folderName:h.name||"Offline folder",enabled:true,permNeeded:false});
+  toast("Offline folder saved: "+(h.name||""));offlinePathModal();
+ }catch(e){if(e&&e.name!=="AbortError")alert("Could not choose folder: "+(e.message||e))}}
+async function offlineSetPassword(){const p1=$("offPw1").value,p2=$("offPw2").value;
+ if(p1.length<6)return alert("Offline backup password must be at least 6 characters.");
+ if(p1!==p2)return alert("Passwords do not match. Type the same password in both boxes.");
+ const salt=b64(crypto.getRandomValues(new Uint8Array(16)));
+ const raw=await driveDeriveKey(p1,salt);
+ driveSaveCfg({salt,keyB64:b64(raw)});
+ toast("Backup password set. Keep it safe — forgotten password means the offline copy cannot be opened.");
+ offlinePathModal()}
+async function offlineStateFor(name){
+ if(name===company){await saveNow();return S}
+ return await idbGet(companyStateKey(name))}
+function offlineSkipReason(name,state){
+ if(typeof backupCopyMode==="function"&&backupCopyMode())return"Old Backup copy is open — offline save is off here.";
+ if(onlineViewOnly())return"Read-Only view — offline save is off here.";
+ if(!state||!state.ledgers)return"No data found for "+name+" on this PC yet. Open that company once, then save.";
+ if(!(state.vouchers||[]).length&&!Object.keys(state.ledgers).length&&
+    !Object.keys(state.stock||{}).length)return name+" is empty on this PC — offline copy was not overwritten.";
+ if(state.__company&&state.__company!==name)return"Company data mismatch for "+name+" — offline save stopped for safety.";
+ return""}
+async function offlineWriteCompany(name,content,fname,askPerm){
+ const safe=offlineSafeFolder(name),cfg=offlineCfg();
+ if(offlineExeBridge()&&cfg.exeFolder){
+  let r=await window.shebaDrive.writeFile(cfg.exeFolder,safe+"/"+fname,content);
+  if(r&&r.ok)return{file:safe+"/"+fname};
+  if(r&&/Invalid backup file name/i.test(r.error||"")){
+   /* older EXE without subfolder support: flat file, company in name */
+   r=await window.shebaDrive.writeFile(cfg.exeFolder,fname,content);
+   if(r&&r.ok)return{file:fname,flat:true}}
+  throw new Error((r&&r.error)||"Could not write offline file.")}
+ const root=await offlineDirHandle();
+ if(!root)throw new Error("No offline folder chosen yet. Press Choose Offline Folder first.");
+ if(!await offlinePerm(root,askPerm)){offlineSaveCfg({permNeeded:true});
+  throw new Error("Offline folder permission needed. Open Offline Data Path and press Save Now once, then Allow.")}
+ offlineSaveCfg({permNeeded:false});
+ const dir=await root.getDirectoryHandle(safe,{create:true});
+ const fh=await dir.getFileHandle(fname,{create:true});
+ const w=await fh.createWritable();await w.write(content);await w.close();
+ /* prune this company's copies older than 30 days */
+ try{for await(const key of dir.keys()){
+   if(drivePruneList([key],today()).length)await dir.removeEntry(key)}}catch(e){}
+ return{file:safe+"/"+fname}}
+async function offlineSaveCompany(name,manual){
+ const cfg=offlineCfg(),dcfg=driveCfg();
+ if(_offBusy){if(manual)alert("Offline save is already running. Please wait.");return false}
+ if(!dcfg.keyB64||!dcfg.salt){if(manual)alert("First set the Backup Password in Offline Data Path (same password as Google Drive Backup).");return false}
+ _offBusy=true;
+ try{
+  const state=await offlineStateFor(name);
+  const skip=offlineSkipReason(name,state);
+  if(skip){if(manual)alert(skip);return false}
+  const raw=unb64(dcfg.keyB64);
+  const content=await driveEncryptBackup(name,state,raw,dcfg.salt);
+  if(!await driveVerifyBackupContent(content,raw,name,(state.vouchers||[]).length))
+   throw new Error("Offline copy verify failed for "+name+" — file was not written.");
+  const fname=driveFileName(name);
+  let file;
+  if((offlineExeBridge()&&cfg.exeFolder)||await offlineDirHandle()){
+   file=(await offlineWriteCompany(name,content,fname,manual)).file;
+  }else if(manual){download(fname,content,"application/json");file=fname+" (downloaded)"}
+  else return false;
+  const last={...(offlineCfg().last||{})};
+  last[name]={at:new Date().toISOString(),size:content.length,file,
+   vouchers:(state.vouchers||[]).length};
+  offlineSaveCfg({last,lastError:""});
+  if(manual)toast("Offline copy saved — "+name+" • "+(content.length/1048576).toFixed(1)+" MB • "+file,7000);
+  return true;
+ }catch(e){
+  offlineSaveCfg({lastError:String(e&&e.message||e)});
+  if(manual)alert("Offline save failed: "+(e&&e.message||e));
+  return false;
+ }finally{_offBusy=false}}
+async function offlineSaveAll(manual){
+ let ok=0;for(const c of sapCompanies())if(await offlineSaveCompany(c.name,false))ok++;
+ if(manual){toast(ok?"Offline copies saved for "+ok+" company(ies).":"No offline copy could be saved. Check folder and password.",7000);
+  offlinePathModal()}
+ return ok}
+/* Auto-save: 45 seconds after the last entry save, current company only.
+   Never blocks typing; permission problems only set a status note. */
+function offlineSchedule(){
+ const cfg=offlineCfg();
+ if(!cfg.enabled||cfg.auto===false)return;
+ if(typeof backupCopyMode==="function"&&backupCopyMode())return;
+ _offDirty=company;clearTimeout(_offTimer);
+ _offTimer=setTimeout(()=>{const n=_offDirty;_offDirty="";
+  if(n)offlineSaveCompany(n,false)},45000)}
+document.addEventListener("visibilitychange",()=>{
+ if(document.visibilityState==="hidden"&&_offDirty){
+  const n=_offDirty;_offDirty="";clearTimeout(_offTimer);
+  offlineSaveCompany(n,false)}});
+async function offlineReadCompany(name){
+ const cfg=offlineCfg(),safe=offlineSafeFolder(name);
+ const info=(cfg.last||{})[name];
+ const fname=info&&info.file?info.file.split("/").pop():driveFileName(name);
+ if(offlineExeBridge()&&cfg.exeFolder){
+  let r=await window.shebaDrive.readFile(cfg.exeFolder,safe+"/"+fname);
+  if((!r||r.ok===false)&&window.shebaDrive.readFile)
+   r=await window.shebaDrive.readFile(cfg.exeFolder,fname);
+  const text=r&&(r.content||r.text||r.data);
+  if(!r||r.ok===false||!text)throw new Error("Offline file not found for "+name+". Press Save Now first.");
+  return{text,file:fname}}
+ const root=await offlineDirHandle();
+ if(!root)throw new Error("No offline folder chosen yet.");
+ if(!await offlinePerm(root,true))throw new Error("Offline folder permission needed. Press Allow, then try again.");
+ const dir=await root.getDirectoryHandle(safe);
+ const fh=await dir.getFileHandle(fname);
+ const f=await fh.getFile();
+ return{text:await f.text(),file:fname,size:f.size}}
+async function offlineOpenCompany(idx){
+ const name=(window._offCompanies||[])[idx];if(!name)return;
+ try{
+  const{text,file}=await offlineReadCompany(name);
+  let head;try{head=JSON.parse(text)}catch(e){return alert("This offline file is damaged or not a SeaWave backup.")}
+  if(head.format!=="apex-encrypted-backup")return alert("This is not a SeaWave Accounting encrypted backup file.");
+  if(head.company&&head.company!==name)
+   return alert("Safety stop: this offline file belongs to "+head.company+", not "+name+". Nothing was opened.");
+  _driveRestore={name:file,text,head};
+  openModal(`<h2>Open Offline Copy</h2>
+  <p>Company: <b>${esc(head.company||name)}</b><br>Backup date: ${esc(head.date||"")}<br>
+  Vouchers: ${(head.voucherCount||0).toLocaleString()} • Ledgers: ${(head.ledgerCount||0).toLocaleString()}</p>
+  <p class="muted">Next screen shows the preview first — Open Read-Only, Open Edit Copy, or Restore (Replace) only after you confirm. Current online accounts do not change by opening.</p>
+  <label>Backup password<input id="drvRestorePw" type="password" class="inp" autocomplete="current-password"></label>
+  <p class="row mt"><button class="btn" onclick="driveRestoreConfirm()">Open Backup</button>
+  <button class="btn2" onclick="offlinePathModal()">Back</button></p>`);
+ }catch(e){alert(e.message||e)}}
+async function offlinePathModal(){
+ const cfg=offlineCfg(),dcfg=driveCfg();
+ const companies=sapCompanies();window._offCompanies=companies.map(c=>c.name);
+ const hasFolder=!!(cfg.exeFolder||cfg.folderName);
+ const mode=offlineExeBridge()?"Windows EXE — path is remembered, auto-save writes directly."
+  :offlineFsSupported()?"Browser — folder permission is remembered on this PC; after reopening, one Allow click may be needed."
+  :"This browser/phone cannot choose a folder — use Download Copy per company, or Chrome/Edge on PC / Windows EXE for a real path.";
+ const fmtAt=iso=>iso?esc(iso.replace("T"," ").slice(0,16)):"never";
+ openModal(`<h2>Offline Data Path</h2>
+ <p class="muted">Full company data (masters, vouchers, stock, settings) saved offline, <b>separate folder for each company</b>, password-encrypted like Google Drive Backup. Online sync stays exactly as before — this is extra safety.</p>
+ <p><b>Offline folder:</b> ${hasFolder?esc(cfg.exeFolder||cfg.folderName):"Not chosen yet"}
+ <button class="btn2" onclick="offlineChooseFolder()">Choose Offline Folder</button></p>
+ <p class="muted">${mode}</p>
+ ${cfg.permNeeded?`<p class="warn"><b>Permission needed:</b> press <b>Save Now</b> on any company once and press <b>Allow</b>, then auto-save will work again.</p>`:""}
+ ${cfg.lastError?`<p class="warn">Last offline save note: ${esc(cfg.lastError)}</p>`:""}
+ <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" ${cfg.auto===false?"":"checked"} onchange="offlineSaveCfg({auto:this.checked,enabled:true});toast(this.checked?'Offline Auto Save ON':'Offline Auto Save OFF')"> <b>Auto Save ON</b> — about 45 seconds after entry, current company copy updates in its folder</label>
+ ${dcfg.keyB64?`<p><b>Backup password:</b> Set ✓ <span class="muted">(same as Google Drive Backup)</span></p>`
+ :`<p class="warn"><b>Set a Backup Password first</b> — offline copies are encrypted with it.</p>
+ <label>New backup password<input id="offPw1" type="password" class="inp" autocomplete="new-password"></label>
+ <label>Again same password<input id="offPw2" type="password" class="inp" autocomplete="new-password"></label>
+ <p class="row mt"><button class="btn2" onclick="offlineSetPassword()">Set Backup Password</button></p>`}
+ <div class="mt">${companies.map((c,i)=>{const l=(cfg.last||{})[c.name]||{};
+  return `<div style="border:1px solid #c3d2e0;border-radius:12px;padding:10px 14px;margin:8px 0">
+  <b>${esc(c.name)}</b>${c.name===company?' <span class="muted">(current)</span>':""}<br>
+  <span class="muted">Folder: ${esc(offlineSafeFolder(c.name))} • Last Saved: ${fmtAt(l.at)}${l.size?" • "+(l.size/1048576).toFixed(1)+" MB":""}${l.vouchers!=null?" • "+(+l.vouchers).toLocaleString()+" vouchers":""}</span>
+  <div class="row mt"><button class="btn2" onclick="offlineSaveCompany(window._offCompanies[${i}],true).then(()=>offlinePathModal())">${hasFolder?"Save Now":"Download Copy"}</button>
+  <button class="btn2" onclick="offlineOpenCompany(${i})">Open</button>
+  <button class="btn2" onclick="offlineOpenCompany(${i})">Restore</button></div></div>`}).join("")}</div>
+ <p class="row mt"><button class="btn" onclick="offlineSaveAll(true)">Save All Companies</button>
+ <button class="btn2" onclick="closeModal()">Close</button></p>`)}
+window.__sapOffline={cfg:offlineCfg,saveCompany:offlineSaveCompany,
+ saveAll:offlineSaveAll,modal:offlinePathModal,safeFolder:offlineSafeFolder,
+ schedule:offlineSchedule};
+
 function splitYearModal(){const years=[...new Set(S.vouchers.map(v=>v.date.slice(0,4)))].sort();
  openModal(`<h2>Split Data by Year</h2><p class="muted">Download one year's vouchers as JSON. Current data is not deleted.</p>
  ${years.map(y=>`<p><button class="btn2" style="width:100%;text-align:left" onclick="exportYearJSON('${y}')">${y} — ${S.vouchers.filter(v=>v.date.startsWith(y)).length.toLocaleString()} vouchers</button></p>`).join("")||'<p class="muted">No vouchers yet.</p>'}`)}
@@ -4768,7 +4965,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.78";
+const APP_VERSION="2.12.79";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -4932,9 +5129,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Current Date and Period are now separate",
- "F2 changes date, Alt+F2 changes period",
- "Period is saved for each company"];
+ "Offline Data Path: full data, company-wise folder",
+ "Choose folder once, Auto Save keeps copy updated",
+ "Open or Restore offline copy with preview"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
