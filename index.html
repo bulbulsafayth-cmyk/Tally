@@ -4965,7 +4965,7 @@ window.__sapBootSelectCompany=true; /* v2.12.60: Select Company first */
    (dirty voucher) thakle block-ta entry save/quit er porei asbe, jate
    unsaved entry noshto na hoy. Data IndexedDB-tei thake. Version check
    shudhu Tally repo Pages theke. */
-const APP_VERSION="2.12.79";
+const APP_VERSION="2.12.80";
 const UPDATE_VERSION_URL="https://bulbulsafayth-cmyk.github.io/Tally/version.json";
 function toast(msg,ms){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",ms||4500)}
 function cmpAppVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);
@@ -5129,9 +5129,9 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkForUp
    version shows its own three points. If a force update is waiting,
    the card waits until the app has updated. */
 const WHATS_NEW_POINTS=[
- "Offline Data Path: full data, company-wise folder",
- "Choose folder once, Auto Save keeps copy updated",
- "Open or Restore offline copy with preview"];
+ "Specify Path opens Offline Data Path folder select",
+ "Selected offline path shows on Select Company",
+ "Company-wise Auto Save, Drive Read-Only / Edit / Restore"];
 const WHATS_NEW_SEEN_KEY="seawave-accounting-whats-new-seen";
 let _whatsNewTimer=null;
 function whatsNewSeen(){try{return localStorage.getItem(WHATS_NEW_SEEN_KEY)===APP_VERSION}catch(e){return false}}
@@ -16854,8 +16854,7 @@ window.__selCoRemote=function(){
  try{if(typeof olDiscoverOnlineCompanies==="function")
   Promise.resolve(olDiscoverOnlineCompanies(true)).then(()=>{
    if(view==="selectcompany"&&!$("modal").innerHTML)renderSelectCompany()}).catch(()=>{})}catch(e){}};
-window.__selCoPath=function(){
- toast("All companies are in Online SeaWave — no data path to specify.")};
+window.__selCoPath=function(){offlinePathModal()};
 window.__selCoDrive=function(){driveBackupModal()};
 
 let selName="",selBoot=true,selOpening=false,loadedFor="",allowGateway60=false,explicitOpen60="";
@@ -17228,7 +17227,7 @@ function renderSelectCompany(){
     <button type="button" onclick="__selCoPath()">Specify Path</button>
     <button type="button" onclick="__selCoDrive()">Select from Drive</button>
    </div>
-   <div class="selco-tp-path">Online SeaWave &nbsp;•&nbsp; All Companies</div>
+   <div class="selco-tp-path">Online SeaWave &nbsp;•&nbsp; All Companies${(()=>{try{const c=offlineCfg();const f=c.exeFolder||c.folderName;return f?` &nbsp;•&nbsp; Offline: ${esc(f)}`:""}catch(e){return""}})()}</div>
    <div class="selco-tp-up">◆&nbsp; Up</div>
    <div class="selco-list" id="selCoList">${rows||'<div class="selco-empty">No company found. Create a company to begin.</div>'}</div>
    <div class="selco-tp-hint">Click a company &nbsp;→&nbsp; password popup opens</div>
